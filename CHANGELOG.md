@@ -152,6 +152,7 @@ Nothing used these, and the database baseline drops them, so start from an empty
 
 ### Fixed
 
+- Next.js is now 16.4.6, which closes seven moderate security advisories in 16.4.2, among them cached data and answers that could reach another visitor.
 - An address on the suppression list that also bounced now blocks LinkedIn too. Before, the bounce hid that the person had unsubscribed or was added by hand.
 - Two quick changes to an enrichment table's view (columns, filters, sort) both stay. Before, the reload after the first could bring the older view back. A tab that could not be moved returns to the order the server holds.
 - A slow answer to an earlier search no longer replaces a newer one when you merge companies or file an unmatched message.
