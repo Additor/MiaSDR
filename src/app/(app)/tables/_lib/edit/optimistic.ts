@@ -50,10 +50,11 @@ export const BATCH_LIMITS = { cells: GRID_LIMITS.cellUpdates, rows: GRID_LIMITS.
 /**
  * The pending edits as requests the server accepts: whole rows per request (a row's updates share one version),
  * at most `limits.cells` cells and `limits.rows` rows each, in the order the edits were made. A paste of
- * 6,000 cells goes out as two requests instead of failing with 422.
+ * 6,000 cells goes out as two requests instead of failing with 422. `pinned` holds the versions of rows whose edits waited
+ * for a retry: a poll may have brought a newer row meanwhile, and naming its version would overwrite a colleague's change.
  */
-export function buildBatches(pending: PendingMap, rows: readonly GridRow[], limits: { cells: number; rows: number } = BATCH_LIMITS): EditBatch[] {
-  const versions = new Map(rows.map((r) => [r.id, r.version]));
+export function buildBatches(pending: PendingMap, rows: readonly GridRow[], limits: { cells: number; rows: number } = BATCH_LIMITS, pinned: ReadonlyMap<string, number> = new Map()): EditBatch[] {
+  const versions = new Map([...rows.map((r) => [r.id, r.version] as const), ...pinned]);
   const updates: EditBatch["updates"] = [];
   for (const edit of pending.values()) updates.push({ rowId: edit.rowId, columnKey: edit.columnKey, value: edit.value, expectedVersion: versions.get(edit.rowId) ?? edit.baseVersion });
   return splitByRows(updates, limits).map((part) => ({ updates: part }));

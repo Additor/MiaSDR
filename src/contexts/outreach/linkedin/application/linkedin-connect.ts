@@ -1,8 +1,9 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { LinkedInGatewayError, type LinkedInVendor, type VendorCredentials } from "./linkedin-ports";
 import { isLocalOrigin } from "@/shared/local-origin";
+import { sameSecret } from "@/shared/same-secret";
 import { syncWith, vendorOf, type LinkedInManagementDeps } from "./linkedin-management";
 
 /** A callback may arrive a little after the link expired, because the person finishes the wizard before the vendor notifies us. */
@@ -11,11 +12,7 @@ export const MAX_PENDING_LINKS = 5;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-function sameHash(secret: string, storedHex: string): boolean {
-  const a = Buffer.from(sha256(secret), "hex");
-  const b = Buffer.from(storedHex, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const sameHash = (secret: string, storedHex: string) => sameSecret(sha256(secret), storedHex);
 
 function requireAdmin(actor: Actor) {
   if (!isOwnerOrAdmin(actor.role)) throw new ForbiddenError("Only an owner or admin can connect LinkedIn accounts.");
@@ -60,6 +57,7 @@ export async function createConnectLink(deps: LinkedInManagementDeps, actor: Act
   const credentials = await deps.accounts.getCredentials(actor.organizationId);
   if (!credentials) throw new ConflictError(`Connect ${vendor.name} first.`);
   const gateway = vendor.gatewayFor(credentials);
+  if (!gateway.createConnectLink) throw new Error(`${vendor.name} offers connection links, and its gateway makes none.`);
   const now = deps.now();
 
   let reconnectAccount: string | null = null;
@@ -86,7 +84,7 @@ export async function createConnectLink(deps: LinkedInManagementDeps, actor: Act
   const urls = vendor.connectCallback?.urls({ appUrl: deps.appUrl, linkId: id, secret }) ?? null;
   const notify = urls !== null && !isLocalOrigin(deps.appUrl);
   try {
-    const { url, account } = await gateway.createConnectLink!({
+    const { url, account } = await gateway.createConnectLink({
       name: providerName,
       expiresAt,
       successRedirectUrl: urls?.success ?? deps.appUrl,

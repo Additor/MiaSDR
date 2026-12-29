@@ -138,7 +138,7 @@ export async function updateTable(deps: StructureAndColumns, actor: Actor, table
   if (patch.name !== undefined) fields.name = cleanName(patch.name, "name");
   const description = optionalText(patch.description, "description");
   if (description !== undefined) fields.description = description;
-  if (patch.autoRun !== undefined) fields.autoRun = patch.autoRun as boolean;
+  if (patch.autoRun !== undefined) fields.autoRun = patch.autoRun;
 
   let table: TableRecord | null = await deps.structure.getTable(org, tableId);
   if (!table) throw new NotFoundError("Table not found");
@@ -181,11 +181,6 @@ export async function deleteTable(deps: StructureAndColumns, actor: Actor, table
   const table = await deps.structure.getTable(actor.organizationId, tableId);
   if (!table || !(await deps.structure.deleteTable(actor.organizationId, tableId))) throw new NotFoundError("Table not found");
   return { ok: true };
-}
-
-/** The saved view with everything the table can no longer apply removed. */
-export function viewOf(table: { view: Record<string, unknown> }, columns: ReadonlyArray<{ key: string }>): TableView {
-  return sanitizeView(table.view, new Set(columns.map((c) => c.key)));
 }
 
 export interface ResolvedView {

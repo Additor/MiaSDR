@@ -1,3 +1,4 @@
+import { formatCount } from "@/shared/format-number";
 import type { StaticColumnType } from "./column-types";
 
 /** Hard cap on one text cell. A longer value is rejected at the edge. */
@@ -86,7 +87,7 @@ const reject = (error: string): CellInput => ({ ok: false, error });
 export function coerceCellInput(value: unknown, type: StaticColumnType): CellInput {
   if (value === null || value === undefined) return { ok: true, value: null };
   const text = typeof value === "string" ? cleanString(value) : null;
-  if (text !== null && text.length > MAX_CELL_CHARS) return reject(`must be ${MAX_CELL_CHARS.toLocaleString("en-US")} characters or fewer`);
+  if (text !== null && text.length > MAX_CELL_CHARS) return reject(`must be ${formatCount(MAX_CELL_CHARS)} characters or fewer`);
 
   switch (type) {
     case "number":
@@ -113,7 +114,7 @@ export function coerceCellInput(value: unknown, type: StaticColumnType): CellInp
     case "multiselect": {
       if (Array.isArray(value)) {
         if (value.length > 200 || !value.every((v) => typeof v === "string")) return reject("must be a list of up to 200 text values");
-        return { ok: true, value: value.map((v) => cleanString(v as string)) };
+        return { ok: true, value: value.map((v) => cleanString(v)) };
       }
       return text === null ? reject("must be a list of text values") : { ok: true, value: coerceText(text, type) };
     }

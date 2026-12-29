@@ -1,7 +1,7 @@
+import { firstParam } from "@/shared/page-param";
+
 /** The query keys the Actions page reads besides `scope`. Everything else in a URL is ignored. */
 export const ACTIONS_FILTER_KEYS = ["group", "channel", "list", "replyTypeId", "campaignId", "dueAfter", "dueBefore", "errorsOnly"] as const;
-
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 /**
  * The part of a URL that names a view of the queue: its scope and filters, empty values dropped. A row on Actions hands it to the
@@ -10,7 +10,7 @@ const first = (value: string | string[] | undefined) => (Array.isArray(value) ? 
 export function actionsViewFrom(params: Record<string, string | string[] | undefined>): Record<string, string> {
   const view: Record<string, string> = {};
   for (const key of ["scope", ...ACTIONS_FILTER_KEYS]) {
-    const value = first(params[key]);
+    const value = firstParam(params[key]) ?? "";
     if (value !== "") view[key] = value;
   }
   return view;

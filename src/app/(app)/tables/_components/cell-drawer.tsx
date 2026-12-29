@@ -1,7 +1,7 @@
 "use client";
 
 import { PlayIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ErrorState } from "@/components/shell/error-state";
 import { Section } from "@/components/shell/section";
 import { Spinner } from "@/components/shell/spinner";
@@ -17,6 +17,7 @@ import { gridUrl } from "../_lib/data/client";
 import { useCellRequest } from "../_lib/data/cell-request";
 import { cellResultText, displayValue, editorText, RUN_OUTCOME_LABELS, runCost, typeLabel } from "../_lib/view/format";
 import type { GridColumn, GridRow } from "../_lib/data/types";
+import { useLoad } from "@/app/_lib/use-load";
 
 interface Props {
   tableId: string;
@@ -87,29 +88,23 @@ export function CellDrawer({ tableId, row, column, rowNumber, onRun, columns = [
   const [details, setDetails] = useState<Details | null>(null);
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [state, setState] = useState<"loading" | "none" | "failed" | "ready">("loading");
-  const [attempt, setAttempt] = useState(0);
   // Focus lands on the drawer's body, not on Run this cell, so a stray Enter never starts a paid run.
   const body = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const params = new URLSearchParams({ rowId: row.id, columnKey: column.key });
-      const d = await cellRequest<Details>(`${gridUrl.sub(tableId, "cell-details")}?${params}`, "GET");
-      if (cancelled) return;
-      // 404 means no run fills this cell; anything else is a failed load the person can retry.
-      if (!d.ok || !d.data) return setState(d.status === 404 ? "none" : "failed");
+  const readCell = useCallback(async () => {
+    const params = new URLSearchParams({ rowId: row.id, columnKey: column.key });
+    const d = await cellRequest<Details>(`${gridUrl.sub(tableId, "cell-details")}?${params}`, "GET");
+    // 404 means no run fills this cell; anything else is a failed load the person can retry.
+    if (!d.ok || !d.data) return () => setState(d.status === 404 ? "none" : "failed");
+    const h = await cellRequest<{ runs: Run[] }>(`${gridUrl.sub(tableId, "cell-runs")}?${params}`, "GET");
+    return () => {
       setDetails(d.data);
-      const h = await cellRequest<{ runs: Run[] }>(`${gridUrl.sub(tableId, "cell-runs")}?${params}`, "GET");
-      if (cancelled) return;
       if (!h.ok || !h.data) return setState("failed");
       setRuns(h.data.runs);
       setState("ready");
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, [tableId, row.id, column.key, attempt, cellRequest]);
+  }, [tableId, row.id, column.key, cellRequest, setState]);
+  const loadCell = useLoad(readCell);
 
   const value = row.cells[column.key];
   // An output column's run state sits on the column that ran.
@@ -222,7 +217,7 @@ export function CellDrawer({ tableId, row, column, rowNumber, onRun, columns = [
                         disabled={adding !== null}
                         onClick={async () => {
                           setAdding(f.key);
-                          await onAddOutput!(source, f.key, f.name);
+                          await onAddOutput?.(source, f.key, f.name);
                           setAdding(null);
                         }}
                       >
@@ -253,7 +248,7 @@ export function CellDrawer({ tableId, row, column, rowNumber, onRun, columns = [
                     touch
                     onClick={() => {
                       setState("loading");
-                      setAttempt((n) => n + 1);
+                      void loadCell();
                     }}
                   >
                     Try again

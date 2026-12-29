@@ -2,11 +2,12 @@ import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { campaigns, linkedinAccounts, linkedinOpenOperations, linkedinSearchBatches, linkedinSearchQueries, linkedinSearchResults } from "@/platform/db/schema";
 import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { LinkedInSearchBatchStore, SearchBatchDetail, SearchBatchSummary, SearchResultExportRow } from "../application/linkedin-search-ports";
 import { ACTIVE_SEARCH_STATUSES, RERUNNABLE_STATUS } from "../domain/linkedin-search-batch";
-import { DEFAULT_MAX_RESULTS, type SearchStatus } from "../domain/linkedin-search";
+import { DEFAULT_MAX_RESULTS } from "../domain/linkedin-search";
 import { searchReadOpen } from "./drizzle-linkedin-search-store";
+import { rowsOf } from "@/platform/db/sql-values";
 
 const q = linkedinSearchQueries;
 const b = linkedinSearchBatches;
@@ -16,7 +17,7 @@ const ACTIVE_URL_LIMIT = 20_000;
 const DETAIL_QUERY_LIMIT = 1000;
 
 async function summaries(organizationId: string, where: ReturnType<typeof and>): Promise<SearchBatchSummary[]> {
-  const batches = await db.select({ id: b.id, name: b.name, createdAt: b.createdAt, targetCampaignId: b.targetCampaignId }).from(b).where(where).orderBy(sql`${b.createdAt} desc`, sql`${b.id} desc`).limit(100);
+  const batches = await db.select({ id: b.id, name: b.name, createdAt: b.createdAt, targetCampaignId: b.targetCampaignId }).from(b).where(and(eq(b.organizationId, organizationId), where)).orderBy(sql`${b.createdAt} desc`, sql`${b.id} desc`).limit(100);
   if (batches.length === 0) return [];
   const ids = batches.map((x) => x.id);
   const groups = await db
@@ -38,15 +39,16 @@ async function summaries(organizationId: string, where: ReturnType<typeof and>):
   return batches.map((batch) => {
     const mine = groups.filter((g) => g.batchId === batch.id);
     const campaignId = mine.find((g) => g.campaignId)?.campaignId ?? batch.targetCampaignId ?? null;
+    const campaignName = campaignId ? names.get(campaignId) : undefined;
     return {
       id: batch.id,
       name: batch.name,
       createdAt: batch.createdAt,
       queries: mine.reduce((sum, g) => sum + g.n, 0),
-      statuses: Object.fromEntries(mine.map((g) => [g.status, g.n])) as SearchBatchSummary["statuses"],
+      statuses: Object.fromEntries(mine.map((g) => [g.status, g.n])),
       found: mine.reduce((sum, g) => sum + g.found, 0),
       imported: mine.reduce((sum, g) => sum + g.imported, 0),
-      campaign: campaignId && names.has(campaignId) ? { id: campaignId, name: names.get(campaignId)! } : null,
+      campaign: campaignId && campaignName !== undefined ? { id: campaignId, name: campaignName } : null,
     };
   });
 }
@@ -142,14 +144,14 @@ export const drizzleLinkedInSearchBatchStore: LinkedInSearchBatchStore = {
       rowsRejected: batch.rowsRejected,
       rejections: batch.rejections ?? [],
       maxResults: batch.maxResults ?? items[0]?.maxResults ?? 0,
-      items: items.map((i) => ({ ...i, status: i.status as SearchStatus })),
+      items: items.map((i) => ({ ...i, status: i.status })),
     };
   },
 
   async rerunFailed(organizationId, batchId, ids) {
     const rows = await db
       .update(q)
-      .set({ status: "queued", rerunCount: sql`${q.rerunCount} + 1`, leaseUntil: null, nextPageAt: null, failures: 0, lastError: null, completedAt: null })
+      .set({ status: "queued", rerunCount: sql`${q.rerunCount} + 1`, leaseUntil: null, claimToken: null, nextPageAt: null, failures: 0, lastError: null, completedAt: null })
       .where(and(eq(q.organizationId, organizationId), eq(q.batchId, batchId), eq(q.status, RERUNNABLE_STATUS), ids ? inArray(q.id, ids) : undefined))
       .returning({ id: q.id });
     return rows.length;
@@ -283,7 +285,7 @@ export const drizzleLinkedInSearchBatchStore: LinkedInSearchBatchStore = {
       // A resume starts clean, like the Resume button: no lease, no backoff, no old error. The cursor stays.
       const resumed = await tx
         .update(q)
-        .set({ status: sql`case when ${searchReadOpen} then 'running' else 'queued' end`, leaseUntil: sql`case when ${searchReadOpen} then ${q.leaseUntil} end`, nextPageAt: null, failures: 0, lastError: null, completedAt: null })
+        .set({ status: sql`case when ${searchReadOpen} then 'running' else 'queued' end`, leaseUntil: sql`case when ${searchReadOpen} then ${q.leaseUntil} end`, claimToken: sql`case when ${searchReadOpen} then ${q.claimToken} end`, nextPageAt: null, failures: 0, lastError: null, completedAt: null })
         .where(and(scope, eq(q.status, "paused")))
         .returning({ id: q.id });
       const due = await tx
@@ -298,7 +300,7 @@ export const drizzleLinkedInSearchBatchStore: LinkedInSearchBatchStore = {
 };
 
 /** Searches that may not be removed yet: running, or paused or cancelled with a read still open at the vendor, which the settle job closes. */
-async function countRunning(tx: DbHandle, locked: Array<{ id: string; status: string }>): Promise<number> {
+async function countRunning(tx: DbTx, locked: Array<{ id: string; status: string }>): Promise<number> {
   const running = locked.filter((row) => row.status === RUNNING);
   const others = locked.filter((row) => row.status !== RUNNING).map((row) => row.id);
   if (others.length === 0) return running.length;
@@ -307,7 +309,7 @@ async function countRunning(tx: DbHandle, locked: Array<{ id: string; status: st
 }
 
 /** Locks the named searches of the batch (all of them when `ids` is null) in id order, so two calls cannot deadlock. A claim holds the same lock while it sets `running`. */
-async function lockQueries(tx: DbHandle, organizationId: string, batchId: string, ids: string[] | null) {
+async function lockQueries(tx: DbTx, organizationId: string, batchId: string, ids: string[] | null) {
   return tx
     .select({ id: q.id, status: q.status })
     .from(q)
@@ -316,14 +318,14 @@ async function lockQueries(tx: DbHandle, organizationId: string, batchId: string
     .for("update");
 }
 
-async function deleteResultRows(tx: DbHandle, organizationId: string, queryIds: string[]): Promise<number> {
+async function deleteResultRows(tx: DbTx, organizationId: string, queryIds: string[]): Promise<number> {
   if (queryIds.length === 0) return 0;
   // A count, not the rows: a batch can hold many thousands of stored results.
-  const [row] = (await tx.execute(sql`
+  const [row] = rowsOf<{ n: number }>(await tx.execute(sql`
     with gone as (
       delete from linkedin_search_results where organization_id = ${organizationId} and query_id in (${sql.join(queryIds.map((id) => sql`${id}`), sql`, `)}) returning 1
     )
     select count(*)::int as n from gone
-  `)) as unknown as Array<{ n: number }>;
+  `));
   return row.n;
 }

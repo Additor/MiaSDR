@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { CONVERSION_LOCK_TIMEOUT, setLockTimeout } from "@/platform/db/person-locks";
 import { people } from "@/platform/db/schema";
 import type { ContactStore, IdentityMatch } from "../application/add-contact";
@@ -59,7 +59,7 @@ export const drizzleContactStore: ContactStore = {
 };
 
 /** The transaction of a person use case: the conversion's lock timeout while it holds nothing of the person. */
-export function personTransaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T> {
+export function personTransaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     await setLockTimeout(tx, CONVERSION_LOCK_TIMEOUT);
     return fn(tx);

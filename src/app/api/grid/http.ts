@@ -1,12 +1,10 @@
 import { NotFoundError, PayloadTooLargeError, ValidationError } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
+import { isUuid } from "@/shared/uuid";
 
 /*
  * Request helpers shared by the grid routes. This is not a route file, so Next does not serve it.
  */
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 
 /** A path segment that must be an id. Anything else cannot exist, so it answers 404. */
 export function idParam(value: string, what = "Not found"): string {
@@ -94,7 +92,7 @@ export function intParam(raw: string | null, label: string, fallback: number, { 
 
 export function stringList(value: unknown, label: string, max: number): string[] {
   if (!Array.isArray(value)) throw new ValidationError(`${label} must be an array`);
-  if (value.length > max) throw new ValidationError(`${label} cannot contain more than ${max.toLocaleString("en-US")} values`);
+  if (value.length > max) throw new ValidationError(`${label} cannot contain more than ${formatCount(max)} values`);
   if (value.some((v) => typeof v !== "string" || !v.trim())) throw new ValidationError(`${label} must contain only non-empty text`);
   return value as string[];
 }

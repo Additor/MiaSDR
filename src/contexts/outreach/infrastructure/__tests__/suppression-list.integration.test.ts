@@ -45,6 +45,17 @@ describeDb("suppression list", () => {
     expect(audit).toMatchObject({ action: "suppression.added", meta: { count: 2, stopped: 0 } });
   });
 
+  it("closes LinkedIn for an address that had only bounced, and stops its LinkedIn campaign", async () => {
+    const t = await org();
+    const [{ id: person }] = await sql`insert into people (organization_id, email, linkedin_slug) values (${t.id}, 'bounced@acme.test', 'bea') returning id`;
+    const [{ id: campaign }] = await sql`insert into campaigns (organization_id, channel, name, status, steps) values (${t.id}, 'linkedin', 'c', 'active', '[]'::jsonb) returning id`;
+    const [{ id: enrollment }] = await sql`insert into campaign_enrollments (organization_id, campaign_id, person_id, channel, status) values (${t.id}, ${campaign}, ${person}, 'linkedin', 'active') returning id`;
+    await sql`insert into suppression_list (organization_id, email, reason) values (${t.id}, 'bounced@acme.test', 'bounced')`;
+    expect(await uc.addSuppressions(deps, t.actor, { text: "bounced@acme.test" })).toEqual({ added: 0, alreadyListed: 1, stopped: 1 });
+    expect((await sql`select reason from suppression_list where organization_id = ${t.id}`)[0].reason).toBe("manual");
+    expect((await sql`select status from campaign_enrollments where id = ${enrollment}`)[0].status).toBe("suppressed");
+  });
+
   it("refuses members, bad addresses and an empty paste without writing", async () => {
     const t = await org();
     await expect(uc.addSuppressions(deps, { ...t.actor, role: "member" }, { text: "a@acme.test" })).rejects.toBeInstanceOf(ForbiddenError);

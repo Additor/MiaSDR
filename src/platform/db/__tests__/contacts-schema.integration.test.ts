@@ -337,9 +337,11 @@ describeDb("contacts, deals, companies and assignees schema", () => {
     });
 
     it("lets a lead be enrolled, and lets an enrollment that is already over be inserted for a contact", async () => {
-      await enrollment(await lead(), "pending");
-      await enrollment(await lead(), "active");
-      for (const status of ["replied", "completed", "suppressed", "cancelled", "removed"]) await enrollment(await contact(), status);
+      const ids = [await enrollment(await lead(), "pending"), await enrollment(await lead(), "active")];
+      const over = ["replied", "completed", "suppressed", "cancelled", "removed"];
+      for (const status of over) ids.push(await enrollment(await contact(), status));
+      const stored = await sql`select status from campaign_enrollments where id in ${sql(ids)}`;
+      expect(stored.map((row) => row.status).sort()).toEqual(["pending", "active", ...over].sort());
     });
 
     it("refuses to restore a removed enrollment of a contact, to pending or to active", async () => {
@@ -362,7 +364,8 @@ describeDb("contacts, deals, companies and assignees schema", () => {
         const person = await lead();
         const id = await enrollment(person, from);
         await convert(person);
-        await sql`update campaign_enrollments set status = ${target}, stop_reason = 'converted' where id = ${id}`;
+        const moved = await sql`update campaign_enrollments set status = ${target}, stop_reason = 'converted' where id = ${id} returning status`;
+        expect(moved, from).toEqual([{ status: target }]);
       }
     });
 
@@ -373,6 +376,8 @@ describeDb("contacts, deals, companies and assignees schema", () => {
       await sql`update campaign_enrollments set status = 'active', current_step = 1, last_sent_at = now() where id = ${id}`;
       await sql`update campaign_enrollments set status = 'active', current_step = 2, next_send_at = now() where id = ${id}`;
       await sql`update campaign_enrollments set merge_fields = '{}'::jsonb where id = ${id}`;
+      const [stored] = await sql`select status, current_step, merge_fields from campaign_enrollments where id = ${id}`;
+      expect(stored).toEqual({ status: "active", current_step: 2, merge_fields: {} });
     });
 
     it("makes an enrollment insert wait for a conversion in flight, then refuse it", async () => {

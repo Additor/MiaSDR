@@ -4,6 +4,7 @@ import { gridDeps } from "@/contexts/grid/infrastructure/composition";
 import { ValidationError } from "@/shared/errors";
 import { withActor } from "@/app/_lib/api";
 import { idList, idParam, readOptionalJsonObject, stringList } from "../../../http";
+import { csvResponse } from "@/app/_lib/csv-response";
 
 const flag = (value: unknown): boolean => {
   if (typeof value !== "boolean") throw new ValidationError("useView must be true or false");
@@ -31,28 +32,6 @@ export async function POST(request: Request, ctx: RouteContext<"/api/grid/tables
       search: body.search === undefined ? undefined : text(body.search),
       columnKeys: body.columnKeys === undefined ? undefined : stringList(body.columnKeys, "columnKeys", GRID_LIMITS.columnsPerTable),
     });
-    const chunks = exported.chunks;
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        try {
-          const next = await chunks.next();
-          if (next.done) controller.close();
-          else controller.enqueue(encoder.encode(next.value));
-        } catch (error) {
-          controller.error(error);
-        }
-      },
-      async cancel() {
-        await chunks.return(undefined);
-      },
-    });
-    return new Response(stream, {
-      headers: {
-        "content-type": "text/csv; charset=utf-8",
-        "content-disposition": `attachment; filename="${exported.filename}"`,
-        "cache-control": "private, no-store",
-      },
-    });
+    return csvResponse(exported.chunks, exported.filename);
   });
 }

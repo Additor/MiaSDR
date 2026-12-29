@@ -99,9 +99,9 @@ export async function queuePickDraftTx(tx: Tx, input: { organizationId: string; 
   const [job] = await tx
     .update(aiJobs)
     .set({ payload: sql`${aiJobs.payload} || jsonb_build_object('rerun', true, 'humanInitiated', true)` })
-    .where(and(eq(aiJobs.kind, "initial_draft"), eq(aiJobs.entityType, "classification"), eq(aiJobs.entityId, input.replyTypePickId), eq(aiJobs.status, "running")))
+    .where(and(eq(aiJobs.organizationId, input.organizationId), eq(aiJobs.kind, "initial_draft"), eq(aiJobs.entityType, "classification"), eq(aiJobs.entityId, input.replyTypePickId), eq(aiJobs.status, "running")))
     .returning({ status: aiJobs.status });
   if (job) return true;
-  const [queued] = await tx.select({ status: aiJobs.status }).from(aiJobs).where(and(eq(aiJobs.kind, "initial_draft"), eq(aiJobs.entityType, "classification"), eq(aiJobs.entityId, input.replyTypePickId)));
+  const [queued] = await tx.select({ status: aiJobs.status }).from(aiJobs).where(and(eq(aiJobs.organizationId, input.organizationId), eq(aiJobs.kind, "initial_draft"), eq(aiJobs.entityType, "classification"), eq(aiJobs.entityId, input.replyTypePickId)));
   return queued?.status === "queued";
 }

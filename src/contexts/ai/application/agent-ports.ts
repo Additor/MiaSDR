@@ -7,15 +7,20 @@ import type { AiUsage, PromptSegment } from "../domain/generation";
 export type AgentMessage = Record<string, unknown>;
 
 /** What a model may call. The feature decides what a tool can reach, so what a run can do is the list it passes. */
-export interface AgentTool<I = unknown> {
+export interface AgentTool {
   name: string;
   description: string;
-  input: z.ZodType<I>;
+  input: z.ZodType;
   /**
    * The string goes back to the model. A throw also goes back to it, as the failed call's result. `signal` fires when the
    * step's time is up: the step waits for its tools, so a tool that waits on the network has to stop with it.
    */
-  execute(input: I, signal?: AbortSignal): Promise<string>;
+  execute(input: unknown, signal?: AbortSignal): Promise<string>;
+}
+
+/** Builds a tool whose `execute` is typed by its schema. The input is parsed before the tool sees it. */
+export function agentTool<I>(tool: { name: string; description: string; input: z.ZodType<I>; execute(input: I, signal?: AbortSignal): Promise<string> }): AgentTool {
+  return { name: tool.name, description: tool.description, input: tool.input, execute: async (input, signal) => tool.execute(tool.input.parse(input), signal) };
 }
 
 export interface AgentStepRequest {
@@ -23,7 +28,7 @@ export interface AgentStepRequest {
   system: PromptSegment[];
   /** The conversation so far, oldest first. */
   messages: AgentMessage[];
-  tools: readonly AgentTool<never>[];
+  tools: readonly AgentTool[];
   /** Limits this step to these tools. */
   activeTools?: readonly string[];
   maxTokens: number;
@@ -50,7 +55,7 @@ export interface AgentChatRequest {
   system: PromptSegment[];
   /** The conversation so far as plain text turns, oldest first, ending with the person's question. */
   messages: Array<{ role: "user" | "assistant"; content: string }>;
-  tools: readonly AgentTool<never>[];
+  tools: readonly AgentTool[];
   /** The last step gets no tools, so the answer comes in it at the latest. */
   maxSteps: number;
   /** Output tokens per step. */

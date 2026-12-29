@@ -3,7 +3,7 @@
 import { EllipsisIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { useOrgTimeZone } from "@/components/shell/time";
@@ -31,6 +31,7 @@ import {
   type DeleteCounts,
   type DeletePreview,
 } from "./contact-delete-copy";
+import { useLoad } from "@/app/_lib/use-load";
 
 /**
  * The contact's rare actions: a ghost More menu in the header with Delete contact, as company and deal pages keep theirs.
@@ -103,6 +104,8 @@ function DeleteContactDialog({
   const [counts, setCounts] = useState<DeleteCounts | null>(null);
   const [status, setStatus] = useState<Status>(null);
   const [wasOpen, setWasOpen] = useState(open);
+  /** The person chose to mark the contact do not contact instead: that control opens once this dialog has closed. */
+  const markInstead = useRef(false);
 
   // Each open reads the preview again.
   if (open !== wasOpen) {
@@ -116,11 +119,9 @@ function DeleteContactDialog({
 
   const name = preview ? contactLabel(preview.person) : initialName;
 
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    void callApi<DeletePreview>(`/api/contacts/${personId}/delete-preview`, "GET").then((result) => {
-      if (!live) return;
+  const readPreview = useCallback(async () => {
+    const result = await callApi<DeletePreview>(`/api/contacts/${personId}/delete-preview`, "GET");
+    return () => {
       if (result.status === 404) {
         toast.error(goneText(initialName));
         onOpenChange(false);
@@ -132,11 +133,9 @@ function DeleteContactDialog({
       setPreview(next);
       setCounts(next.counts);
       if (next.blockers.length > 0) setStatus({ kind: "blocked", blockers: next.blockers });
-    });
-    return () => {
-      live = false;
     };
-  }, [open, personId, initialName, onOpenChange, router]);
+  }, [personId, initialName, onOpenChange, router]);
+  useLoad(readPreview, { active: open });
 
   function done() {
     toast.success(deletedText(name));
@@ -183,6 +182,11 @@ function DeleteContactDialog({
       destructive
       confirmDisabled={!preview || !counts || blocked}
       onConfirm={remove}
+      finalFocus={() => !markInstead.current}
+      onClosed={() => {
+        if (markInstead.current) openDncControl(personId);
+        markInstead.current = false;
+      }}
     >
       {status && (
         <div role="status" className="grid gap-2 text-sm" data-testid="contact-delete-status">
@@ -225,8 +229,8 @@ function DeleteContactDialog({
                       type="button"
                       className="text-foreground underline underline-offset-4 hover:no-underline focus-visible:rounded-sm focus-ring"
                       onClick={() => {
+                        markInstead.current = true;
                         onOpenChange(false);
-                        openDncControl(personId);
                       }}
                     >
                       {reach.unmarked.action}

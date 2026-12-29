@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { TRY_AGAIN } from "@/platform/db/errors";
 import { ConflictError, ValidationError, type Actor } from "@/shared/errors";
 import { renameOnCompanyPage } from "../domain/company-domain";
@@ -9,7 +9,7 @@ import type { Lifecycle, PersonEventInput } from "./convert-to-contact";
  * Add contact ("Contacts and Companies CRUD" in docs/decisions.md): a person who starts at lifecycle `contact`, with
  * no detour through a lead. The use case runs in the caller's transaction, so deals' `addContactWithDeal` commits the contact
  * and its deal together. A lead or contact with the same email or LinkedIn profile answers 409 and nothing is written: the
- * client offers to make that lead a contact, which keeps the lead's own details (P7).
+ * client offers to make that lead a contact, which keeps the lead's own details.
  */
 
 export const MIN_CREATION_KEY = 8;
@@ -54,19 +54,19 @@ export interface NewContact {
 /** The leads side of Add contact. `drizzle-contact-store.ts` implements it. */
 export interface ContactStore {
   /** The person an earlier Add contact with this key created. */
-  byCreationKey(tx: DbHandle, organizationId: string, key: string): Promise<string | null>;
-  matchByEmail(tx: DbHandle, organizationId: string, email: string): Promise<IdentityMatch | null>;
-  matchBySlug(tx: DbHandle, organizationId: string, slug: string): Promise<IdentityMatch | null>;
+  byCreationKey(tx: DbTx, organizationId: string, key: string): Promise<string | null>;
+  matchByEmail(tx: DbTx, organizationId: string, email: string): Promise<IdentityMatch | null>;
+  matchBySlug(tx: DbTx, organizationId: string, slug: string): Promise<IdentityMatch | null>;
   /** The company of a normalized domain under the domain lock: by domain, by other domain, or a new one (`resolveCompanyDomain`). */
-  resolveCompany(tx: DbHandle, organizationId: string, domain: string, input: { name: string | null }): Promise<{ companyId: string; name: string | null; domain: string; created: boolean }>;
+  resolveCompany(tx: DbTx, organizationId: string, domain: string, input: { name: string | null }): Promise<{ companyId: string; name: string | null; domain: string; created: boolean }>;
   /** Inserts the contact; null when a unique index (email, LinkedIn, creation key) holds another row. */
-  insertContact(tx: DbHandle, organizationId: string, row: NewContact): Promise<string | null>;
+  insertContact(tx: DbTx, organizationId: string, row: NewContact): Promise<string | null>;
 }
 
 export interface AddContactDeps {
   contacts: ContactStore;
   /** Conversations `appendPersonEvent`, through the composition root. Add contact writes `contact.added`. */
-  appendEvent(tx: DbHandle, input: Omit<PersonEventInput, "eventType"> & { eventType: "contact.added" }): Promise<void>;
+  appendEvent(tx: DbTx, input: Omit<PersonEventInput, "eventType"> & { eventType: "contact.added" }): Promise<void>;
   now?: () => Date;
 }
 
@@ -104,11 +104,11 @@ export function parseCreationKey(key: unknown): string {
 }
 
 /**
- * Creates a contact in the caller's transaction, in the order of plan 4.3: the field plan, the replay by key, the identity match,
+ * Creates a contact in the caller's transaction, in this order: the field plan, the replay by key, the identity match,
  * the company, the insert, the event. Errors: 422 with the field messages or "Rename {Company} on its company page."; 409
  * `lead_exists` or `contact_exists` with `{ personId, name, email, others }`.
  */
-export async function addContact(deps: AddContactDeps, tx: DbHandle, actor: Actor, input: AddContactInput): Promise<AddContactResult> {
+export async function addContact(deps: AddContactDeps, tx: DbTx, actor: Actor, input: AddContactInput): Promise<AddContactResult> {
   const organizationId = actor.organizationId;
   const creationKey = parseCreationKey(input.creationKey);
   const plan = planLeadEdit(

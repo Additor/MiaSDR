@@ -3,12 +3,12 @@ import { sqlState } from "@/platform/db/errors";
 import { organizationTimeZone } from "@/contexts/tenancy/infrastructure/drizzle-organization-store";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { credentialCipher } from "@/contexts/integrations/infrastructure/credential-cipher";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { integrationAccounts, integrationCredentials, linkedinAccounts, sends } from "@/platform/db/schema";
 import type { AccountStatusChange, LinkedInAccountStore, LinkedInCredentials, SyncStatus, WebhookStatus } from "../application/linkedin-management";
 import type { GatewayAccount } from "../application/linkedin-ports";
 import { normalizePublicSlug } from "../domain/linkedin-identity";
-import { defaultWorkingHours, startOfLocalDay, type WorkingHours } from "../../domain/working-hours";
+import { defaultWorkingHours, startOfLocalDay } from "../../domain/working-hours";
 import { deleteProviderAccount, mergeProviderConfig, saveProviderCredentialTx } from "@/contexts/integrations/infrastructure/provider-accounts";
 import { SEND_COUNTED } from "../../domain/send-status";
 import { countMessagesToday } from "./linkedin-account-state";
@@ -217,7 +217,7 @@ export const drizzleLinkedInAccountStore: LinkedInAccountStore = {
     const orgZone = await organizationTimeZone(organizationId);
     return Promise.all(
       rows.map(async (row) => {
-        const hours = (row.workingHours as WorkingHours | null) ?? defaultWorkingHours(orgZone);
+        const hours = (row.workingHours) ?? defaultWorkingHours(orgZone);
         const zone = hours.timeZone;
         const [{ n }] = await db
           .select({ n: sql<number>`count(*)::int` })
@@ -289,6 +289,6 @@ export async function accountVendorOf(organizationId: string, accountId: string)
 }
 
 /** Clears the owner of every account the member owned in the organization. */
-export async function clearLinkedInOwner(tx: DbHandle, organizationId: string, userId: string): Promise<void> {
+export async function clearLinkedInOwner(tx: DbTx, organizationId: string, userId: string): Promise<void> {
   await tx.update(linkedinAccounts).set({ ownerUserId: null }).where(and(eq(linkedinAccounts.organizationId, organizationId), eq(linkedinAccounts.ownerUserId, userId)));
 }

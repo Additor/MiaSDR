@@ -18,7 +18,9 @@ import type {
   DealViewRow,
   PersonDealRow,
 } from "../application/deal-ports";
-import { rowsOf } from "@/platform/db/sql-values";
+import { rowsOf, uuidList } from "@/platform/db/sql-values";
+import { isUuid } from "@/shared/uuid";
+import { likeContains } from "@/shared/like";
 
 /*
  * crm-read: the explicit read model of the CRM screens ("Leads and CRM" in docs/decisions.md), like analytics.
@@ -41,10 +43,7 @@ import { rowsOf } from "@/platform/db/sql-values";
 const toDate = (value: unknown): Date => (value instanceof Date ? value : new Date(String(value)));
 const toDateOrNull = (value: unknown): Date | null => (value === null || value === undefined ? null : toDate(value));
 const toNumberOrNull = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
-const uuidList = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
 
-/** Escapes LIKE wildcards so a search for "50%" matches the text. */
-const likePattern = (term: string) => `%${term.slice(0, 100).replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
 // ---- Board ---------------------------------------------------------------------------------------------------
 
@@ -71,13 +70,12 @@ export function encodeCursor(at: string, id: string): string {
 }
 
 const CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
-const CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The position a cursor names, or null when it does not decode to an instant and a deal id. */
 export function decodeCursor(cursor: string): { at: string; id: string } | null {
   const parts = Buffer.from(cursor, "base64url").toString("utf8").split("|");
   const [at, id] = parts;
-  if (parts.length !== 2 || !CURSOR_AT.test(at) || Number.isNaN(Date.parse(at)) || !CURSOR_ID.test(id)) return null;
+  if (parts.length !== 2 || !CURSOR_AT.test(at) || Number.isNaN(Date.parse(at)) || !isUuid(id)) return null;
   return { at, id };
 }
 
@@ -88,7 +86,7 @@ function boardFilter(organizationId: string, query: BoardQuery): SQL {
   else if (query.owner) parts.push(sql`d.owner_user_id = ${query.owner}::uuid`);
   if (query.closedSince) parts.push(sql`(s.kind = 'open' or d.closed_at >= ${query.closedSince.toISOString()}::timestamptz)`);
   if (query.q) {
-    const pattern = likePattern(query.q);
+    const pattern = likeContains(query.q.slice(0, 100));
     parts.push(sql`(d.title ilike ${pattern} or p.full_name ilike ${pattern} or p.email ilike ${pattern} or c.name ilike ${pattern} or c.domain ilike ${pattern})`);
   }
   return sql.join(parts, sql` and `);
@@ -107,7 +105,7 @@ async function board(organizationId: string, query: BoardQuery): Promise<BoardCo
     await db.execute(sql`
       select d.stage_id, d.currency, count(*)::int as total, sum(d.amount_minor)::text as amount
       ${from}
-      where ${filter} and d.stage_id in (${stages})
+      where ${filter} and d.stage_id in ${stages}
       group by d.stage_id, d.currency`),
   );
 
@@ -130,7 +128,7 @@ async function board(organizationId: string, query: BoardQuery): Promise<BoardCo
         order by d.stage_changed_at desc, d.id desc
         limit ${query.limit + 1}
       ) card
-      where col.organization_id = ${organizationId} and col.id in (${stages})`),
+      where col.organization_id = ${organizationId} and col.id in ${stages}`),
   );
 
   return query.stageIds.map((stageId) => {
@@ -171,8 +169,30 @@ function toCard(row: CardSql): BoardCardRow {
 
 // ---- One deal, deals of people and companies -------------------------------------------------------------
 
+interface DealSql {
+  id: string;
+  person_id: string;
+  stage_id: string;
+  stage_kind: DealStageKind;
+  title: string;
+  owner_user_id: string | null;
+  amount_minor: string | number | null;
+  currency: string | null;
+  expected_close_on: string | null;
+  closed_at: unknown;
+  lost_reason: string | null;
+  stage_changed_at: unknown;
+  source_enrollment_id: string | null;
+  version: number;
+  created_by: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+  stage_name: string;
+  stage_position: number;
+}
+
 async function deal(organizationId: string, dealId: string): Promise<DealViewRow | null> {
-  const [row] = rowsOf<Record<string, unknown>>(
+  const [row] = rowsOf<DealSql>(
     await db.execute(sql`
       select d.id, d.person_id, d.stage_id, d.stage_kind, d.title, d.owner_user_id, d.amount_minor, d.currency,
              to_char(d.expected_close_on, 'YYYY-MM-DD') as expected_close_on, d.closed_at, d.lost_reason, d.stage_changed_at,
@@ -182,42 +202,56 @@ async function deal(organizationId: string, dealId: string): Promise<DealViewRow
   );
   if (!row) return null;
   return {
-    id: row.id as string,
-    personId: row.person_id as string,
-    stageId: row.stage_id as string,
-    stageKind: row.stage_kind as DealStageKind,
-    title: row.title as string,
-    ownerUserId: (row.owner_user_id as string | null) ?? null,
+    id: row.id,
+    personId: row.person_id,
+    stageId: row.stage_id,
+    stageKind: row.stage_kind,
+    title: row.title,
+    ownerUserId: row.owner_user_id,
     amountMinor: toNumberOrNull(row.amount_minor),
-    currency: (row.currency as string | null) ?? null,
-    expectedCloseOn: (row.expected_close_on as string | null) ?? null,
+    currency: row.currency,
+    expectedCloseOn: row.expected_close_on,
     closedAt: toDateOrNull(row.closed_at),
-    lostReason: (row.lost_reason as string | null) ?? null,
+    lostReason: row.lost_reason,
     stageChangedAt: toDate(row.stage_changed_at),
-    sourceEnrollmentId: (row.source_enrollment_id as string | null) ?? null,
-    version: row.version as number,
-    createdBy: (row.created_by as string | null) ?? null,
+    sourceEnrollmentId: row.source_enrollment_id,
+    version: row.version,
+    createdBy: row.created_by,
     createdAt: toDate(row.created_at),
     updatedAt: toDate(row.updated_at),
-    stageName: row.stage_name as string,
-    stagePosition: row.stage_position as number,
+    stageName: row.stage_name,
+    stagePosition: row.stage_position,
   };
+}
+
+interface PersonDealSql {
+  id: string;
+  person_id: string;
+  title: string;
+  stage_id: string;
+  stage_name: string;
+  stage_kind: DealStageKind;
+  amount_minor: string | number | null;
+  currency: string | null;
+  closed_at: unknown;
+  stage_changed_at: unknown;
+  created_at: unknown;
 }
 
 const personDealSelect = sql`
   select d.id, d.person_id, d.title, d.stage_id, s.name as stage_name, d.stage_kind, d.amount_minor, d.currency, d.closed_at, d.stage_changed_at, d.created_at
   from deals d join deal_stages s on s.id = d.stage_id and s.organization_id = d.organization_id`;
 
-function toPersonDeal(row: Record<string, unknown>): PersonDealRow {
+function toPersonDeal(row: PersonDealSql): PersonDealRow {
   return {
-    id: row.id as string,
-    personId: row.person_id as string,
-    title: row.title as string,
-    stageId: row.stage_id as string,
-    stageName: row.stage_name as string,
-    stageKind: row.stage_kind as DealStageKind,
+    id: row.id,
+    personId: row.person_id,
+    title: row.title,
+    stageId: row.stage_id,
+    stageName: row.stage_name,
+    stageKind: row.stage_kind,
     amountMinor: toNumberOrNull(row.amount_minor),
-    currency: (row.currency as string | null) ?? null,
+    currency: row.currency,
     closedAt: toDateOrNull(row.closed_at),
     stageChangedAt: toDate(row.stage_changed_at),
     createdAt: toDate(row.created_at),
@@ -226,14 +260,14 @@ function toPersonDeal(row: Record<string, unknown>): PersonDealRow {
 
 async function dealsOfPeople(organizationId: string, personIds: readonly string[]): Promise<PersonDealRow[]> {
   if (personIds.length === 0) return [];
-  const rows = rowsOf<Record<string, unknown>>(
-    await db.execute(sql`${personDealSelect} where d.organization_id = ${organizationId} and d.person_id in (${uuidList(personIds)}) order by d.created_at desc, d.id desc`),
+  const rows = rowsOf<PersonDealSql>(
+    await db.execute(sql`${personDealSelect} where d.organization_id = ${organizationId} and d.person_id in ${uuidList(personIds)} order by d.created_at desc, d.id desc`),
   );
   return rows.map(toPersonDeal);
 }
 
 async function dealsOfCompany(organizationId: string, companyId: string): Promise<PersonDealRow[]> {
-  const rows = rowsOf<Record<string, unknown>>(
+  const rows = rowsOf<PersonDealSql>(
     await db.execute(sql`
       ${personDealSelect}
       join people p on p.id = d.person_id and p.organization_id = d.organization_id
@@ -271,28 +305,43 @@ const contactSelect = sql`
          (select max(e.created_at) from events e where e.organization_id = p.organization_id and e.person_id = p.id) as last_activity_at
   ${contactFrom}`;
 
-function toContact(row: Record<string, unknown>): ContactListRow {
+interface ContactSql {
+  id: string;
+  name: string | null;
+  email: string | null;
+  linkedin_slug: string | null;
+  linkedin_url: string | null;
+  title: string | null;
+  company_id: string | null;
+  company_name: string | null;
+  converted_at: unknown;
+  do_not_contact: boolean;
+  latest_deal_id: string | null;
+  latest_stage_id: string | null;
+  latest_stage_name: string | null;
+  latest_stage_kind: DealStageKind | null;
+  latest_owner_user_id: string | null;
+  open_deals: number;
+  last_activity_at: unknown;
+}
+
+function toContact(row: ContactSql): ContactListRow {
   return {
-    id: row.id as string,
-    name: (row.name as string | null) ?? null,
-    email: (row.email as string | null) ?? null,
-    linkedinSlug: (row.linkedin_slug as string | null) ?? null,
-    linkedinUrl: (row.linkedin_url as string | null) ?? null,
-    title: (row.title as string | null) ?? null,
-    companyId: (row.company_id as string | null) ?? null,
-    companyName: (row.company_name as string | null) ?? null,
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    linkedinSlug: row.linkedin_slug,
+    linkedinUrl: row.linkedin_url,
+    title: row.title,
+    companyId: row.company_id,
+    companyName: row.company_name,
     convertedAt: toDate(row.converted_at),
-    openDeals: row.open_deals as number,
+    openDeals: row.open_deals,
     lastActivityAt: toDateOrNull(row.last_activity_at),
-    doNotContact: Boolean(row.do_not_contact),
-    latestDeal: row.latest_deal_id
-      ? {
-          id: row.latest_deal_id as string,
-          stageId: row.latest_stage_id as string,
-          stageName: row.latest_stage_name as string,
-          stageKind: row.latest_stage_kind as DealStageKind,
-          ownerUserId: (row.latest_owner_user_id as string | null) ?? null,
-        }
+    doNotContact: row.do_not_contact,
+    // The join finds the deal and its stage together, or neither.
+    latestDeal: row.latest_deal_id && row.latest_stage_id && row.latest_stage_name && row.latest_stage_kind
+      ? { id: row.latest_deal_id, stageId: row.latest_stage_id, stageName: row.latest_stage_name, stageKind: row.latest_stage_kind, ownerUserId: row.latest_owner_user_id }
       : null,
   };
 }
@@ -308,7 +357,7 @@ const CONTACT_ORDER: Record<ContactSort, SQL> = {
 function contactWhere(query: ContactFilter & { q?: string }): SQL {
   const parts: SQL[] = [];
   if (query.q) {
-    const pattern = likePattern(query.q);
+    const pattern = likeContains(query.q.slice(0, 100));
     parts.push(sql`and (p.full_name ilike ${pattern} or p.email ilike ${pattern} or p.title ilike ${pattern} or c.name ilike ${pattern} or c.domain ilike ${pattern})`);
   }
   if (query.owner === "none") parts.push(sql`and ld.id is not null and ld.owner_user_id is null`);
@@ -319,7 +368,7 @@ function contactWhere(query: ContactFilter & { q?: string }): SQL {
 
 async function contacts(organizationId: string, query: ContactFilter & { q?: string; sort: ContactSort; page: number; pageSize: number }) {
   const where = contactWhere(query);
-  const rows = rowsOf<Record<string, unknown>>(
+  const rows = rowsOf<ContactSql>(
     await db.execute(sql`
       ${contactSelect}
       where p.organization_id = ${organizationId} and p.lifecycle = 'contact' ${where}
@@ -360,15 +409,35 @@ async function contactExportColumns(organizationId: string) {
   );
 }
 
+interface ContactExportSql {
+  id: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  linkedin_slug: string | null;
+  linkedin_url: string | null;
+  title: string | null;
+  custom: Record<string, unknown> | null;
+  company_name: string | null;
+  company_domain: string | null;
+  latest_owner_user_id: string | null;
+  latest_title: string | null;
+  latest_stage_name: string | null;
+  open_deals: number;
+  converted_at_text: string;
+  contact_since: string;
+  last_activity_on: string | null;
+}
+
 const EXPORT_BATCH = 1000;
 
 /** Keyset pages on (converted_at, id), newest first. The cursor keeps converted_at as text, because a JS Date drops microseconds. */
 async function* contactsForExport(organizationId: string, scope: ContactExportScope, timeZone: string): AsyncGenerator<ContactExportRow[]> {
-  const scoped = "ids" in scope ? (scope.ids.length > 0 ? sql`and p.id in (${uuidList(scope.ids)})` : sql`and false`) : contactWhere(scope.filter);
+  const scoped = "ids" in scope ? (scope.ids.length > 0 ? sql`and p.id in ${uuidList(scope.ids)}` : sql`and false`) : contactWhere(scope.filter);
   let cursor: { at: string; id: string } | null = null;
   for (;;) {
     const after: SQL = cursor ? sql`and (p.converted_at, p.id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : sql``;
-    const rows = rowsOf<Record<string, unknown>>(
+    const rows = rowsOf<ContactExportSql>(
       await db.execute(sql`
         select p.id, coalesce(p.full_name, p.email) as name, p.email, p.phone, p.linkedin_slug, p.linkedin_url, p.title, p.custom,
                c.name as company_name, c.domain as company_domain,
@@ -385,32 +454,32 @@ async function* contactsForExport(organizationId: string, scope: ContactExportSc
     if (rows.length === 0) return;
     yield rows.map(
       (row): ContactExportRow => ({
-        id: row.id as string,
-        name: (row.name as string | null) ?? null,
-        email: (row.email as string | null) ?? null,
-        phone: (row.phone as string | null) ?? null,
-        linkedinSlug: (row.linkedin_slug as string | null) ?? null,
-        linkedinUrl: (row.linkedin_url as string | null) ?? null,
-        title: (row.title as string | null) ?? null,
-        companyName: (row.company_name as string | null) ?? null,
-        companyDomain: (row.company_domain as string | null) ?? null,
-        ownerUserId: (row.latest_owner_user_id as string | null) ?? null,
-        latestDealTitle: (row.latest_title as string | null) ?? null,
-        latestStageName: (row.latest_stage_name as string | null) ?? null,
-        openDeals: row.open_deals as number,
-        contactSince: row.contact_since as string,
-        lastActivityOn: (row.last_activity_on as string | null) ?? null,
-        custom: (row.custom as Record<string, unknown> | null) ?? {},
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        phone: row.phone,
+        linkedinSlug: row.linkedin_slug,
+        linkedinUrl: row.linkedin_url,
+        title: row.title,
+        companyName: row.company_name,
+        companyDomain: row.company_domain,
+        ownerUserId: row.latest_owner_user_id,
+        latestDealTitle: row.latest_title,
+        latestStageName: row.latest_stage_name,
+        openDeals: row.open_deals,
+        contactSince: row.contact_since,
+        lastActivityOn: row.last_activity_on,
+        custom: row.custom ?? {},
       }),
     );
     if (rows.length < EXPORT_BATCH) return;
     const last = rows[rows.length - 1];
-    cursor = { at: last.converted_at_text as string, id: last.id as string };
+    cursor = { at: last.converted_at_text, id: last.id };
   }
 }
 
 async function contactsOfCompany(organizationId: string, companyId: string): Promise<ContactListRow[]> {
-  const rows = rowsOf<Record<string, unknown>>(
+  const rows = rowsOf<ContactSql>(
     await db.execute(sql`
       ${contactSelect}
       where p.organization_id = ${organizationId} and p.lifecycle = 'contact' and p.company_id = ${companyId}::uuid
@@ -454,7 +523,7 @@ async function openAmounts(organizationId: string, companyIds: readonly string[]
       select p.company_id, d.currency, sum(d.amount_minor)::text as amount
       from deals d join people p on p.id = d.person_id and p.organization_id = d.organization_id
       where d.organization_id = ${organizationId} and d.stage_kind = 'open' and d.amount_minor is not null and d.currency is not null
-        and p.company_id in (${uuidList(companyIds)})
+        and p.company_id in ${uuidList(companyIds)}
       group by p.company_id, d.currency
       order by d.currency`),
   );
@@ -472,8 +541,18 @@ const COMPANY_ORDER: Record<CompanySort, SQL> = {
   open_deals: sql`order by open_deals desc, lower(coalesce(c.name, c.domain)), c.id`,
 };
 
+interface CompanySql {
+  id: string;
+  name: string | null;
+  domain: string;
+  linkedin_url: string | null;
+  contacts: number;
+  open_deals: number;
+  last_activity_at: unknown;
+}
+
 async function companies(organizationId: string, query: { q?: string; sort: CompanySort; page: number; pageSize: number }) {
-  const pattern = query.q ? likePattern(query.q) : null;
+  const pattern = query.q ? likeContains(query.q.slice(0, 100)) : null;
   const search = pattern ? sql`and (c.name ilike ${pattern} or c.domain ilike ${pattern})` : sql``;
   // Listed once stamped (Add company, a merge, losing its last contact) or while it has a contact. Leads-only companies stay off.
   const base = sql`
@@ -482,7 +561,7 @@ async function companies(organizationId: string, query: { q?: string; sort: Comp
     left join open_counts oc on oc.company_id = c.id
     where c.organization_id = ${organizationId} ${search}
       and (c.crm_listed_at is not null or exists (select 1 from people p where p.organization_id = c.organization_id and p.company_id = c.id and p.lifecycle = 'contact'))`;
-  const rows = rowsOf<Record<string, unknown>>(
+  const rows = rowsOf<CompanySql>(
     await db.execute(sql`
       ${companyCounts(organizationId)}
       select c.id, c.name, c.domain, c.linkedin_url, coalesce(cc.contacts, 0)::int as contacts, coalesce(oc.open_deals, 0)::int as open_deals, ${companyActivity} as last_activity_at
@@ -491,27 +570,40 @@ async function companies(organizationId: string, query: { q?: string; sort: Comp
       limit ${query.pageSize} offset ${(query.page - 1) * query.pageSize}`),
   );
   const [count] = rowsOf<{ total: number }>(await db.execute(sql`${companyCounts(organizationId)} select count(*)::int as total ${base}`));
-  const amounts = await openAmounts(organizationId, rows.map((row) => row.id as string));
+  const amounts = await openAmounts(organizationId, rows.map((row) => row.id));
   return {
     rows: rows.map(
       (row): CompanyListRow => ({
-        id: row.id as string,
-        name: (row.name as string | null) ?? null,
-        domain: row.domain as string,
-        linkedinUrl: (row.linkedin_url as string | null) ?? null,
-        contacts: row.contacts as number,
-        openDeals: row.open_deals as number,
+        id: row.id,
+        name: row.name,
+        domain: row.domain,
+        linkedinUrl: row.linkedin_url,
+        contacts: row.contacts,
+        openDeals: row.open_deals,
         lastActivityAt: toDateOrNull(row.last_activity_at),
-        openAmounts: amounts.get(row.id as string) ?? [],
+        openAmounts: amounts.get(row.id) ?? [],
       }),
     ),
     total: count?.total ?? 0,
   };
 }
 
+interface CompanyDetailSql {
+  id: string;
+  name: string | null;
+  domain: string;
+  linkedin_url: string | null;
+  custom: Record<string, unknown> | null;
+  created_at: unknown;
+  version: number;
+  crm_listed_at: unknown;
+  contacts: number;
+  leads: number;
+}
+
 /** Any company of the organization, listed or not, with its version, other domains and people counts. */
 async function company(organizationId: string, companyId: string): Promise<CompanyDetailRow | null> {
-  const [row] = rowsOf<Record<string, unknown>>(
+  const [row] = rowsOf<CompanyDetailSql>(
     await db.execute(sql`
       select c.id, c.name, c.domain, c.linkedin_url, c.custom, c.created_at, c.version, c.crm_listed_at,
              (select count(*)::int from people p where p.organization_id = c.organization_id and p.company_id = c.id and p.lifecycle = 'contact') as contacts,
@@ -526,17 +618,17 @@ async function company(organizationId: string, companyId: string): Promise<Compa
       order by cda.created_at, cda.domain`),
   );
   return {
-    id: row.id as string,
-    name: (row.name as string | null) ?? null,
-    domain: row.domain as string,
-    linkedinUrl: (row.linkedin_url as string | null) ?? null,
-    custom: (row.custom as Record<string, unknown> | null) ?? {},
+    id: row.id,
+    name: row.name,
+    domain: row.domain,
+    linkedinUrl: row.linkedin_url,
+    custom: row.custom ?? {},
     createdAt: toDate(row.created_at),
-    version: row.version as number,
+    version: row.version,
     crmListedAt: toDateOrNull(row.crm_listed_at),
     aliases: aliases.map((alias) => ({ domain: alias.domain, mergedName: alias.merged_name ?? null })),
-    contacts: row.contacts as number,
-    leads: row.leads as number,
+    contacts: row.contacts,
+    leads: row.leads,
   };
 }
 
@@ -550,7 +642,7 @@ async function companySummaries(organizationId: string, companyIds: readonly str
       from companies c
       join contact_counts cc on cc.company_id = c.id
       left join open_counts oc on oc.company_id = c.id
-      where c.organization_id = ${organizationId} and c.id in (${uuidList(companyIds)})`),
+      where c.organization_id = ${organizationId} and c.id in ${uuidList(companyIds)}`),
   );
   for (const row of rows) out.set(row.id, { contacts: row.contacts, openDeals: row.open_deals });
   return out;

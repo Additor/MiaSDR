@@ -1,6 +1,8 @@
+import { UUID_PATTERN } from "@/shared/uuid";
+
 /**
  * Mia's chat: a person asks, Mia reads leads, conversations and Brain through read-only tools and answers. Nothing it
- * says changes anything: it has no tool that writes, sends or opens the web. "Mia chat" in docs/decisions.md.
+ * says changes anything: it has no tool that writes, sends or opens the web. "Mia" in docs/decisions.md.
  */
 
 /** The tools a chat may call. The architecture test pins this list beside `MIA_RUN_TOOLS`: each name is a decision about what a chat can read. */
@@ -40,8 +42,7 @@ export interface ChatLink {
 /** What a stored message holds. A tool part keeps its name and links, never what the tool returned. */
 export type ChatPart = { type: "text"; text: string } | { type: "tool"; name: MiaChatTool; failed: boolean; links: ChatLink[] };
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const APP_PATHS = [new RegExp(`^/(leads|crm/contacts|crm/companies|inbox|brain)/${UUID}$`, "i"), /^\/brain$/];
+const APP_PATHS = [new RegExp(`^/(leads|crm/contacts|crm/companies|inbox|brain)/${UUID_PATTERN}$`, "i"), /^\/brain$/];
 
 /**
  * The only addresses an answer can link to. An answer that a reply steered still cannot send a person, or what they

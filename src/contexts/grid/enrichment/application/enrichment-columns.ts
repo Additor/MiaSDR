@@ -8,6 +8,7 @@ import type { VerificationStatus } from "../domain/enrichment-contracts";
 import { acceptsText, inputsCovered } from "../domain/enrichment-inputs";
 import type { AdapterRegistry, ColumnChange, ColumnRow, GridRunStore, NewColumn, ProviderStore } from "./enrichment-ports";
 import { assertNoDependencyLoop } from "../../domain/column-config";
+import { must } from "@/shared/must";
 
 export interface ColumnDeps {
   store: GridRunStore;
@@ -312,7 +313,7 @@ export async function updateRunnableColumn(deps: ColumnDeps, actor: Actor, table
     const own = new Set([column.key, ...columns.filter((c) => c.config.sourceColumnKey === column.key).map((c) => c.key)]);
     const config = { ...column.config } as Record<string, unknown>;
     let dependsOn = column.dependsOn;
-    const change: ColumnChange = { inserts: [], updates: [] };
+    const change = { inserts: [], updates: [] } as ColumnChange & Required<Pick<ColumnChange, "updates">>;
     if (input.delaySeconds !== undefined) config.delaySeconds = input.delaySeconds;
     const waterfallOnly = input.maxCostCents !== undefined || input.maxCredits !== undefined || input.onRateLimit !== undefined;
     if (waterfallOnly && column.type !== "waterfall") throw new ValidationError("Only waterfall columns have caps and a rate-limit choice.");
@@ -353,7 +354,7 @@ export async function updateRunnableColumn(deps: ColumnDeps, actor: Actor, table
       if (input.steps) {
         if (column.type !== "waterfall") throw new ValidationError("Only waterfall columns have steps.");
         if (input.steps.length === 0 || input.steps.length > 8) throw new ValidationError("A waterfall needs 1 to 8 steps.");
-        const exposed = Object.keys((config.outputs ?? {}) as Record<string, string>);
+        const exposed = Object.keys((config.outputs ?? {}));
         const mapped = (config.inputs ?? {}) as Record<string, string>;
         for (const [i, action] of stepActions.entries()) {
           for (const key of exposed) if (!action.outputs.some((o) => o.key === key)) throw new ValidationError(`Step ${i + 1} (${action.name}) has no "${key}" output.`);
@@ -385,10 +386,10 @@ export async function updateRunnableColumn(deps: ColumnDeps, actor: Actor, table
     const loop = dependsOn.find((k) => own.has(k));
     if (loop) throw new ValidationError("A column cannot read its own output.");
     assertNoDependencyLoop(columns, { key: column.key, dependsOn });
-    change.updates!.push({ id: column.id, config, dependsOn, autoRun: input.autoRun });
+    change.updates.push({ id: column.id, config, dependsOn, autoRun: input.autoRun });
     return change;
   });
-  return result.updated.find((c) => c.id === columnId)!;
+  return must(result.updated.find((c) => c.id === columnId), "the edited column");
 }
 
 /**
@@ -420,7 +421,7 @@ export function aiConfigProblem(issues: ReadonlyArray<{ path: ReadonlyArray<Prop
 }
 
 /** Applies a new output list to an AI config: reuses columns, refuses a retype over values, and plans the new columns. */
-async function editAiOutputs(columns: ColumnRow[], column: ColumnRow, current: AiConfig, requested: AiOutputInput[], config: Record<string, unknown>, change: ColumnChange, hasValues: (key: string) => Promise<boolean>) {
+async function editAiOutputs(columns: ColumnRow[], column: ColumnRow, current: AiConfig, requested: AiOutputInput[], config: Record<string, unknown>, change: ColumnChange & Required<Pick<ColumnChange, "updates">>, hasValues: (key: string) => Promise<boolean>) {
   if (requested.length === 0) throw new ValidationError("An AI column needs at least one output field.");
   if (new Set(requested.map((o) => o.key)).size !== requested.length) throw new ValidationError("Output field keys must be unique.");
   const matches = matchAiOutputs(current, columns, requested);
@@ -436,7 +437,7 @@ async function editAiOutputs(columns: ColumnRow[], column: ColumnRow, current: A
       if (await hasValues(reused.key)) {
         throw new ValidationError(`"${reused.name}" already has values, so it cannot change from ${valueTypeOf(reused)} to ${field.type}. Clear its values first, or add a new field with the type you want.`);
       }
-      change.updates!.push({ id: reused.id, config: { ...reused.config, valueType: field.type } });
+      change.updates.push({ id: reused.id, config: { ...reused.config, valueType: field.type } });
     }
   }
   // New columns sit after the last column this AI column already fills, or after the AI column itself.

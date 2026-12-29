@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import type { PersonEventInput } from "@/contexts/conversations/application/person-ports";
 import type { AddContactInput, AddContactResult } from "@/contexts/people/application/add-contact";
 import type { ConvertInput, ConvertResult } from "@/contexts/people/application/convert-to-contact";
@@ -84,48 +84,48 @@ export interface DealStore {
    * The organization's stages in position order. An organization with none gets the defaults: an unlocked count first, and
    * only when it is zero the pipeline lock and an insert that skips names already there. With stages, it takes no lock.
    */
-  ensureStages(tx: DbHandle, organizationId: string): Promise<DealStage[]>;
+  ensureStages(tx: DbTx, organizationId: string): Promise<DealStage[]>;
   /** Stages in position order, with no write. */
   listStages(organizationId: string, handle?: DbHandle): Promise<DealStage[]>;
   /** Deals per stage id. */
   stageDealCounts(organizationId: string, handle?: DbHandle): Promise<Map<string, number>>;
   /** The deal an earlier call with this key created for the person, and what that call stopped. */
-  byIdempotencyKey(tx: DbHandle, organizationId: string, personId: string, key: string): Promise<{ dealId: string; stopped: StoppedCounts } | null>;
+  byIdempotencyKey(tx: DbTx, organizationId: string, personId: string, key: string): Promise<{ dealId: string; stopped: StoppedCounts } | null>;
   /** The person's primary deal, in the order of `primaryDeal` (domain/primary-deal.ts): open first, newest, higher id. */
-  primaryDealIdOfPerson(tx: DbHandle, organizationId: string, personId: string): Promise<string | null>;
+  primaryDealIdOfPerson(tx: DbTx, organizationId: string, personId: string): Promise<string | null>;
   /** Null when a deal with the same idempotency key exists for the person (a concurrent call won). */
-  insert(tx: DbHandle, deal: NewDeal): Promise<DealRow | null>;
+  insert(tx: DbTx, deal: NewDeal): Promise<DealRow | null>;
   /** The deal `FOR UPDATE`, or null when it is not in the organization. */
-  lock(tx: DbHandle, organizationId: string, dealId: string): Promise<DealRow | null>;
+  lock(tx: DbTx, organizationId: string, dealId: string): Promise<DealRow | null>;
   /** Applies the patch and adds one to `version`. */
-  update(tx: DbHandle, organizationId: string, dealId: string, patch: DealPatch, now: Date): Promise<DealRow>;
-  delete(tx: DbHandle, organizationId: string, dealId: string): Promise<void>;
+  update(tx: DbTx, organizationId: string, dealId: string, patch: DealPatch, now: Date): Promise<DealRow>;
+  delete(tx: DbTx, organizationId: string, dealId: string): Promise<void>;
 
   /** Takes the organization's pipeline lock (transaction-scoped) and returns its stages in position order. */
-  lockStages(tx: DbHandle, organizationId: string): Promise<DealStage[]>;
-  insertStage(tx: DbHandle, organizationId: string, stage: { name: string; kind: DealStageKind; position: number }): Promise<DealStage>;
-  renameStage(tx: DbHandle, organizationId: string, stageId: string, name: string, now: Date): Promise<void>;
+  lockStages(tx: DbTx, organizationId: string): Promise<DealStage[]>;
+  insertStage(tx: DbTx, organizationId: string, stage: { name: string; kind: DealStageKind; position: number }): Promise<DealStage>;
+  renameStage(tx: DbTx, organizationId: string, stageId: string, name: string, now: Date): Promise<void>;
   /** Writes the positions in one transaction; the position key is checked at commit, so a swap works. */
-  setPositions(tx: DbHandle, organizationId: string, positions: Array<{ id: string; position: number }>, now: Date): Promise<void>;
-  deleteStage(tx: DbHandle, organizationId: string, stageId: string): Promise<void>;
-  audit(tx: DbHandle, entry: AuditEntry): Promise<void>;
+  setPositions(tx: DbTx, organizationId: string, positions: Array<{ id: string; position: number }>, now: Date): Promise<void>;
+  deleteStage(tx: DbTx, organizationId: string, stageId: string): Promise<void>;
+  audit(tx: DbTx, entry: AuditEntry): Promise<void>;
 }
 
 export interface UnitOfWork {
   /** Runs `fn` in one transaction. `lockTimeout` sets `SET LOCAL lock_timeout = '5s'` first. */
-  run<T>(fn: (tx: DbHandle) => Promise<T>, options?: { lockTimeout?: boolean }): Promise<T>;
+  run<T>(fn: (tx: DbTx) => Promise<T>, options?: { lockTimeout?: boolean }): Promise<T>;
 }
 
 /** The leads use case `convertToContact`, bound to its ports. Runs in the caller's transaction. */
-export type ConvertLead = (tx: DbHandle, input: ConvertInput) => Promise<ConvertResult>;
+export type ConvertLead = (tx: DbTx, input: ConvertInput) => Promise<ConvertResult>;
 
 /**
  * The leads use case `addContact`, bound to its ports by the composition root ("Contacts and Companies CRUD" in docs/decisions.md). Runs in the caller's transaction, so `addContactWithDeal` commits the contact and its deal together.
  */
-export type CreateContact = (tx: DbHandle, actor: Actor, input: AddContactInput) => Promise<AddContactResult>;
+export type CreateContact = (tx: DbTx, actor: Actor, input: AddContactInput) => Promise<AddContactResult>;
 
 /** The name and company of a person, read in the caller's transaction, for a deal's default title. Null when the person is not there. */
-export type DealTitleParts = (tx: DbHandle, organizationId: string, personId: string) => Promise<{ name: string | null; companyName: string | null } | null>;
+export type DealTitleParts = (tx: DbTx, organizationId: string, personId: string) => Promise<{ name: string | null; companyName: string | null } | null>;
 
 /** A person as the deal screens show them, any lifecycle. */
 export interface DealPerson {
@@ -152,7 +152,7 @@ export interface DealPeople {
 export type DealOutreach = Pick<ConversionOutreach, "latestRepliedEnrollment" | "enrollmentSources">;
 
 export interface DealEvents {
-  append(tx: DbHandle, input: PersonEventInput): Promise<void>;
+  append(tx: DbTx, input: PersonEventInput): Promise<void>;
 }
 
 export interface DealMembers {

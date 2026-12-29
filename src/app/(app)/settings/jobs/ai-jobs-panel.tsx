@@ -16,6 +16,7 @@ import { isRequeueableSkip } from "@/contexts/conversations/ai/domain/ai-job-req
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/components/ui/utils";
 import { RULED_LIST, RULED_ROW, SettingsSection } from "../settings-section";
+import { DAY_MS } from "@/shared/utc-day";
 
 interface FailedAiJob {
   id: string;
@@ -49,9 +50,9 @@ interface TickFailure {
 const KIND_LABEL = { classification: "Reply type pick", initial_draft: "Draft" } as const;
 const WINDOWS = [
   { label: "the last hour", ms: 3_600_000 },
-  { label: "the last 24 hours", ms: 86_400_000 },
-  { label: "the last 7 days", ms: 7 * 86_400_000 },
-  { label: "the last 30 days", ms: 30 * 86_400_000 },
+  { label: "the last 24 hours", ms: DAY_MS },
+  { label: "the last 7 days", ms: 7 * DAY_MS },
+  { label: "the last 30 days", ms: 30 * DAY_MS },
 ];
 
 const WINDOW_ITEMS = WINDOWS.map((w, i) => ({ value: String(i), label: w.label }));

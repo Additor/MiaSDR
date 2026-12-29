@@ -45,7 +45,7 @@ export const drizzleEnrollmentAdminStore: EnrollmentAdminStore = {
         const changed = await endEnrollmentsTx(tx, and(eq(campaignEnrollments.organizationId, organizationId), inArray(campaignEnrollments.id, removable)), { status: "removed", reason: "removed" }, now);
         live = changed.map((r) => r.id);
         if (channel === "linkedin" && live.length > 0) {
-          await tx.update(linkedinEnrollmentDetails).set({ resolveNextAttemptAt: null }).where(inArray(linkedinEnrollmentDetails.enrollmentId, live));
+          await tx.update(linkedinEnrollmentDetails).set({ resolveNextAttemptAt: null }).where(and(eq(linkedinEnrollmentDetails.organizationId, organizationId), inArray(linkedinEnrollmentDetails.enrollmentId, live)));
         }
       }
       const alreadyRemoved = found.filter((e) => e.status === REMOVED_STATUS).length;

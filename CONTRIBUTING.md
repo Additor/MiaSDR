@@ -27,12 +27,13 @@ Open `http://localhost:3000`. The first visit asks you to create the owner accou
 
 ```
 src/app/            routes and screens; route handlers stay thin; _lib/api.ts holds the route wrappers, _lib/api-client.ts the browser caller
-src/contexts/<ctx>/ one bounded context: ai (every model call), brain (what an organization knows, shown as Brain), people (leads, contacts, companies), outreach, conversations, deals, grid, identity, tenancy, agent-access (MCP tokens, limits, activity), integrations, analytics
+src/contexts/<ctx>/ one bounded context: ai (every model call), brain (what an organization knows, shown as Brain), people (leads, contacts, companies), outreach, conversations, deals, grid, mia (the agent that fills Brain, checks fit and chats), identity, tenancy, agent-access (MCP tokens, limits, activity), integrations, analytics
   domain/           pure rules with unit tests; imports no framework, database or other layer
   application/      use cases and ports; checks permissions; never imports infrastructure
   infrastructure/   Drizzle stores, read models and adapters (Gmail, Unipile, Anthropic, OpenRouter)
   <subdomain>/      the same three layers for one part of a large context:
-                    outreach/email, outreach/linkedin, conversations/ai, conversations/actions, conversations/after-reply
+                    outreach/email, outreach/linkedin, conversations/ai, conversations/actions, conversations/after-reply, grid/enrichment
+src/read-models/    screen reads that join the tables of several contexts
 src/composition/    wiring that spans contexts; routes import it, no context does
 src/platform/       the database (client, schema barrel, migrations, shared read predicates) and the job scheduler
 src/shared/         the kernel: errors, env, time zones, formatting; imports nothing above it
@@ -46,17 +47,25 @@ New infrastructure files take one of these names: `drizzle-<noun>-store.ts` for 
 
 Unit tests of `domain/` and `application/` sit next to the file they test. Tests of `infrastructure/` and `src/platform/db`, most of them integration tests against Postgres, sit in that folder's `__tests__/`.
 
-The tiers under `src/` import downward only: `shared`, then `platform`, then the contexts, then `composition`, then `app`.
+The tiers under `src/` import downward only: `shared`, then `platform`, then the contexts, then `read-models`, then `composition`, then `app`. [The feature map](docs/feature-map.md) says which pages, use cases and browser specs belong to a feature.
 
-A route handler calls `withActor`, `withAdmin` or `withUser`, then one use case. These checks keep the layers apart:
+A route handler calls `withActor` or `withAdmin`, then one use case. These checks keep the layers apart:
 
-- ESLint (`eslint.config.mjs`) stops `domain/` from importing `application/`, `infrastructure/`, `src/platform`, Next.js, React or Drizzle. It stops `application/` from importing `infrastructure/` and runtime `src/platform` code: a use case takes the database and job slots through ports, and may import platform types and the driver-free `@/platform/db/errors`.
-- `src/architecture/context-dependencies.test.ts` keeps contexts in layers (identity, tenancy, agent-access, integrations, ai, people, outreach, conversations, then deals, grid and analytics): a context imports only lower layers and never `src/composition`. When a lower context needs a higher one, declare a port in the lower context and wire it in `src/composition`.
+- ESLint (`eslint.config.mjs`) stops `domain/` from importing `application/`, `infrastructure/`, `src/platform`, Next.js, React or Drizzle. It also keeps the clock, random values and `process.env` out of `domain/`, queries out of `src/app` and `src/components`, and the UI out of everything below it. It stops `application/` from importing `infrastructure/` and runtime `src/platform` code: a use case takes the database and job slots through ports, and may import platform types and the driver-free `@/platform/db/errors`.
+- `src/architecture/context-dependencies.test.ts` keeps contexts in layers (identity, tenancy, agent-access, integrations, ai, brain, people, outreach, conversations, then deals, grid and analytics, then mia): a context imports only lower layers and never `src/composition`. When a lower context needs a higher one, declare a port in the lower context and wire it in `src/composition`.
 - `src/architecture/context-dependencies.test.ts` also keeps `src/shared` free of every tier above it, lets `src/platform` import a context only where its shrink-only list allows, and keeps Drizzle, the driver and the schema barrel out of `src/composition`: a query there belongs in the context that owns the table.
 - `src/architecture/context-dependencies.test.ts` also fixes what a context publishes to the contexts above it: `domain/`, `application/`, schema and composition files, plus the few infrastructure modules in `PUBLISHED_INFRASTRUCTURE`. Wiring that spans contexts lives in `src/composition` (`deals.ts`, `person-lifecycle.ts`, `inbox-filing.ts`).
 - `src/architecture/app-boundaries.test.ts` lets `src/app` and `src/components` import a context's `infrastructure/` only through its composition files (`composition.ts`, `*-composition.ts`) and identity's session and auth modules. Add a wired deps function to the composition file instead of importing a store.
 - `src/architecture/table-ownership.test.ts` lets only the context that declares a table write it, and lets a context read a higher layer's tables only through that context's read model. It reads imported tables and the table names after `from` and `join` in raw `sql` templates, and scans `src/platform` too.
-- `src/architecture/status-guards.test.ts` checks that every write of `drafts.status` and `campaign_enrollments.status` names the statuses it moves from, as the transition tables in `conversations/domain/draft-status.ts` and `outreach/domain/enrollment-status.ts` define.
+- `src/architecture/lint-rules.test.ts` puts one violation of each ESLint restriction in each part of the tree and expects lint to report it. A new restriction gets a case there.
+- `src/architecture/copied-functions.test.ts` finds a function that stands in two files. Move it to the lowest layer that both may import. `eslint.local-rules.mjs` holds the two lint rules that compute something: a day in milliseconds, and a noun picked by hand for a number.
+- `src/architecture/doc-comments.test.ts` finds a doc comment that lost its code, and `docs-names.test.ts` a quoted section of `docs/decisions.md` that does not exist.
+- `src/architecture/released-migrations.test.ts` holds each released migration to its hash. A change goes in a new migration.
+- `src/architecture/claim-fences.test.ts` checks that every write that ends a queue claim checks the claim's token (`heldBy` or `heldSince`), in every table that declares a `claim_token`.
+- `src/architecture/module-state.test.ts` refuses a lock, a cache or a registry at the top of a module without a reason: another process does not see it.
+- `src/architecture/status-guards.test.ts` checks that every write of a status with a transition table (drafts, sends, enrollments, campaigns, follow-up runs and the others in `GUARDED`) names the statuses it moves from.
+- `src/architecture/organization-scope.test.ts` checks that every query on a table with an `organization_id` filters by it. A statement that cannot (a worker's sweep over every organization) goes in `UNSCOPED` under its reason.
+- `src/architecture/import-layers.test.ts` checks the same layers on the file an import reaches, however it is spelled, and keeps `src/` and each context to their known folders.
 
 The boundary tests keep shrink-only lists of the places that broke a rule when it arrived. When you fix one, delete its entry; the test fails until you do.
 
@@ -67,12 +76,18 @@ UI work follows [DESIGN.md](DESIGN.md) for tokens, components and layout, and [P
 ## Tests
 
 ```bash
-pnpm typecheck
-pnpm lint
-pnpm test
+pnpm verify
 ```
 
-`pnpm test` runs the unit tests. The integration tests skip themselves until `TEST_DATABASE_URL` points at a migrated Postgres 17:
+`pnpm verify` runs types, lint, the schema drift check and every test side by side, against a throwaway Postgres that it starts in Docker and removes. A path limits the tests: `pnpm verify src/contexts/grid src/architecture`. A path that matches no test file stops the run. So does a skipped test, a `.only` or a test without an `expect`. The parts also run alone:
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test:unit
+```
+
+`pnpm test:unit` skips the integration tests. `pnpm test` runs all of them and refuses to start until `TEST_DATABASE_URL` points at a migrated Postgres 17:
 
 ```bash
 docker run -d --name miasdr-test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=miasdr_test -p 127.0.0.1:55432:5432 postgres:17
@@ -81,10 +96,13 @@ DATABASE_URL=$TEST_DATABASE_URL DATABASE_SSL=disable pnpm db:migrate
 pnpm test
 ```
 
+Rules that must hold for any order of events get a property test with `fast-check`, as `tables/_lib/data/grid-sync.test.ts` does for loads and polls. Break the rule on purpose once and see the test fail.
+
 Some tests read the docs, so a docs edit can fail them:
 
 - `docs-links.test.ts` checks every relative link and anchor in the Markdown files.
 - `docs-vocabulary.test.ts` checks the Terminology list in PRODUCT.md and the vocabulary tables in docs/decisions.md.
+- `feature-map.test.ts` checks that `docs/feature-map.md` names every page and browser spec, and that the layer lists here and in docs/decisions.md match the code.
 - `env-docs.test.ts` checks that `.env.example`, `docs/configuration.md` and `src/shared/env.ts` name the same variables.
 
 ### End-to-end
@@ -94,11 +112,11 @@ pnpm exec playwright install chromium
 pnpm e2e
 ```
 
-`pnpm e2e` builds the app twice (a test build and a production-like build), starts both with fake providers and their own database, and runs the Playwright specs in `e2e/`. It needs a Postgres it can create databases on: set `E2E_PG_URL` to an admin URL, or start one on the default port 55437. The specs run in file order on one worker, and later specs use what earlier ones created (`01-setup-onboarding` creates the owner, `02-invite-signup` the second member), so run a single spec together with the specs it depends on. `E2E_SKIP_BUILD=1` reuses the last builds, and arguments after `--` go to `playwright test`. The header of `e2e/run.mjs` lists the other options.
+`pnpm e2e` builds the app twice (a test build and a production-like build), starts both with fake providers and their own database, and runs the Playwright specs in `e2e/`. It needs a Postgres it can create databases on: set `E2E_PG_URL` to an admin URL, or start one on the default port 55437. A skipped spec, or one that passes without an `expect`, fails the run. The specs run in file order on one worker. Nearly every spec seeds what it needs and runs alone: `pnpm e2e -- 35-deals`. [The feature map](docs/feature-map.md#running-some-of-the-specs) names the two that do not, and the specs of each feature. `E2E_SKIP_BUILD=1` reuses the last builds, and arguments after `--` go to `playwright test`. The header of `e2e/run.mjs` lists the other options.
 
 Timing runs stay out of the suite and live in `scripts/bench`: the grid change feed, grid sort, the lead list on 10,000 leads, and the read indexes. Run them with `pnpm vitest run -c scripts/bench/vitest.config.mts` and `TEST_DATABASE_URL` set; each file's header names its size variables. Live enrichment vendor calls live in `scripts/smoke` and need your own keys; see [Enrichment providers](docs/setup/enrichment.md#verification-of-these-adapters).
 
-`scripts/ci-local.sh` runs the whole CI pipeline (install, typecheck, lint, migrate, tests, build, e2e, Docker image check) against a throwaway Postgres. Run it before you push a larger change.
+`scripts/ci-local.sh` runs the whole CI pipeline (install, typecheck, lint, migrate, tests, schema drift, build, client bundle, e2e, Docker image check) against a throwaway Postgres. Run it before you push a larger change.
 
 ## Before you open a pull request
 

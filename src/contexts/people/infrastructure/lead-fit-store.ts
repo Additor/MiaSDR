@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { DbTx } from "@/platform/db/client";
 import type { FitCriterion, FitInputs, FitVerdict } from "../domain/lead-fit";
+import { rowsOf } from "@/platform/db/sql-values";
 
 export interface LeadFitRecord {
   organizationId: string;
@@ -22,7 +23,7 @@ export interface LeadFitRecord {
  * together. False when the person is gone: the insert reads the person, so a deleted one writes nothing and fails nothing.
  */
 export async function saveLeadFitTx(tx: DbTx, record: LeadFitRecord): Promise<boolean> {
-  const rows = (await tx.execute(sql`
+  const rows = rowsOf<unknown>(await tx.execute(sql`
     insert into lead_fit_assessments (person_id, organization_id, verdict, icp_item_id, criteria, missing, brain_revisions, profile_hash, latest_inbound_message_id, run_id, provider, model, assessed_by, assessed_at)
     select p.id, p.organization_id, ${record.verdict},
       -- An ICP deleted since the run read it is no key to keep.
@@ -39,6 +40,6 @@ export async function saveLeadFitTx(tx: DbTx, record: LeadFitRecord): Promise<bo
       brain_revisions = excluded.brain_revisions, profile_hash = excluded.profile_hash, latest_inbound_message_id = excluded.latest_inbound_message_id,
       run_id = excluded.run_id, provider = excluded.provider, model = excluded.model, assessed_by = excluded.assessed_by, assessed_at = excluded.assessed_at
     returning person_id
-  `)) as unknown as unknown[];
+  `));
   return rows.length > 0;
 }

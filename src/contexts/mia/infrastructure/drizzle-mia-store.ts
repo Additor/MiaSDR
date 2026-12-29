@@ -13,7 +13,8 @@ import { ConflictError } from "@/shared/errors";
 import type { AiUsage } from "@/contexts/ai/domain/generation";
 import { MIA_ACTIVE_STATUSES, runBudget } from "../domain/mia-run";
 import { countedTokens, MIA_SETTINGS_CHANNEL, readMiaSettings, utcDay } from "../domain/mia-settings";
-import type { ClaimedRun, FitBatchRow, MiaRunStore, MiaSettingsStore, MiaSuggestionStore, RunFailure, RunRow, SuggestionRecord } from "../application/mia-ports";
+import type { ClaimedRun, FitBatchRow, MiaRunStore, MiaSettingsStore, MiaSuggestionStore, RunFailure, RunRow } from "../application/mia-ports";
+import { rowsOf } from "@/platform/db/sql-values";
 
 const ACTIVE = [...MIA_ACTIVE_STATUSES];
 /** How long a finished run stays on the Brain page. */
@@ -105,7 +106,7 @@ export const drizzleMiaRunStore: MiaRunStore = {
   async claim(now, leaseMs, limit) {
     const nowIso = now.toISOString();
     const until = new Date(now.getTime() + leaseMs).toISOString();
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<ClaimRow>(await db.execute(sql`
       update mia_runs set
         status = 'running',
         claim_token = ${NEW_CLAIM_TOKEN},
@@ -124,7 +125,7 @@ export const drizzleMiaRunStore: MiaRunStore = {
         for update skip locked
       )
       returning id, organization_id, capability, person_id, requested_by, input, checkpoint, step_count, used_tokens, suggestion_count, attempts, failures, claim_token
-    `)) as unknown as ClaimRow[];
+    `));
     return rows.map((r) => ({
       id: r.id,
       organizationId: r.organization_id,
@@ -144,12 +145,12 @@ export const drizzleMiaRunStore: MiaRunStore = {
 
   async hasDue(now) {
     const nowIso = now.toISOString();
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<unknown>(await db.execute(sql`
       select 1 from mia_runs
       where (status in ('queued', 'waiting_limit') and next_attempt_at <= ${nowIso}::timestamptz)
          or (status = 'running' and lease_expires_at < ${nowIso}::timestamptz)
       limit 1
-    `)) as unknown as unknown[];
+    `));
     return rows.length > 0;
   },
 
@@ -233,8 +234,8 @@ export const drizzleMiaRunStore: MiaRunStore = {
         .for("update");
       if (!run) return false;
       // A running one is mid-step: its worker holds the claim and ends the run at its next step.
-      if (run.status === "running") await tx.update(miaRuns).set({ cancelRequestedAt: now }).where(eq(miaRuns.id, runId));
-      else await tx.update(miaRuns).set({ ...ENDED, status: "cancelled", cancelRequestedAt: now, finishedAt: now }).where(eq(miaRuns.id, runId));
+      if (run.status === "running") await tx.update(miaRuns).set({ cancelRequestedAt: now }).where(and(eq(miaRuns.organizationId, organizationId), eq(miaRuns.id, runId)));
+      else await tx.update(miaRuns).set({ ...ENDED, status: "cancelled", cancelRequestedAt: now, finishedAt: now }).where(and(eq(miaRuns.organizationId, organizationId), eq(miaRuns.id, runId)));
       await recordAudit(tx, { organizationId, actorUserId, action: "mia.run_cancelled", entityType: "mia_run", entityId: runId, meta: {} });
       return true;
     });
@@ -314,7 +315,7 @@ export const drizzleMiaRunStore: MiaRunStore = {
       .orderBy(desc(miaRuns.createdAt))
       .limit(1);
     if (!latest?.batchId) return null;
-    const [row] = (await db.execute(sql`
+    const [row] = rowsOf<{ total: number; done: number; failed: number; cancelled: number; going: number; waiting: number; failed_person_ids: string[]; first_error: string | null; created_at: string; finished_at: string | null }>(await db.execute(sql`
       select
         count(*)::int as total,
         count(*) filter (where status = 'succeeded')::int as done,
@@ -328,7 +329,7 @@ export const drizzleMiaRunStore: MiaRunStore = {
         max(finished_at) as finished_at
       from mia_runs
       where organization_id = ${organizationId}::uuid and batch_id = ${latest.batchId}::uuid
-    `)) as unknown as Array<{ total: number; done: number; failed: number; cancelled: number; going: number; waiting: number; failed_person_ids: string[]; first_error: string | null; created_at: string; finished_at: string | null }>;
+    `));
     if (!row || row.total === 0) return null;
     const active = row.going + row.waiting > 0;
     // A finished batch stays on the page for a while, so its result does not vanish while a person looks away.
@@ -384,7 +385,7 @@ export const drizzleMiaSuggestionStore: MiaSuggestionStore = {
       .from(miaSuggestions)
       .where(and(eq(miaSuggestions.organizationId, organizationId), eq(miaSuggestions.status, "open")))
       .orderBy(desc(miaSuggestions.createdAt), asc(miaSuggestions.ordinal))
-      .limit(limit) as Promise<SuggestionRecord[]>;
+      .limit(limit);
   },
 
   async countOpen(organizationId) {
@@ -403,11 +404,11 @@ export const drizzleMiaSuggestionStore: MiaSuggestionStore = {
         .where(and(eq(miaSuggestions.id, id), eq(miaSuggestions.organizationId, organizationId)))
         .for("update");
       if (!suggestion) return false;
-      const decided = await decide(suggestion as SuggestionRecord, brainStoreIn(tx));
+      const decided = await decide(suggestion, brainStoreIn(tx));
       await tx
         .update(miaSuggestions)
         .set({ status: decided.status, decidedBy: actorUserId, decidedAt: now, ...(decided.createdItemId ? { createdItemId: decided.createdItemId } : {}) })
-        .where(eq(miaSuggestions.id, id));
+        .where(and(eq(miaSuggestions.organizationId, organizationId), eq(miaSuggestions.id, id)));
       return true;
     });
   },

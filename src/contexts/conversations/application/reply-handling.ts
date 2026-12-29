@@ -3,17 +3,20 @@ import { retryOnce } from "@/platform/db/errors";
 import { MAX_BULK_DNC_IDS } from "./dnc-limits";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
-import { isReplyTypeGroup, parseInstructionBlocks, type ReplyTypeGroup } from "../domain/reply-handling";
+import { isReplyTypeGroup, parseInstructionBlocks } from "../domain/reply-handling";
 import { isTypeChangePath, typeChangeOutcome, type TypeChangeOutcome } from "../domain/reply-type";
 import type { ReplyHandlingStore, IdentityExceptionIntake, IdentityExceptionRow, ConversationDetail, UndoReplyTypePickResult } from "./reply-handling-ports";
 import type { InboundLinkedInInput } from "./linkedin-ports";
-import type { InboundEmailInput, IngestResult, InboxStore, ThreadMessage } from "./ports";
+import type { InboundEmailInput, IngestResult } from "./ports";
 import { resolveUncertainSend, type ReplyDeps } from "./reply-management";
 import { noteScope, type NoteTarget } from "../actions/application/tasks";
+import { isUuid } from "@/shared/uuid";
+import { errorText } from "@/shared/error-text";
+import { requireId } from "@/shared/require-id";
 
 /**
  * Reply handling: the conversation behind each Inbox thread, identity exceptions and settings. Any member
- * of the organization may use them (decisions.md, "AI replies"). Every store call carries the actor's organization, so
+ * of the organization may use them (docs/decisions.md, "Roles and members"). Every store call carries the actor's organization, so
  * another organization's ids answer 404.
  *
  * Nothing here sends a message. Drafts are approved and sent only through `approveAndSendDraft`.
@@ -21,7 +24,6 @@ import { noteScope, type NoteTarget } from "../actions/application/tasks";
 
 export interface ReplyHandlingDeps {
   store: ReplyHandlingStore;
-  inbox: InboxStore;
   now: () => Date;
   /** Files a quarantined inbound message under the person a reviewer chose. Both calls are idempotent per provider message. */
   replay: {
@@ -30,36 +32,16 @@ export interface ReplyHandlingDeps {
   };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const assertId = (id: string, what: string) => {
-  if (!UUID.test(id)) throw new NotFoundError(`${what} not found`);
-};
-
-export interface TimelineMessage extends ThreadMessage {
-  threadId: string;
-  channel: string;
-  accountLabel: string;
-}
 
 /**
  * Everything the Inbox thread shows about its conversation in the side column: reply type, history, drafts, events,
  * notes, enrollments and the person's other conversations.
  */
 export async function getConversationDetail(deps: ReplyHandlingDeps, actor: Actor, conversationId: string): Promise<ConversationDetail> {
-  assertId(conversationId, "Reply handling");
+  requireId(conversationId, "Reply handling");
   const detail = await deps.store.conversationDetail(actor.organizationId, conversationId);
   if (!detail) throw new NotFoundError("Reply handling not found");
   return detail;
-}
-
-/** The conversation with one timeline across its email and LinkedIn threads, oldest first. */
-export async function getConversation(deps: ReplyHandlingDeps, actor: Actor, conversationId: string) {
-  const detail = await getConversationDetail(deps, actor, conversationId);
-  const threads = await Promise.all(detail.threads.map((c) => deps.inbox.thread(actor.organizationId, c.id)));
-  const timeline: TimelineMessage[] = threads
-    .flatMap((thread) => (thread ? thread.messages.map((m) => ({ ...m, threadId: thread.threadId, channel: thread.channel, accountLabel: thread.accountLabel })) : []))
-    .sort((a, b) => a.at.getTime() - b.at.getTime());
-  return { ...detail, timeline };
 }
 
 /**
@@ -68,7 +50,7 @@ export async function getConversation(deps: ReplyHandlingDeps, actor: Actor, con
  */
 export async function getTypeChangeOutcomes(deps: ReplyHandlingDeps, actor: Actor, conversationId: string, path: unknown): Promise<Array<{ replyTypeId: string; outcome: TypeChangeOutcome }>> {
   if (!isTypeChangePath(path)) throw new ValidationError("The path must be correct or off_thread.");
-  assertId(conversationId, "Reply handling");
+  requireId(conversationId, "Reply handling");
   const read = await deps.store.typeChangeFacts(actor.organizationId, conversationId);
   if (!read) throw new NotFoundError("Reply handling not found");
   const facts = { ...read.facts, currentType: read.current };
@@ -94,9 +76,9 @@ export interface ChangeReplyTypeInput {
  * person do not contact, the stop request type included: contact stops only through Stop contacting.
  */
 export async function changeReplyType(deps: ReplyHandlingDeps, actor: Actor, conversationId: string, input: ChangeReplyTypeInput) {
-  assertId(conversationId, "Reply handling");
+  requireId(conversationId, "Reply handling");
   if (!isReplyTypeGroup(input.groupKey)) throw new ValidationError("Choose one of the four groups.");
-  if (input.replyTypeId !== null) assertId(input.replyTypeId, "Reply type");
+  if (input.replyTypeId !== null) requireId(input.replyTypeId, "Reply type");
   if (!Number.isInteger(input.expectedContextVersion) || input.expectedContextVersion < 0) throw new ValidationError("The reply handling version is missing. Reload and try again.");
   const note = input.note?.trim() || null;
   if (note && note.length > 4000) throw new ValidationError("The note is longer than 4000 characters.");
@@ -109,7 +91,7 @@ export async function changeReplyType(deps: ReplyHandlingDeps, actor: Actor, con
     actorUserId: actor.userId,
     via: actor.via,
     conversationId,
-    groupKey: input.groupKey as ReplyTypeGroup,
+    groupKey: input.groupKey,
     replyTypeId: input.replyTypeId,
     expectedContextVersion: input.expectedContextVersion,
     confirmUnlock: input.confirmUnlock === true,
@@ -124,7 +106,7 @@ export async function changeReplyType(deps: ReplyHandlingDeps, actor: Actor, con
  * follow-up run ends and a queued draft job for the pick is cancelled; the result says which of these happened.
  */
 export async function undoReplyTypePick(deps: ReplyHandlingDeps, actor: Actor, replyTypePickId: string): Promise<UndoReplyTypePickResult> {
-  assertId(replyTypePickId, "AI pick");
+  requireId(replyTypePickId, "AI pick");
   return deps.store.undoReplyTypePick({ organizationId: actor.organizationId, actorUserId: actor.userId, via: actor.via, replyTypePickId, now: deps.now() });
 }
 
@@ -134,7 +116,7 @@ export async function undoReplyTypePick(deps: ReplyHandlingDeps, actor: Actor, r
  * Clearing it removes the flag only; enrollments that were stopped stay stopped.
  */
 export async function setPersonDoNotContact(deps: ReplyHandlingDeps, actor: Actor, personId: string, input: { enabled: boolean; reason?: string | null }) {
-  assertId(personId, "Person");
+  requireId(personId, "Person");
   const reason = dncReason(input.enabled, input.reason);
   return retryOnce(() => deps.store.setDoNotContact({ organizationId: actor.organizationId, actorUserId: actor.userId, personId, enabled: input.enabled, reason, now: deps.now() }));
 }
@@ -173,7 +155,7 @@ export async function setPeopleDoNotContact(deps: ReplyHandlingDeps, actor: Acto
       for (const rest of unique.slice(index)) result.skipped.push({ personId: rest, reason: "retryable" });
       break;
     }
-    if (!UUID.test(personId)) {
+    if (!isUuid(personId)) {
       result.skipped.push({ personId, reason: "not_found" });
       continue;
     }
@@ -189,7 +171,7 @@ export async function setPeopleDoNotContact(deps: ReplyHandlingDeps, actor: Acto
         continue;
       }
       if (!(error instanceof ConflictError && error.details?.code === "try_again")) {
-        console.error(`[crm] bulk do not contact failed for person ${personId}: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`[crm] bulk do not contact failed for person ${personId}: ${errorText(error)}`);
       }
       result.skipped.push({ personId, reason: "retryable" });
     }
@@ -198,14 +180,14 @@ export async function setPeopleDoNotContact(deps: ReplyHandlingDeps, actor: Acto
 }
 
 export async function closeConversation(deps: ReplyHandlingDeps, actor: Actor, conversationId: string, input: { reason: string }): Promise<void> {
-  assertId(conversationId, "Reply handling");
+  requireId(conversationId, "Reply handling");
   const reason = input.reason.trim();
   if (reason === "" || reason.length > 500) throw new ValidationError("Give a reason of 1 to 500 characters.");
   await deps.store.closeConversation({ organizationId: actor.organizationId, actorUserId: actor.userId, via: actor.via, conversationId, reason, now: deps.now() });
 }
 
 export async function reopenConversation(deps: ReplyHandlingDeps, actor: Actor, conversationId: string): Promise<void> {
-  assertId(conversationId, "Reply handling");
+  requireId(conversationId, "Reply handling");
   await deps.store.reopenConversation({ organizationId: actor.organizationId, actorUserId: actor.userId, via: actor.via, conversationId, now: deps.now() });
 }
 
@@ -221,7 +203,7 @@ export async function addConversationNote(deps: ReplyHandlingDeps, actor: Actor,
 
 export async function deleteConversationNote(deps: ReplyHandlingDeps, actor: Actor, target: NoteTarget, noteId: string): Promise<void> {
   const scope = noteScope(target);
-  assertId(noteId, "Note");
+  requireId(noteId, "Note");
   if (!(await deps.store.deleteNote({ organizationId: actor.organizationId, scope, noteId }))) throw new NotFoundError("Note not found");
 }
 
@@ -233,7 +215,7 @@ export async function reconcileSendAttempt(
   attemptId: string,
   input: { delivered: boolean; note: string },
 ): Promise<void> {
-  assertId(attemptId, "Send attempt");
+  requireId(attemptId, "Send attempt");
   const draftId = await deps.store.draftIdForAttempt(actor.organizationId, attemptId);
   if (!draftId) throw new NotFoundError("Send attempt not found");
   await resolveUncertainSend(reply, actor, draftId, { outcome: input.delivered ? "delivered" : "not_delivered", note: input.note });
@@ -246,9 +228,6 @@ function requireAdmin(actor: Actor): void {
 }
 
 export const getReplyTypeCatalog = (deps: ReplyHandlingDeps, actor: Actor) => deps.store.replyTypeCatalog(actor.organizationId);
-
-/** The AI instructions, for readers that need no types. */
-export const getReplySettings = (deps: ReplyHandlingDeps, actor: Actor) => deps.store.replySettings(actor.organizationId);
 
 export async function updateReplyAiInstructions(deps: ReplyHandlingDeps, actor: Actor, raw: { draftInstructions?: unknown; classificationInstructions?: unknown }): Promise<void> {
   requireAdmin(actor);
@@ -328,7 +307,7 @@ export function listIdentityExceptions(deps: ReplyHandlingDeps, actor: Actor, st
 }
 
 async function openException(deps: ReplyHandlingDeps, actor: Actor, id: string) {
-  assertId(id, "Identity exception");
+  requireId(id, "Identity exception");
   const row = await deps.store.getIdentityException(actor.organizationId, id);
   if (!row) throw new NotFoundError("Identity exception not found");
   if (row.status !== "open") throw new ConflictError("This exception was already reviewed.");
@@ -342,7 +321,7 @@ async function openException(deps: ReplyHandlingDeps, actor: Actor, id: string) 
  */
 export async function resolveIdentityException(deps: ReplyHandlingDeps, actor: Actor, id: string, input: { personId: string }): Promise<{ threadId: string }> {
   const row = await openException(deps, actor, id);
-  assertId(input.personId, "Person");
+  requireId(input.personId, "Person");
   const person = await deps.store.personForReplay(actor.organizationId, input.personId);
   if (!person) throw new NotFoundError("Person not found");
   const parsed = identityPayloadSchema.safeParse(row.payload);

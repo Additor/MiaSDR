@@ -10,7 +10,7 @@
  */
 
 /** `METHOD path`, path relative to `/api/auth`. Each entry names the caller. */
-const ALLOWED_MUTATIONS: ReadonlySet<string> = new Set([
+export const ALLOWED_MUTATIONS: ReadonlySet<string> = new Set([
   // Sign-up, sign-in and sign-out forms.
   "POST /sign-up/email",
   "POST /sign-in/email",
@@ -50,6 +50,3 @@ export function checkAuthEndpoint(method: string, pathname: string): AuthEndpoin
     reason: "This endpoint is not available. Use the MiaSDR settings pages to manage the organization and its members.",
   };
 }
-
-/** Exposed for tests that assert the list stays small. */
-export const allowedAuthMutations = (): string[] => [...ALLOWED_MUTATIONS];

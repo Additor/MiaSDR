@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/shell/empty-state";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { useApiAction } from "@/app/_lib/use-api-action";
 import { cn } from "@/components/ui/utils";
 import { SaveRow, useLeaveGuard } from "../settings-form";
 import { RULED_LIST, RULED_ROW, SettingsSection } from "../settings-section";
+import { randomId } from "@/app/_lib/random-id";
 
 interface Block {
   id: string;
@@ -21,7 +22,7 @@ interface Block {
   content: string;
 }
 
-const newId = () => `b${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+const newId = () => `b${randomId().replace(/-/g, "").slice(0, 12)}`;
 
 export function InstructionsPanel({ draft, classification, canManage }: { draft: Block[]; classification: Block[]; canManage: boolean }) {
   return (
@@ -79,7 +80,7 @@ function BlockList({
   const dirty = trimmed(blocks) !== trimmed(initial);
   useLeaveGuard(dirty);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = await run("save", async () => {
       setError(null);

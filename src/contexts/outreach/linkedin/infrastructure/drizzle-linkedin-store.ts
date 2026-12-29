@@ -4,7 +4,6 @@ import { db, type DbTx } from "@/platform/db/client";
 import {
   campaignEnrollments,
   campaigns,
-  channelSettings,
   companies,
   entityColumns,
   linkedinAccounts,
@@ -35,11 +34,10 @@ import {
   linkedinRules,
   lookupBacklogFull,
   nextRunAfter,
-  pickMinutes,
   profileUrlFor,
 } from "../domain/linkedin";
-import { sqlValues } from "@/platform/db/sql-values";
-import { INTERRUPTED_BEFORE_PROVIDER } from "../../domain/send-policy";
+import { sqlValues, rowsOf } from "@/platform/db/sql-values";
+import { INTERRUPTED_BEFORE_PROVIDER, pickGapMinutes } from "../../domain/send-policy";
 import { readSendPause } from "../../domain/send-pause";
 import { ALREADY_CONTACTED_BY_ACCOUNT } from "../../domain/cross-campaign-notice";
 import { normalizePublicSlug } from "../domain/linkedin-identity";
@@ -51,13 +49,15 @@ import { enrollmentVariableColumns } from "../../infrastructure/enrollment-varia
 import { startOfLocalDay, type WorkingHours } from "../../domain/working-hours";
 import { failedOutcome, isLiveEnrollment, LIVE_ENROLLMENT_STATUSES } from "../../domain/enrollment-status";
 import { endEnrollmentsTx } from "../../infrastructure/enrollment-end";
-import { deferUncertainCheck, giveBackAttempt, ownClaim, readAttempt, reclaimGuard, scheduleRetry, stepTaken, uncertainDue, uncertainOrder } from "../../infrastructure/send-claim-sql";
+import { deferUncertainCheck, failClaim, giveBackAttempt, markClaimUnknown, ownClaim, readAttempt, reclaimGuard, scheduleRetry, stepTaken, uncertainDue, uncertainOrder } from "../../infrastructure/send-claim-sql";
 import { isDoNotContact, isLinkedinBlockedBySuppression } from "@/contexts/people/infrastructure/reachability";
 import { fillFromLinkedInProfileTx, writeLinkedInSlugTx } from "@/contexts/people/infrastructure/linkedin-profile";
 import { countMessagesToday, disconnectLinkedInAccount, pauseLinkedInAccount } from "./linkedin-account-state";
 import { advanceAfterInvitation, advanceAfterMessage, applyAcceptance } from "./linkedin-enrollment-progress";
 import { accountHasOpenOperation, insertOpenOperation, replyCheckSince } from "./drizzle-linkedin-open-operations-store";
 import { VENDORS_READ_BY_POLL } from "./linkedin-vendor-facts";
+import { DAY_MS } from "@/shared/utc-day";
+import { channelValues } from "@/contexts/tenancy/infrastructure/channel-settings";
 
 type Tx = DbTx;
 
@@ -68,7 +68,6 @@ const LIVE = [...LIVE_ENROLLMENT_STATUSES];
 const SLUG_COLLISION_REASON = "This LinkedIn profile already belongs to another lead in your organization.";
 
 const RESOLVE_LEASE_MINUTES = 5;
-const DAY_MS = 86_400_000;
 
 interface CandidateRow {
   id: string;
@@ -76,14 +75,6 @@ interface CandidateRow {
   campaign_id: string;
   person_id: string;
   current_step: number;
-}
-
-async function channelValues(tx: Tx, organizationId: string, channel: string): Promise<Record<string, unknown> | null> {
-  const [row] = await tx
-    .select({ values: channelSettings.values })
-    .from(channelSettings)
-    .where(and(eq(channelSettings.organizationId, organizationId), eq(channelSettings.channel, channel)));
-  return row?.values ?? null;
 }
 
 async function rememberChat(tx: Tx, organizationId: string, accountId: string, providerId: string, chatId: string | null) {
@@ -127,7 +118,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
       // An owner or admin paused outreach for this organization: claim nothing, like PAUSE_OUTBOUND for one organization.
       if (readSendPause(general)) return null;
       const zoneValue = general?.timeZone;
-      const workingHours: WorkingHours = (account.workingHours as WorkingHours | null) ?? options.defaultWorkingHours(typeof zoneValue === "string" ? zoneValue : null);
+      const workingHours: WorkingHours = (account.workingHours) ?? options.defaultWorkingHours(typeof zoneValue === "string" ? zoneValue : null);
       if (accountBlock(options.now, { status: account.status, limitReachedUntil: account.limitReachedUntil, nextAllowedRunAt: account.nextAllowedRunAt, workingHours })) return null;
       // A vendor with no webhook for messages: a stop request may be unread, or the read may be failing. Nothing goes out on old news.
       if (VENDORS_READ_BY_POLL.includes(account.provider) && inboundIsStale(options.now, account.inboundReadAt)) return null;
@@ -174,12 +165,12 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
               where ${reclaimGuard}
             returning id, attempt
           `);
-          const row = (claimed as unknown as Array<{ id: string; attempt: number }>)[0];
+          const row = rowsOf<{ id: string; attempt: number }>(claimed)[0];
           if (!row) {
             lost.push(candidate.id);
             continue;
           }
-          await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, gapMinutes) }).where(eq(linkedinAccounts.id, account.id));
+          await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, gapMinutes) }).where(and(eq(linkedinAccounts.organizationId, account.organizationId), eq(linkedinAccounts.id, account.id)));
           return buildSendClaim(tx, { kind, sendId: row.id, attempt: row.attempt, stepNumber, candidate, account });
         }
         return null;
@@ -188,7 +179,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
       // 1. A message that is due. Messages cost no invitation quota, so they go first, inside the account's daily message cap.
       const messageCapReached = messageBlock(await countMessagesToday({ id: account.id, providerAccountId: account.providerAccountId }, options.now, tx), account.dailyMessageLimit) !== null;
       const dueMessages = async (only: ReturnType<typeof sql>) =>
-        (await tx.execute(sql`
+        rowsOf<CandidateRow>(await tx.execute(sql`
           select e.id, e.organization_id, e.campaign_id, e.person_id, e.current_step
           from campaign_enrollments e
           join campaigns c on c.id = e.campaign_id and c.organization_id = e.organization_id
@@ -203,20 +194,20 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
           order by e.next_send_at asc
           limit 1
           for update of e skip locked
-        `)) as unknown as CandidateRow[];
+        `));
 
       // A reply written while this account was gone was never read, so the lead's thread is read before the message that would answer past it.
       if (account.inboxGapUntil && !messageCapReached) {
         const [unread] = await dueMessages(sql`and (d.reply_checked_at is null or d.reply_checked_at < ${account.inboxGapUntil.toISOString()}::timestamptz)`);
         if (unread) {
-          await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, pickMinutes(rules.messageGapMinutes, options.random)) }).where(eq(linkedinAccounts.id, account.id));
+          await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, pickGapMinutes(rules.messageGapMinutes, options.random)) }).where(and(eq(linkedinAccounts.organizationId, account.organizationId), eq(linkedinAccounts.id, account.id)));
           return replyCheckClaim(tx, unread, account, options.now);
         }
       }
 
       // A row another worker held above was skipped there, so this query keeps the same rule rather than take it unread.
       const readSinceGap = account.inboxGapUntil ? sql`and d.reply_checked_at >= ${account.inboxGapUntil.toISOString()}::timestamptz` : sql``;
-      const message = messageCapReached ? null : await claimSend("message", pickMinutes(rules.messageGapMinutes, options.random), (exclude) => dueMessages(sql`${readSinceGap} ${exclude}`));
+      const message = messageCapReached ? null : await claimSend("message", pickGapMinutes(rules.messageGapMinutes, options.random), (exclude) => dueMessages(sql`${readSinceGap} ${exclude}`));
       if (message) return message;
 
       // 2. An invitation, inside the daily and weekly limits (claims in flight and unknown outcomes count).
@@ -229,11 +220,11 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
           week: sql<number>`count(*)::int`,
         })
         .from(sends)
-        .where(and(eq(sends.linkedinAccountId, account.id), eq(sends.stepNumber, 1), eq(sends.channel, "linkedin"), inArray(sends.status, SEND_COUNTED), sql`${sends.claimedAt} >= ${weekAgo}::timestamptz`));
+        .where(and(eq(sends.organizationId, account.organizationId), eq(sends.linkedinAccountId, account.id), eq(sends.stepNumber, 1), eq(sends.channel, "linkedin"), inArray(sends.status, SEND_COUNTED), sql`${sends.claimedAt} >= ${weekAgo}::timestamptz`));
       const limit = dailyInviteLimit({ dailyInviteLimit: account.dailyInviteLimit, isPremium: account.isPremium }, rules);
       if (!inviteBlock({ today, week }, limit, rules.invitesPerWeek)) {
-        const invitation = await claimSend("invitation", pickMinutes(rules.inviteGapMinutes, options.random), async (exclude) =>
-          (await tx.execute(sql`
+        const invitation = await claimSend("invitation", pickGapMinutes(rules.inviteGapMinutes, options.random), async (exclude) =>
+          rowsOf<CandidateRow>(await tx.execute(sql`
             select e.id, e.organization_id, e.campaign_id, e.person_id, e.current_step
             from campaign_enrollments e
             join campaigns c on c.id = e.campaign_id and c.organization_id = e.organization_id
@@ -248,7 +239,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
             order by c.created_at asc, e.created_at asc
             limit 1
             for update of e skip locked
-          `)) as unknown as CandidateRow[],
+          `)),
         );
         if (invitation) return invitation;
       }
@@ -260,14 +251,14 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
         .innerJoin(linkedinEnrollmentDetails, eq(linkedinEnrollmentDetails.enrollmentId, campaignEnrollments.id))
         .where(
           and(
-            eq(campaignEnrollments.linkedinAccountId, account.id),
+            eq(campaignEnrollments.organizationId, account.organizationId), eq(campaignEnrollments.linkedinAccountId, account.id),
             eq(campaignEnrollments.status, "pending"),
             sql`${linkedinEnrollmentDetails.providerId} is not null`,
           ),
         );
       if (lookupBacklogFull(backlog, limit)) return null;
 
-      const resolvable = (await tx.execute(sql`
+      const resolvable = rowsOf<{ id: string; linkedin_slug: string | null; profile_url: string | null; resolve_retry_count: number; resolve_next_api: "sales_navigator" | "recruiter" | null }>(await tx.execute(sql`
         select e.id, p.linkedin_slug, d.profile_url, d.resolve_retry_count, d.resolve_next_api
         from campaign_enrollments e
         join campaigns c on c.id = e.campaign_id and c.organization_id = e.organization_id
@@ -287,7 +278,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
         order by c.created_at asc, e.created_at asc
         limit 1
         for update of e skip locked
-      `)) as unknown as Array<{ id: string; linkedin_slug: string | null; profile_url: string | null; resolve_retry_count: number; resolve_next_api: "sales_navigator" | "recruiter" | null }>;
+      `));
       const target = resolvable[0];
       if (!target) return null;
 
@@ -295,7 +286,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
         .update(linkedinEnrollmentDetails)
         .set({ resolveNextAttemptAt: new Date(options.now.getTime() + RESOLVE_LEASE_MINUTES * 60_000) })
         .where(eq(linkedinEnrollmentDetails.enrollmentId, target.id));
-      await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, pickMinutes(rules.resolveGapMinutes, options.random)) }).where(eq(linkedinAccounts.id, account.id));
+      await tx.update(linkedinAccounts).set({ nextAllowedRunAt: nextRunAfter(options.now, pickGapMinutes(rules.resolveGapMinutes, options.random)) }).where(and(eq(linkedinAccounts.organizationId, account.organizationId), eq(linkedinAccounts.id, account.id)));
       return {
         kind: "resolve",
         organizationId: org,
@@ -310,9 +301,9 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
 
   async checkBlockers(claim) {
     // A reply, a removal or a suppression can land between the claim and the send.
-    const [enrollment] = await db.select({ status: campaignEnrollments.status }).from(campaignEnrollments).where(eq(campaignEnrollments.id, claim.enrollmentId));
+    const [enrollment] = await db.select({ status: campaignEnrollments.status }).from(campaignEnrollments).where(and(eq(campaignEnrollments.organizationId, claim.organizationId), eq(campaignEnrollments.id, claim.enrollmentId)));
     if (!enrollment || !isLiveEnrollment(enrollment.status)) return "enrollment_stopped";
-    const [campaign] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, claim.campaignId));
+    const [campaign] = await db.select({ status: campaigns.status }).from(campaigns).where(and(eq(campaigns.organizationId, claim.organizationId), eq(campaigns.id, claim.campaignId)));
     if (campaign?.status !== "active") return "campaign_inactive";
     if (await isLinkedinBlockedBySuppression(db, claim.organizationId, claim.person.id)) return "suppressed";
     return (await isDoNotContact(db, claim.organizationId, claim.person.id)) ? "do_not_contact" : null;
@@ -339,7 +330,7 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
       const moved = await tx
         .update(sends)
         .set({ status: "sent", providerMessageId: sent.providerMessageId, providerThreadId: sent.chatId, sentAt: now, error: null })
-        .where(ownClaim(claim))
+        .where(and(eq(sends.organizationId, claim.organizationId), ownClaim(claim)))
         .returning({ id: sends.id });
       // A send that is already final stays as it is.
       if (moved.length === 0) return;
@@ -349,21 +340,9 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
     });
   },
 
-  async markFailed(claim, error, now, retryAfterMinutes, maxAttempts, fatal) {
-    await db.transaction(async (tx) => {
-      const moved = await tx
-        .update(sends)
-        .set({ status: "failed", error })
-        .where(ownClaim(claim))
-        .returning({ id: sends.id });
-      if (moved.length === 0) return;
-      await scheduleRetry(tx, claim.enrollmentId, claim.attempt, now, retryAfterMinutes, maxAttempts, error, fatal);
-    });
-  },
+  markFailed: failClaim,
 
-  async markUnknown(claim, error) {
-    await db.update(sends).set({ status: "unknown", error }).where(ownClaim(claim));
-  },
+  markUnknown: markClaimUnknown,
 
   async release(claim) {
     await giveBackAttempt(db, claim, "released");
@@ -423,14 +402,14 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
 
   async resolveBySlug(claim, slug, now) {
     await db.transaction(async (tx) => {
-      const [owner] = await tx.select({ personId: campaignEnrollments.personId, status: campaignEnrollments.status }).from(campaignEnrollments).where(eq(campaignEnrollments.id, claim.enrollmentId));
+      const [owner] = await tx.select({ personId: campaignEnrollments.personId, status: campaignEnrollments.status }).from(campaignEnrollments).where(and(eq(campaignEnrollments.organizationId, claim.organizationId), eq(campaignEnrollments.id, claim.enrollmentId)));
       if (!owner || !isLiveEnrollment(owner.status)) return;
       const normalized = normalizePublicSlug(slug);
       if (normalized && (await writeLinkedInSlugTx(tx, claim.organizationId, owner.personId, normalized)) === "collision") {
         await failForSlugCollision(tx, claim.enrollmentId, now);
         return;
       }
-      await tx.update(linkedinEnrollmentDetails).set({ resolveNextApi: null, resolveNextAccount: null, resolveNextAttemptAt: now }).where(eq(linkedinEnrollmentDetails.enrollmentId, claim.enrollmentId));
+      await tx.update(linkedinEnrollmentDetails).set({ resolveNextApi: null, resolveNextAccount: null, resolveNextAttemptAt: now }).where(and(eq(linkedinEnrollmentDetails.organizationId, claim.organizationId), eq(linkedinEnrollmentDetails.enrollmentId, claim.enrollmentId)));
     });
   },
 
@@ -444,12 +423,12 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
 
   async markResolved(claim, profile, now) {
     return db.transaction(async (tx) => {
-      const [owner] = await tx.select({ personId: campaignEnrollments.personId, status: campaignEnrollments.status }).from(campaignEnrollments).where(eq(campaignEnrollments.id, claim.enrollmentId));
+      const [owner] = await tx.select({ personId: campaignEnrollments.personId, status: campaignEnrollments.status }).from(campaignEnrollments).where(and(eq(campaignEnrollments.organizationId, claim.organizationId), eq(campaignEnrollments.id, claim.enrollmentId)));
       // A lead that stopped while the lookup ran stays as it stopped, not pinned to this account.
       if (!owner || !isLiveEnrollment(owner.status)) return "stopped" as const;
 
       // A resolved public slug goes back to the person, so a Sales Navigator lead becomes a classic lead. A slug that
-      // another lead of the organization already holds fails the enrollment and changes neither person (D6).
+      // another lead of the organization already holds fails the enrollment and changes neither person.
       const slug = normalizePublicSlug(profile.slug);
       if (slug && (await writeLinkedInSlugTx(tx, claim.organizationId, owner.personId, slug)) === "collision") {
         await failForSlugCollision(tx, claim.enrollmentId, now);
@@ -468,9 +447,9 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
           resolveNextAccount: null,
           resolveLastError: null,
         })
-        .where(eq(linkedinEnrollmentDetails.enrollmentId, claim.enrollmentId));
+        .where(and(eq(linkedinEnrollmentDetails.organizationId, claim.organizationId), eq(linkedinEnrollmentDetails.enrollmentId, claim.enrollmentId)));
       // The provider id belongs to the account that looked it up, so the lead is pinned to it from here.
-      await tx.update(campaignEnrollments).set({ linkedinAccountId: claim.account.id, updatedAt: now }).where(eq(campaignEnrollments.id, claim.enrollmentId));
+      await tx.update(campaignEnrollments).set({ linkedinAccountId: claim.account.id, updatedAt: now }).where(and(eq(campaignEnrollments.organizationId, claim.organizationId), eq(campaignEnrollments.id, claim.enrollmentId)));
       await fillFromLinkedInProfileTx(tx, owner.personId, profile);
       return "resolved" as const;
     });
@@ -579,24 +558,26 @@ export const drizzleLinkedInStore: LinkedInOutreachStore = {
   },
 
   async expireUnacceptedInvitations(before, now) {
-    const expired = await endEnrollmentsTx(
-      db,
-      and(
-        eq(campaignEnrollments.channel, "linkedin"),
-        eq(campaignEnrollments.status, "active"),
-        sql`exists (
-          select 1 from linkedin_enrollment_details d
-          where d.enrollment_id = campaign_enrollments.id and d.connection_state = 'request_sent' and d.request_sent_at < ${before.toISOString()}::timestamptz
-        )`,
+    const expired = await db.transaction((tx) =>
+      endEnrollmentsTx(
+        tx,
+        and(
+          eq(campaignEnrollments.channel, "linkedin"),
+          eq(campaignEnrollments.status, "active"),
+          sql`exists (
+            select 1 from linkedin_enrollment_details d
+            where d.enrollment_id = campaign_enrollments.id and d.connection_state = 'request_sent' and d.request_sent_at < ${before.toISOString()}::timestamptz
+          )`,
+        ),
+        { status: "completed", reason: "invite_not_accepted" },
+        now,
       ),
-      { status: "completed", reason: "invite_not_accepted" },
-      now,
     );
     return expired.length;
   },
 };
 
-/** A slug another lead of the organization holds fails the enrollment and changes neither person (D6). */
+/** A slug another lead of the organization holds fails the enrollment and changes neither person. */
 async function failForSlugCollision(tx: Tx, enrollmentId: string, now: Date) {
   await tx
     .update(linkedinEnrollmentDetails)
@@ -617,7 +598,7 @@ async function replyCheckClaim(tx: Tx, candidate: CandidateRow, account: typeof 
   const [connection] = await tx
     .select({ chatId: linkedinConnections.chatId })
     .from(linkedinConnections)
-    .where(and(eq(linkedinConnections.linkedinAccountId, account.id), eq(linkedinConnections.providerId, row.providerId as string)));
+    .where(and(eq(linkedinConnections.organizationId, candidate.organization_id), eq(linkedinConnections.linkedinAccountId, account.id), eq(linkedinConnections.providerId, row.providerId as string)));
   return {
     kind: "reply_check",
     organizationId: candidate.organization_id,
@@ -682,7 +663,7 @@ async function buildSendClaim(
   const [connection] = await tx
     .select({ chatId: linkedinConnections.chatId })
     .from(linkedinConnections)
-    .where(and(eq(linkedinConnections.linkedinAccountId, account.id), eq(linkedinConnections.providerId, row.providerId as string)));
+    .where(and(eq(linkedinConnections.organizationId, candidate.organization_id), eq(linkedinConnections.linkedinAccountId, account.id), eq(linkedinConnections.providerId, row.providerId as string)));
 
   // Only a message checks the thread, and an invitation has no earlier step.
   const [started] =
@@ -736,7 +717,7 @@ export const drizzleLinkedInSendResolutionStore: SendResolutionStore = {
       .where(and(eq(sends.id, input.sendId), eq(sends.organizationId, input.organizationId), eq(sends.channel, "linkedin"), eq(sends.kind, "campaign"), eq(campaignEnrollments.campaignId, input.campaignId)));
     if (!row) return "not_found";
     if (row.status !== "unknown") return "not_unknown";
-    const [open] = await db.select({ id: linkedinOpenOperations.id }).from(linkedinOpenOperations).where(eq(linkedinOpenOperations.subjectId, input.sendId));
+    const [open] = await db.select({ id: linkedinOpenOperations.id }).from(linkedinOpenOperations).where(and(eq(linkedinOpenOperations.organizationId, input.organizationId), eq(linkedinOpenOperations.subjectId, input.sendId)));
     if (open) return "not_unknown";
     const stepNumber = row.stepNumber as number;
     const send: SettledLinkedInSend = {

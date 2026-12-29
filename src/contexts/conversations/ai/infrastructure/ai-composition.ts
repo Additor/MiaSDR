@@ -17,8 +17,9 @@ import { FakeReplyAi } from "./fake-reply-ai";
 import { createReplyAi } from "./reply-ai";
 import { createLinkedInSentFinder } from "../../infrastructure/linkedin-sent-finder";
 import { createSentFinder } from "../../infrastructure/sent-finder";
+import { processGlobal } from "@/shared/process-global";
 
-const globalForAi = globalThis as unknown as { __miasdrFakeAi?: FakeReplyAi };
+const globalForAi = processGlobal<{ __miasdrFakeAi?: FakeReplyAi }>();
 
 /**
  * AI_PROVIDER=fake (demos and tests) answers for every organization with the keyword classifier and template drafts.

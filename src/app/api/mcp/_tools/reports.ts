@@ -13,7 +13,9 @@ import { linkedinManagementDeps } from "@/contexts/outreach/linkedin/infrastruct
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { isOutboundPaused } from "@/shared/outbound-pause";
 import { defineTool, READ_ONLY } from "./define";
-import { counted, fencedField, fitItems, iso, MAX_RESPONSE_TOKENS } from "./output";
+import { fencedField, fitItems, iso, MAX_RESPONSE_TOKENS } from "./output";
+import { countOf } from "@/shared/format-number";
+import { toJson } from "@/shared/json";
 
 /** A report's top-level lists cut to share the answer's budget, since an organization with many campaigns or days has long ones. */
 function fitLists(data: Record<string, unknown>): { data: Record<string, unknown>; omitted: number } {
@@ -55,7 +57,7 @@ export const getAnalyticsTool = defineTool({
   async run({ actor }, input) {
     const { view, ...request } = input;
     const result = await getAnalytics(analyticsDeps(), actor, view, request);
-    const { data, omitted } = fitLists(JSON.parse(JSON.stringify(result.data)) as Record<string, unknown>);
+    const { data, omitted } = fitLists(toJson(result.data));
     const structured = { view, from: result.scope.range.from, to: result.scope.range.to, timeZone: result.scope.timeZone, data };
     const cut = omitted > 0 ? ` ${omitted} rows left out to fit one answer; narrow it with a campaign or a shorter date range.` : "";
     return { summary: `The ${view} report from ${structured.from} to ${structured.to} (${structured.timeZone}).${cut}`, structured };
@@ -100,8 +102,8 @@ export const getSendingHealthTool = defineTool({
       ...(structured.mailboxes.length === 0 ? ["No mailbox is connected, so no campaign email can send."] : []),
       ...structured.mailboxes.filter((m) => m.status !== "connected").map((m) => `Mailbox ${m.emailAddress} is ${m.status}.`),
       ...(linkedin ?? []).filter((a) => a.status !== "connected").map((a) => `LinkedIn account ${a.name ?? a.id} is ${a.status}.`),
-      ...(exceptions.length > 0 ? [`${counted(exceptions.length, "inbound message")} ${exceptions.length === 1 ? "waits" : "wait"} for a sender decision.`] : []),
-      ...(failed && failed.total > 0 ? [`${counted(failed.total, "AI job")} failed.`] : []),
+      ...(exceptions.length > 0 ? [`${countOf(exceptions.length, "inbound message")} ${exceptions.length === 1 ? "waits" : "wait"} for a sender decision.`] : []),
+      ...(failed && failed.total > 0 ? [`${countOf(failed.total, "AI job")} failed.`] : []),
     ];
     return { summary: problems.length > 0 ? problems.join("\n") : "Sending looks healthy.", structured };
   },

@@ -20,7 +20,7 @@ export function runtimeSpecifiers(file: string, text: string): string[] {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const clause = node.importClause;
       const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : null;
-      const typeOnly = clause?.isTypeOnly || (clause && !clause.name && named && named.length > 0 && named.every((e) => e.isTypeOnly));
+      const typeOnly = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword || (clause && !clause.name && named && named.length > 0 && named.every((e) => e.isTypeOnly));
       if (!typeOnly) found.push(node.moduleSpecifier.text);
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !node.isTypeOnly) {
       found.push(node.moduleSpecifier.text);
@@ -57,8 +57,9 @@ const parsed = new WeakMap<SourceReader, Map<string, string[]>>();
 
 /** `runtimeSpecifiers` of a file, parsed once per reader. */
 export function specifiersOf(file: string, reader: SourceReader): string[] {
-  if (!parsed.has(reader)) parsed.set(reader, new Map());
-  const known = parsed.get(reader)!;
-  if (!known.has(file)) known.set(file, runtimeSpecifiers(file, reader.read(file)));
-  return known.get(file)!;
+  const known = parsed.get(reader) ?? new Map<string, string[]>();
+  parsed.set(reader, known);
+  const specifiers = known.get(file) ?? runtimeSpecifiers(file, reader.read(file));
+  known.set(file, specifiers);
+  return specifiers;
 }

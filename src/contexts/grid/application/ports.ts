@@ -251,7 +251,6 @@ export interface RowStore {
   currentVersion(organizationId: string, tableId: string): Promise<number>;
   /** Jobs still queued, running or waiting for the table's cells. A client polls while this is above zero. */
   activeJobs(organizationId: string, tableId: string): Promise<number>;
-  /** Rows written after `cursor`, plus a short overlap behind it for transactions that committed late. */
   /** The cursor to start polling from. Read it before the rows it describes. */
   currentCursor(organizationId: string, tableId: string): Promise<string>;
   /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { campaignLeadState, campaignLeadStatus, enrollmentStatusesFor } from "./campaign-lead-status";
+import { campaignLeadState, campaignLeadStatus } from "./campaign-lead-status";
 
 const at = new Date("2026-10-19T09:00:00Z");
 const next = new Date("2026-10-21T09:00:00Z");
@@ -21,12 +21,6 @@ describe("campaignLeadState", () => {
   it("gives a removed or unknown enrollment no state", () => {
     expect(campaignLeadState("removed", "active")).toBeNull();
     expect(campaignLeadState("mystery", "active")).toBeNull();
-  });
-
-  it("lists the enrollment statuses behind a state", () => {
-    expect(enrollmentStatusesFor("paused", "paused")).toEqual(["pending", "active"]);
-    expect(enrollmentStatusesFor("paused", "active")).toEqual([]);
-    expect(enrollmentStatusesFor("stopped", "active")).toEqual(["bounced", "suppressed", "failed", "cancelled"]);
   });
 });
 

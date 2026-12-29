@@ -450,7 +450,7 @@ describeDb("Reply handling: type changes, undo, do not contact, tenancy, setting
 
       // Reads
       expect((await workQueue.getWorkQueue(queueDeps, b.actor)).groups.reply.items).toHaveLength(0);
-      await expect(replies.getConversation(deps, b.actor, la.conversationId)).rejects.toThrow(NotFoundError);
+      await expect(replies.getConversationDetail(deps, b.actor, la.conversationId)).rejects.toThrow(NotFoundError);
 
       // Writes
       const v = (await rec(la.conversationId)).context_version as number;
@@ -515,7 +515,7 @@ describeDb("Reply handling: type changes, undo, do not contact, tenancy, setting
     it("seeds the starter types with their rules and roles", async () => {
       expect(await sub(f, "do_not_contact")).toMatchObject({ name: "Asked to stop", systemRole: "stop_request", rules: { replyDraft: false, followUps: "stop" } });
       expect(await sub(f, "customer")).toMatchObject({ name: "Customer question", systemRole: "customer" });
-      expect(await replies.getReplySettings(deps, f.actor)).toEqual({ draftInstructions: [], classificationInstructions: [] });
+      expect((await deps.store.replyTypeCatalog(f.actor.organizationId)).settings).toEqual({ draftInstructions: [], classificationInstructions: [] });
     });
 
     it("saves the draft instructions", async () => {

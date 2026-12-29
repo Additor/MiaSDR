@@ -62,7 +62,7 @@ export const replyHandlingMethods: Pick<ReplyStore, "applyHumanReplyTypePick" | 
         if (!found) throw new ValidationError("That reply type does not exist.");
         targetId = found.id;
       }
-      const [target] = await tx.select().from(replyTypes).where(eq(replyTypes.id, targetId));
+      const [target] = await tx.select().from(replyTypes).where(and(eq(replyTypes.organizationId, input.organizationId), eq(replyTypes.id, targetId)));
       const accepted = input.replyTypeKey === null;
       // Accepting a stop request would only change the type, while the person asked us to stop. The client opens Stop
       // contacting on this code. Choosing the stop request type by name stays allowed and changes only the type.
@@ -116,7 +116,7 @@ export const replyHandlingMethods: Pick<ReplyStore, "applyHumanReplyTypePick" | 
         actorUserId: input.actorUserId,
       });
       if (replyTypePickId) {
-        await tx.update(replyTypePicks).set({ expectedContextVersion: restart.contextVersion }).where(eq(replyTypePicks.id, replyTypePickId));
+        await tx.update(replyTypePicks).set({ expectedContextVersion: restart.contextVersion }).where(and(eq(replyTypePicks.organizationId, input.organizationId), eq(replyTypePicks.id, replyTypePickId)));
       } else {
         // A new row takes the new version at once: the old version's slot may hold a failed or stale pick.
         const [row] = await tx

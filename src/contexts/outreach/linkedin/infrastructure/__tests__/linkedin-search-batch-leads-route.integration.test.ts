@@ -11,7 +11,6 @@ vi.mock("next/server", async (original) => (await import("@/test-support/route-c
  * DELETE /api/linkedin/search-batches/[id]/leads deletes staged results. A missing, empty or malformed body deletes nothing
  * and answers 400; deleting every result of the batch needs `all: true`. Needs TEST_DATABASE_URL.
  */
-
 describeDb("DELETE /api/linkedin/search-batches/[id]/leads", () => {
   useTestEnv({ RESEND_API_KEY: undefined, AUTH_EMAIL_FROM: undefined });
   const sql = testSql({ max: 3 });

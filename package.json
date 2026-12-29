@@ -7,9 +7,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run --mode unit",
+    "verify": "node scripts/verify.mjs",
     "e2e": "node e2e/run.mjs",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
     "credentials:rotate": "node scripts/rotate-credentials.mjs"
@@ -55,6 +57,7 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.2",
+    "fast-check": "^5.0.1",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.4"

@@ -1,9 +1,9 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { AuditSink } from "@/contexts/tenancy/application/audit-log";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { actionToken, actionTokenMatches, actionTokenStale } from "@/shared/action-token";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
-import { UTC_DAY_MS, utcDayStart } from "@/shared/utc-day";
+import { DAY_MS, utcDayStart } from "@/shared/utc-day";
 import { AGENT_CAMPAIGN_REFUSALS, agentCampaignRefusal, launchToken, launchTokenMatches, type AgentCampaignRefusal, type LaunchPurpose, type LaunchState } from "../domain/agent-campaign";
 import { bouncePauseReason, type BouncePause } from "../domain/bounce-pause";
 import { canTransition, type CampaignStatus } from "../domain/campaign";
@@ -42,24 +42,24 @@ export interface AgentSender {
 }
 
 export interface AgentCampaignStore {
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
   /** A read-only repeatable-read transaction, so a preview's checks and token come from one moment. */
-  snapshot<T>(organizationId: string, campaignId: string, fn: (tx: DbHandle) => Promise<T>): Promise<T>;
-  campaign(tx: DbHandle, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
+  snapshot<T>(organizationId: string, campaignId: string, fn: (tx: DbTx) => Promise<T>): Promise<T>;
+  campaign(tx: DbTx, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
   /** The campaign `FOR UPDATE`, for a start, a resume or an edit. */
-  lockForStart(tx: DbHandle, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
+  lockForStart(tx: DbTx, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
   /** The campaign `FOR SHARE`, for an enroll. */
-  lockForEnroll(tx: DbHandle, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
+  lockForEnroll(tx: DbTx, organizationId: string, campaignId: string): Promise<AgentCampaignRow | null>;
   /** Takes `agent-send` shared and reads what the token may do now. */
-  gate(tx: DbHandle, organizationId: string, tokenId: string, now: Date): Promise<{ campaigns: boolean; enrollCap: number }>;
+  gate(tx: DbTx, organizationId: string, tokenId: string, now: Date): Promise<{ campaigns: boolean; enrollCap: number }>;
   /** The organization's `agent-enroll` lock, exclusive. */
-  lockAgentEnroll(tx: DbHandle, organizationId: string): Promise<void>;
+  lockAgentEnroll(tx: DbTx, organizationId: string): Promise<void>;
   /** The campaign's own senders, or every account of its channel when it names none (`assigned` false). */
-  senders(tx: DbHandle, organizationId: string, campaign: AgentCampaignRow): Promise<{ assigned: boolean; senders: AgentSender[] }>;
+  senders(tx: DbTx, organizationId: string, campaign: AgentCampaignRow): Promise<{ assigned: boolean; senders: AgentSender[] }>;
   /** Enrollments waiting for their first step. */
-  pending(tx: DbHandle, campaignId: string): Promise<number>;
-  sendPaused(tx: DbHandle, organizationId: string): Promise<boolean>;
-  agentEnrolledSince(tx: DbHandle, organizationId: string, since: Date): Promise<number>;
+  pending(tx: DbTx, campaignId: string): Promise<number>;
+  sendPaused(tx: DbTx, organizationId: string): Promise<boolean>;
+  agentEnrolledSince(tx: DbTx, organizationId: string, since: Date): Promise<number>;
   /** Running campaigns an agent started or resumed last. */
   agentStartedActive(organizationId: string): Promise<Array<{ id: string; channel: AgentChannel }>>;
   /** Marks every campaign an agent paused as held by a person, so no agent resumes it. Answers how many it marked. */
@@ -175,7 +175,7 @@ export async function previewLaunch(deps: AgentCampaignDeps, actor: Actor, input
 }
 
 /** The agent rules a start, resume or active enroll meets once the campaign row is locked. */
-async function checkAgentRun(deps: AgentCampaignDeps, tx: DbHandle, actor: Actor, row: AgentCampaignRow, purpose: LaunchPurpose, token: string | undefined, gate: { campaigns: boolean }) {
+async function checkAgentRun(deps: AgentCampaignDeps, tx: DbTx, actor: Actor, row: AgentCampaignRow, purpose: LaunchPurpose, token: string | undefined, gate: { campaigns: boolean }) {
   if (!gate.campaigns) throw agentCampaignRefusal("agent_campaigns_off");
   if (await deps.store.sendPaused(tx, actor.organizationId)) throw agentCampaignRefusal("agent_send_paused");
   const senders = await deps.store.senders(tx, actor.organizationId, row);
@@ -287,7 +287,7 @@ export async function agentEnroll<T extends { added?: number; wouldAdd?: number 
   deps: AgentCampaignDeps,
   actor: Actor,
   input: { channel: AgentChannel; campaignId: string; launchToken?: string; dryRun: boolean },
-  work: (tx: DbHandle) => Promise<T>,
+  work: (tx: DbTx) => Promise<T>,
 ): Promise<T> {
   const tokenId = tokenOf(actor);
   const now = deps.now();
@@ -302,7 +302,7 @@ export async function agentEnroll<T extends { added?: number; wouldAdd?: number 
     // A dry run by query reports `wouldAdd`; a picked dry run reports what it would add as `added`.
     const adding = input.dryRun ? (result.wouldAdd ?? result.added ?? 0) : (result.added ?? 0);
     if (used + adding > gate.enrollCap) {
-      throw agentCampaignRefusal("agent_enroll_cap", (dayStart.getTime() + UTC_DAY_MS - now.getTime()) / 1000);
+      throw agentCampaignRefusal("agent_enroll_cap", (dayStart.getTime() + DAY_MS - now.getTime()) / 1000);
     }
     return result;
   });
@@ -341,7 +341,7 @@ export async function agentUpdateCampaign(
   actor: Actor,
   input: { channel: AgentChannel; campaignId: string; changesSenders: boolean },
   check: (row: AgentCampaignRow) => void,
-  work: (tx: DbHandle) => Promise<void>,
+  work: (tx: DbTx) => Promise<void>,
 ): Promise<void> {
   await deps.store.transaction(async (tx) => {
     const row = await find(deps.store.lockForStart(tx, actor.organizationId, input.campaignId), input.channel);

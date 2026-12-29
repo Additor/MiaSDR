@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLoad } from "@/app/_lib/use-load";
 import { useCellRequest } from "./cell-request";
 import { gridUrl } from "./client";
 import { credits, dollars } from "./run-request";
-import { formatCount } from "@/shared/format-number";
+import { formatCount, nounFor } from "@/shared/format-number";
 import type { EnrichmentPreview } from "@/contexts/grid/enrichment/application/enrichment-run";
 
 export type { EnrichmentPreview };
@@ -15,7 +16,7 @@ export function coverageText(p: EnrichmentPreview): string {
   if (p.rows === 0) return "The table has no rows yet.";
   const of = `${formatCount(p.rows)}${p.more ? "+" : ""}`;
   if (p.ready === 0) return `None of the ${of} rows has these inputs yet.`;
-  return `${formatCount(p.ready)} of ${of} ${p.rows === 1 ? "row has" : "rows have"} these inputs`;
+  return `${formatCount(p.ready)} of ${of} ${nounFor(p.rows, "row has", "rows have")} these inputs`;
 }
 
 /** "A full run uses up to 1,842 credits and $18.42", from one cell's worst case times the ready rows. Null with nothing to run. */
@@ -35,18 +36,15 @@ export function useEnrichmentPreview(tableId: string, steps: Array<{ providerKey
   const draft = steps.length === 0 ? null : JSON.stringify({ steps, inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v)) });
   const [answer, setAnswer] = useState<{ draft: string; preview: EnrichmentPreview } | null>(null);
   const cellRequest = useCellRequest();
-  useEffect(() => {
-    if (draft === null) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      void cellRequest<EnrichmentPreview>(gridUrl.sub(tableId, "enrichments/preview"), "POST", JSON.parse(draft)).then((res) => {
-        if (live && res.ok && res.data) setAnswer({ draft, preview: res.data });
-      });
-    }, 250);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [draft, tableId, cellRequest]);
+  const read = useCallback(
+    async () => {
+      if (draft === null) return null;
+      const res = await cellRequest<EnrichmentPreview>(gridUrl.sub(tableId, "enrichments/preview"), "POST", JSON.parse(draft));
+      const preview = res.data;
+      return res.ok && preview ? () => setAnswer({ draft, preview }) : null;
+    },
+    [draft, tableId, cellRequest],
+  );
+  useLoad(read, { active: draft !== null, delayMs: 250 });
   return answer && answer.draft === draft ? answer.preview : null;
 }

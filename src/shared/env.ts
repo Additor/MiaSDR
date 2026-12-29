@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorText } from "@/shared/error-text";
 
 /**
  * Reduces the public URL to its origin: a trailing slash goes, a path, query
@@ -35,12 +36,12 @@ export const flagSchema = (defaultValue: boolean) =>
     try {
       return flag(value, defaultValue);
     } catch (error) {
-      ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : String(error) });
+      ctx.addIssue({ code: "custom", message: errorText(error) });
       return z.NEVER;
     }
   });
 
-export const appUrlSchema = z.string().url().transform(toOrigin);
+export const appUrlSchema = z.url().transform(toOrigin);
 
 /**
  * Validated on first use, not at import: `next build` loads every route and
@@ -106,7 +107,7 @@ const schema = z.object({
   GRID_PROVIDER: z.enum(["real", "fake"]).optional(),
   /** Hosts a Custom HTTP enrichment provider may call, comma separated (`host`, `host:port` or `*.domain`). Empty by default, so none can. */
   GRID_HTTP_ALLOWED_HOSTS: z.string().optional(),
-  /** Cells one `grid.run` tick runs at the same time (1 to 16). Default 4. */
+  /** Cells one `grid.run` tick runs at the same time (1 to 16). Default 8. */
   GRID_RUN_CONCURRENCY: z.coerce.number().int().min(1).max(16).optional(),
 
   /** History pruning retention in days. Business data (sends, messages, enrollments, suppression) is never pruned. */

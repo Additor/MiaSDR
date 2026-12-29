@@ -1,6 +1,7 @@
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { MAX_SEND_ATTEMPTS, retryDelayMinutes } from "../domain/send-policy";
+import { isUuid } from "@/shared/uuid";
 
 /**
  * A person's call on a campaign send the provider never confirmed (status `unknown`), after checking the
@@ -34,8 +35,6 @@ export interface SendResolutionDeps {
   now: () => Date;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export async function resolveCampaignSend(
   deps: SendResolutionDeps,
   actor: Actor,
@@ -44,7 +43,7 @@ export async function resolveCampaignSend(
   input: { outcome: "delivered" | "not_delivered"; checkedSentFolder?: boolean },
 ): Promise<void> {
   if (!isOwnerOrAdmin(actor.role)) throw new ForbiddenError("Only an owner or admin can settle an unconfirmed send.");
-  if (!UUID.test(campaignId) || !UUID.test(sendId)) throw new NotFoundError("Send not found");
+  if (!isUuid(campaignId) || !isUuid(sendId)) throw new NotFoundError("Send not found");
   // A wrong "not delivered" emails the lead a second time, so it needs an explicit confirmation.
   if (input.outcome === "not_delivered" && input.checkedSentFolder !== true) {
     throw new ValidationError("Confirm that you looked in the mailbox's Sent folder before marking a send as not delivered.");

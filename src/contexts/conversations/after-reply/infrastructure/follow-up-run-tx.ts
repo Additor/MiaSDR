@@ -34,18 +34,18 @@ export class StepMovedError extends Error {
  * The caller holds the run's lock.
  */
 export async function advanceRunTx(tx: Tx, input: { organizationId: string; runId: string; afterPosition: number; from: Date; now: Date }): Promise<{ next: number | null }> {
-  const [run] = await tx.select({ conversationId: followUpRuns.conversationId, status: followUpRuns.status }).from(followUpRuns).where(eq(followUpRuns.id, input.runId)).for("update");
+  const [run] = await tx.select({ conversationId: followUpRuns.conversationId, status: followUpRuns.status }).from(followUpRuns).where(and(eq(followUpRuns.organizationId, input.organizationId), eq(followUpRuns.id, input.runId))).for("update");
   // A stop that committed while this transaction waited for the lock wins: nothing is rescheduled or completed.
   if (!run || run.status !== "active") return { next: null };
   const [next] = await tx
     .select({ id: followUpStepRuns.id, position: followUpSteps.position, delayMinutes: followUpSteps.delayMinutes })
     .from(followUpStepRuns)
     .innerJoin(followUpSteps, eq(followUpSteps.id, followUpStepRuns.followUpStepId))
-    .where(and(eq(followUpStepRuns.followUpRunId, input.runId), inArray(followUpStepRuns.status, [...SCHEDULABLE]), gt(followUpSteps.position, input.afterPosition)))
+    .where(and(eq(followUpStepRuns.organizationId, input.organizationId), eq(followUpStepRuns.followUpRunId, input.runId), inArray(followUpStepRuns.status, [...SCHEDULABLE]), gt(followUpSteps.position, input.afterPosition)))
     .orderBy(asc(followUpSteps.position))
     .limit(1);
   if (!next) {
-    await tx.update(followUpRuns).set({ status: "completed", updatedAt: input.now }).where(and(eq(followUpRuns.id, input.runId), runMayBecome("completed")));
+    await tx.update(followUpRuns).set({ status: "completed", updatedAt: input.now }).where(and(eq(followUpRuns.organizationId, input.organizationId), eq(followUpRuns.id, input.runId), runMayBecome("completed")));
     await tx.execute(sql`update conversations set next_action_at = null, workflow_state = case when workflow_state = 'waiting' then 'idle' else workflow_state end where id = ${run.conversationId} and organization_id = ${input.organizationId}`);
     await recordEvent(tx, { organizationId: input.organizationId, conversationId: run.conversationId, type: "follow_up.completed", actorUserId: null, to: { followUpRunId: input.runId } });
     return { next: null };
@@ -54,12 +54,12 @@ export async function advanceRunTx(tx: Tx, input: { organizationId: string; runI
   const moved = await tx
     .update(followUpStepRuns)
     .set({ status: "scheduled", dueAt: due, updatedAt: input.now })
-    .where(and(eq(followUpStepRuns.id, next.id), inArray(followUpStepRuns.status, [...SCHEDULABLE])))
+    .where(and(eq(followUpStepRuns.organizationId, input.organizationId), eq(followUpStepRuns.id, next.id), inArray(followUpStepRuns.status, [...SCHEDULABLE])))
     .returning({ id: followUpStepRuns.id });
   // A writer moved the step off `scheduled` and `failed` after the pick. Neither completing the run nor moving its
   // position would be true, so the throw rolls back the caller's whole transaction (`StepMovedError`).
   if (moved.length === 0) throw new StepMovedError(input.runId);
-  await tx.update(followUpRuns).set({ currentStepPosition: next.position, updatedAt: input.now }).where(eq(followUpRuns.id, input.runId));
+  await tx.update(followUpRuns).set({ currentStepPosition: next.position, updatedAt: input.now }).where(and(eq(followUpRuns.organizationId, input.organizationId), eq(followUpRuns.id, input.runId)));
   await tx.execute(sql`update conversations set next_action_at = ${ts(due)} where id = ${run.conversationId} and organization_id = ${input.organizationId} and workflow_state in ('waiting', 'idle')`);
   return { next: next.position };
 }

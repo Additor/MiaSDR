@@ -1,6 +1,7 @@
 import "server-only";
 
-import { testHelpersBuilt } from "@/shared/test-route-gate";
+import { fakeControlsOn } from "@/shared/test-route-gate";
+import { processGlobal } from "@/shared/process-global";
 
 /**
  * Rate-limit storage for the end-to-end build only. Better Auth keeps its default memory store in a module
@@ -8,18 +9,16 @@ import { testHelpersBuilt } from "@/shared/test-route-gate";
  * follows the same rule as the default one (a window opens at the first request, resets once `window` seconds
  * pass without a request, and refuses after `max`) and adds `resetE2eRateLimits()`.
  *
- * `e2eRateLimitStorage()` returns undefined unless `testHelpersBuilt()` and E2E_FAKE_CONTROLS=1, so a production
+ * `e2eRateLimitStorage()` returns undefined unless `fakeControlsOn()`, so a production
  * image keeps Better Auth's own store whatever the runtime variables say.
  */
 type Entry = { count: number; lastRequest: number };
 type Rule = { window: number; max: number };
 
-const globalForLimits = globalThis as unknown as { __miasdrE2eRateLimits?: Map<string, Entry> };
+const globalForLimits = processGlobal<{ __miasdrE2eRateLimits?: Map<string, Entry> }>();
 const entries = (): Map<string, Entry> => (globalForLimits.__miasdrE2eRateLimits ??= new Map());
 
-export function e2eRateLimitsEnabled(): boolean {
-  return testHelpersBuilt() && process.env.E2E_FAKE_CONTROLS === "1";
-}
+export const e2eRateLimitsEnabled = fakeControlsOn;
 
 export function e2eRateLimitStorage() {
   if (!e2eRateLimitsEnabled()) return undefined;

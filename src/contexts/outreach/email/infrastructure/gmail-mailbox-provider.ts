@@ -2,6 +2,8 @@ import { createSign } from "node:crypto";
 import { ProviderSendError, type InboundBatch, type InboundEmail, type MailboxProvider, type OutgoingEmail, type SentEmail, type FindSentResult, type FindSentHint } from "../application/ports";
 import { parseGmailMessage, type GmailMessage } from "./gmail-inbound";
 import { SEND_ID_HEADER, buildMime, toBase64Url } from "./gmail-mime";
+import { DAY_MS } from "@/shared/utc-day";
+import { errorText } from "@/shared/error-text";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -24,7 +26,7 @@ const HINTED_MAX_PAGES = 10;
 export const FIND_SENT_INDEX_LAG_MS = 10 * 60_000;
 const SAFE_ADDRESS = /^[^\s"'()<>,:;\\]+@[^\s"'()<>,:;\\]+$/;
 /** Beyond this age a scan is too long to trust, so `findSent` answers `inconclusive` instead of scanning. */
-export const FIND_SENT_HORIZON_MS = 30 * 24 * 3_600_000;
+export const FIND_SENT_HORIZON_MS = 30 * DAY_MS;
 /** The search starts this long before the claim, to absorb clock skew between our host and Gmail's index. */
 const FIND_SENT_MARGIN_MS = 3_600_000;
 const DETAIL_CONCURRENCY = 5;
@@ -104,7 +106,7 @@ export class GmailMailboxProvider implements MailboxProvider {
     try {
       token = await this.token(emailAddress);
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : "Could not get a Google access token.");
+      throw new Error(errorText(error));
     }
     let response: Response;
     try {
@@ -124,14 +126,14 @@ export class GmailMailboxProvider implements MailboxProvider {
     try {
       raw = toBase64Url(buildMime(email));
     } catch (error) {
-      throw new ProviderSendError(error instanceof Error ? error.message : "The message could not be built.", "definite", "message");
+      throw new ProviderSendError(errorText(error), "definite", "message");
     }
     let token: string;
     try {
       token = await this.token(address);
     } catch (error) {
       // No send was attempted, so this is safe to retry later, and it says nothing about the lead.
-      throw new ProviderSendError(error instanceof Error ? error.message : "Could not get a Google access token.", "definite", error instanceof TokenError ? error.scope : "provider");
+      throw new ProviderSendError(errorText(error), "definite", error instanceof TokenError ? error.scope : "provider");
     }
 
     let response: Response;
@@ -196,7 +198,7 @@ export class GmailMailboxProvider implements MailboxProvider {
     const afterSeconds = Math.floor((since.getTime() - FIND_SENT_MARGIN_MS) / 1000);
     const to = hint?.to?.trim().toLowerCase();
     const recipient = to && SAFE_ADDRESS.test(to) ? to : null;
-    const windowDays = (Math.max(age, 0) + FIND_SENT_MARGIN_MS) / 86_400_000;
+    const windowDays = (Math.max(age, 0) + FIND_SENT_MARGIN_MS) / DAY_MS;
     const maxPages = recipient ? HINTED_MAX_PAGES : Math.ceil((windowDays * SENT_PER_DAY_BOUND) / SCAN_PAGE_SIZE) + SCAN_PAGE_HEADROOM;
     const token = await this.token(mailbox.emailAddress);
     const auth = { authorization: `Bearer ${token}` };
@@ -412,7 +414,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   const worker = async () => {
     while (next < items.length) {
       const index = next++;
-      results[index] = await fn(items[index]!);
+      results[index] = await fn(items[index]);
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));

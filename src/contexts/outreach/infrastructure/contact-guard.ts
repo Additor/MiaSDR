@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { inTransaction, type DbHandle, type DbTx } from "@/platform/db/client";
+import { inTransaction, type DbTx } from "@/platform/db/client";
 import { people } from "@/platform/db/schema";
 
 /**
@@ -32,7 +32,7 @@ export const contactGuardStats = { retries: 0 };
  * the people dropped. `insert` receives the ids in `person_id` order and must build its rows from them, because it can run twice.
  */
 export async function insertSkippingContacts<T>(
-  tx: DbHandle,
+  tx: DbTx,
   organizationId: string,
   personIds: string[],
   insert: (sp: DbTx, ids: string[]) => Promise<T[]>,

@@ -2,18 +2,12 @@ import { and, eq, sql } from "drizzle-orm";
 import type { DbTx } from "@/platform/db/client";
 import { people } from "@/platform/db/schema";
 import { canonicalProfileUrl, parseLinkedinRef } from "../domain/linkedin-url";
+import { sqlState } from "@/platform/db/errors";
 
 /*
  * What a LinkedIn profile lookup teaches about a person. Outreach runs the lookup; people owns the person row and decides
  * what the answer may change: the public slug once, and the name, title and picture only where they are empty.
  */
-
-function isUniqueViolation(error: unknown): boolean {
-  for (let e: unknown = error, depth = 0; e && depth < 4; depth++, e = (e as { cause?: unknown }).cause) {
-    if ((e as { code?: unknown }).code === "23505") return true;
-  }
-  return false;
-}
 
 /**
  * Sets the person's public slug, and a canonical URL when the stored one is empty or a member reference (Sales Navigator,
@@ -37,7 +31,7 @@ export async function writeLinkedInSlugTx(tx: DbTx, organizationId: string, pers
     });
     return "written";
   } catch (error) {
-    if (isUniqueViolation(error)) return "collision";
+    if (sqlState(error) === "23505") return "collision";
     throw error;
   }
 }

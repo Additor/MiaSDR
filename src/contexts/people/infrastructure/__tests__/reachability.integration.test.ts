@@ -86,6 +86,8 @@ describeDb("reachability read model and writers", () => {
     for (const id of [marked, already, noEmail]) {
       await sql`insert into contact_policies (person_id, organization_id, do_not_contact, reason, source, set_at) values (${id}, ${o.id}, true, 'Stop', 'human', now())`;
     }
+    // Marked once and cleared since: the row stays, and the address stays reachable.
+    await sql`insert into contact_policies (person_id, organization_id, do_not_contact, reason, source, set_at, cleared_at) values (${free}, ${o.id}, false, 'Wrote back', 'human', now() - interval '1 day', now())`;
     await sql`insert into suppression_list (organization_id, email, reason, note) values (${o.id}, ${`gone-${o.tag}@lead.test`}, 'unsubscribed', 'clicked')`;
 
     await inTx((tx) => reach.suppressDoNotContactAddressesTx(tx, o.id, [marked, already, free, noEmail]));

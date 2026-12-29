@@ -1,12 +1,13 @@
 "use client";
 
 import { UploadIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useLoad } from "@/app/_lib/use-load";
 import { countOf, formatCount } from "@/shared/format-number";
 import { gridUrl } from "../_lib/data/client";
 import { useCellRequest } from "../_lib/data/cell-request";
@@ -53,7 +54,7 @@ export function TableImportDialog({ tableId, onClose, onImported, initialFile }:
   const input = useRef<HTMLInputElement>(null);
 
   /** Reads the preview of `next`, sheet `chosen` (1 when the file is new). Every sheet change re-runs the mapping suggestion. */
-  async function load(next: File, chosen: number) {
+  const load = useCallback(async (next: File, chosen: number) => {
     setError(null);
     setBusy(true);
     const form = new FormData();
@@ -64,24 +65,22 @@ export function TableImportDialog({ tableId, onClose, onImported, initialFile }:
     if (!res.ok || !res.data) return setError(res.error);
     setPreview(res.data);
     setMapping(res.data.mapping);
-  }
+  }, [cellRequest, tableId]);
 
-  async function pick(next: File | null) {
+  const pick = useCallback(async (next: File | null) => {
     setError(null);
     setPreview(null);
     setFile(next);
     if (!next) return;
     if (next.size > MAX_BYTES) return setError("The file is larger than 5 MB.");
     await load(next, 1);
-  }
+  }, [load]);
 
-  useEffect(() => {
-    if (!initialFile) return;
-    const handle = setTimeout(() => void pick(initialFile), 0);
-    return () => clearTimeout(handle);
-    // Runs once, for the file the wizard opened with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // The file the wizard opened with.
+  useLoad(
+    useCallback(async () => (await pick(initialFile ?? null), null), [pick, initialFile]),
+    { active: initialFile !== undefined },
+  );
 
   async function run() {
     if (!file) return;

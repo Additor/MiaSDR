@@ -19,7 +19,7 @@ export interface RolloverStep {
 export const ROLLOVER_LEASE_MS = 5 * 60_000;
 export const ROLLOVER_RETRY_MS = 5 * 60_000;
 
-/** The claim key of one step for one organization and day, as in the spec: daily-rollover:<org>:<step>:<yyyy-mm-dd>. */
+/** The claim key of one step for one organization and day: daily-rollover:<org>:<step>:<yyyy-mm-dd>. */
 export const rolloverJobName = (organizationId: string, step: string, day: string) =>
   `daily-rollover:${organizationId}:${step}:${day}`;
 

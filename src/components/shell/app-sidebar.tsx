@@ -136,8 +136,7 @@ export function AppSidebar({ organizationName, user, inboxUnread = 0, actionsPen
       toast.error("Could not sign out. Try again.");
       return;
     }
-    // A full load: the next person on this browser must not find this person's pages kept mounted.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- A full load: the next person on this browser must not find this person's pages kept mounted.
     window.location.assign(SIGN_IN);
   }
 

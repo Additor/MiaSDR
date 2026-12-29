@@ -143,7 +143,7 @@ export interface PlannedColumn {
 }
 
 export interface ImportPlan {
-  /** Columns to insert, and the seed column to rename and retype when `reuseSeed` applies. */
+  /** Columns to insert, and the seed column to rename and retype when `reuseExisting` applies. */
   newColumns: PlannedColumn[];
   /** Header index to the column key its values land in. */
   targets: Map<number, string>;

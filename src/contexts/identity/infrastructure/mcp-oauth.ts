@@ -37,6 +37,7 @@ export async function verifyMcpAccessToken(token: string): Promise<McpAccessClai
 
 /** The server's RFC 8414 metadata, with DPoP left out, since the endpoint does not check proofs. */
 export async function authServerMetadata(request: Request): Promise<Response> {
+  // eslint-disable-next-line no-restricted-syntax -- The `auth()` type leaves the OAuth plugin out (`auth.ts`), and this helper asks for it.
   const metadata = await oauthProviderAuthServerMetadata(auth() as never)(request);
   const body = (await metadata.json()) as Record<string, unknown>;
   delete body.dpop_signing_alg_values_supported;
@@ -45,6 +46,7 @@ export async function authServerMetadata(request: Request): Promise<Response> {
 
 /** These endpoints come from a plugin the `auth()` type leaves out (`auth.ts`). */
 const oauthApi = () =>
+  // eslint-disable-next-line no-restricted-syntax -- The endpoints exist at run time; the integration tests call each one.
   auth().api as unknown as {
     getJwks(): Promise<JSONWebKeySet>;
     getOAuthClientPublic(args: unknown): Promise<{ client_name?: string; client_uri?: string }>;

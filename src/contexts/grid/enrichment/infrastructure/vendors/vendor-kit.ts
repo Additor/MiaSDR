@@ -5,6 +5,8 @@ import { stripLineBreaks } from "../../domain/enrichment-url-policy";
 import type { VendorAdapterKey } from "../../domain/enrichment-catalog";
 import { hasCellValue } from "../../domain/enrichment-templates";
 import { isTransientStatus, parseBody, safeRequest, type SafeFetchDeps, type SafeResponse } from "../enrichment-http";
+import { textOrNull } from "@/shared/text";
+import { asRecord } from "@/shared/record-of";
 
 /**
  * One enrichment vendor with a fixed host. Each definition builds its own requests and reads its own answers, so a
@@ -55,9 +57,7 @@ export async function send(
   return { request, response, body: parseBody(response) };
 }
 
-export const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
-
-export const text = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+export { asRecord, textOrNull as text };
 
 /** The first useful sentence of a vendor's error body, never more than 300 characters. */
 export function errorSnippet(body: unknown): string {
@@ -113,7 +113,7 @@ export function answerWith(outputs: Record<string, unknown>, primary: unknown, r
   return {
     outcome: found ? "hit" : "miss",
     primary: present ? primary : null,
-    outputs: Object.fromEntries(Object.entries(outputs).map(([k, v]) => [k, typeof v === "string" ? text(v) : (v ?? null)])),
+    outputs: Object.fromEntries(Object.entries(outputs).map(([k, v]) => [k, typeof v === "string" ? textOrNull(v) : (v ?? null)])),
     ...(options.billable === false ? { billable: false } : {}),
     request,
     response,
@@ -138,7 +138,7 @@ export function statusError(vendor: string, response: SafeResponse, body: unknow
 
 /** A LinkedIn profile URL with a scheme. Some vendors send `linkedin.com/in/x`. */
 export const withScheme = (value: unknown): string | null => {
-  const url = text(value);
+  const url = textOrNull(value);
   if (!url) return null;
   return /^https?:\/\//i.test(url) ? url : `https://${url}`;
 };

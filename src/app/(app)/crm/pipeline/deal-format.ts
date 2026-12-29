@@ -1,3 +1,5 @@
+import { DAY_MS } from "@/shared/utc-day";
+import { countOf } from "@/shared/format-number";
 /** Display text of the Pipeline board and the deal page. Pure and locale-free, so the server and the browser print the same. */
 
 /**
@@ -20,13 +22,12 @@ export function shiftTotals(
   return [...sums].filter(([, sum]) => sum !== BigInt(0)).map(([currency, sum]) => ({ currency, amountMinor: sum.toString() }));
 }
 
-const DAY_MS = 86_400_000;
 
 /** "Today", "1 day", "12 days" in the stage, counted from the server's clock. */
 export function daysInStage(stageChangedAt: string | Date, nowMs: number): string {
   const days = Math.max(0, Math.floor((nowMs - new Date(stageChangedAt).getTime()) / DAY_MS));
   if (days === 0) return "Today";
-  return days === 1 ? "1 day" : `${days} days`;
+  return countOf(days, "day");
 }
 
 /** The owner line: a member's name, "Former member" for someone who left, or "No owner". */

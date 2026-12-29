@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
@@ -20,12 +20,12 @@ export function MarkRead({ id, unread }: { id: string; unread: number }) {
       setError(result.ok ? null : result.error);
     });
 
-  useEffect(() => {
+  const markOnOpen = useEffectEvent(() => {
     if (unread === 0 || attempted.current) return;
     attempted.current = true;
     void mark();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unread]);
+  });
+  useEffect(() => markOnOpen(), [unread]);
 
   if (unread === 0) return null;
   return (

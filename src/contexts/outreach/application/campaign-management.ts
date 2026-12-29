@@ -1,5 +1,5 @@
 import type { EnrollOptions } from "./enroll-options";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { AuditSink } from "@/contexts/tenancy/application/audit-log";
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { emptyFirstSubjectMessage, type ArchiveFilter, validateSteps, type CampaignStatus, type StepInput } from "../domain/campaign";
@@ -22,7 +22,7 @@ export interface CampaignDeps {
   /** Set by composition: real mail would carry unsubscribe links on an address no recipient can open. */
   unreachableUnsubscribe?: boolean;
   /** Set by composition. `required` holds on real mail: the fake provider sends nothing, so a demo starts without an address. */
-  postalAddress?: { required: boolean; read(organizationId: string, tx?: DbHandle): Promise<string | null> };
+  postalAddress?: { required: boolean; read(organizationId: string, tx?: DbTx): Promise<string | null> };
   /** Defaults to the system clock. */
   now?: () => Date;
 }
@@ -54,17 +54,17 @@ const email = (deps: CampaignDeps): CampaignChannel<StepInput> => ({
   noConnectedSender: "Connect a mailbox in Settings before starting a campaign.",
 });
 
-const load = (deps: CampaignDeps, actor: Actor, id: string, tx?: DbHandle): Promise<CampaignRecord> => loadCampaign(deps.campaigns, actor, id, tx);
+const load = (deps: CampaignDeps, actor: Actor, id: string, tx?: DbTx): Promise<CampaignRecord> => loadCampaign(deps.campaigns, actor, id, tx);
 
 export function listCampaigns(deps: CampaignDeps, actor: Actor, archived: ArchiveFilter = "hide") {
   return deps.campaigns.list(actor.organizationId, deps.now?.() ?? new Date(), archived);
 }
 
-export function createCampaign(deps: CampaignDeps, actor: Actor, input: { name: string; senderIds?: string[] }, tx?: DbHandle): Promise<{ id: string }> {
+export function createCampaign(deps: CampaignDeps, actor: Actor, input: { name: string; senderIds?: string[] }, tx?: DbTx): Promise<{ id: string }> {
   return createCampaignOn(lifecycle(deps), email(deps), actor, input, (name) => ({ name, createdBy: actor.userId, steps: DEFAULT_STEPS }), tx);
 }
 
-export function updateCampaign(deps: CampaignDeps, actor: Actor, id: string, patch: { name?: string; steps?: StepInput[]; senderIds?: string[] }, tx?: DbHandle): Promise<void> {
+export function updateCampaign(deps: CampaignDeps, actor: Actor, id: string, patch: { name?: string; steps?: StepInput[]; senderIds?: string[] }, tx?: DbTx): Promise<void> {
   return updateCampaignOn(lifecycle(deps), email(deps), actor, id, patch, tx);
 }
 
@@ -74,7 +74,7 @@ export const UNREACHABLE_UNSUBSCRIBE = "Set APP_URL in .env to this server's pub
 export const SUBJECT_SAMPLE = 20;
 
 /** The start problems, with the sampled leads whose first subject renders empty. */
-async function startCheck(deps: CampaignDeps, actor: Actor, id: string, campaign: CampaignRecord, tx?: DbHandle): Promise<{ problems: ValidationError[]; emptySubjectLeads: number; sampled: number }> {
+async function startCheck(deps: CampaignDeps, actor: Actor, id: string, campaign: CampaignRecord, tx?: DbTx): Promise<{ problems: ValidationError[]; emptySubjectLeads: number; sampled: number }> {
   let emptySubjectLeads = 0;
   let sampled = 0;
   const problems = await startProblemsOn(lifecycle(deps), email(deps), actor, id, campaign, tx, async () => {
@@ -109,7 +109,7 @@ export async function campaignStartProblems(deps: CampaignDeps, actor: Actor, id
  * `emptySubjectLeads` of the `sampled` leads render an empty subject and will be skipped at send time. With `tx`, the
  * change joins the caller's transaction: an agent's launch holds the campaign row there.
  */
-export async function changeCampaignStatus(deps: CampaignDeps, actor: Actor, id: string, to: CampaignStatus, tx?: DbHandle): Promise<{ emptySubjectLeads: number; sampled: number }> {
+export async function changeCampaignStatus(deps: CampaignDeps, actor: Actor, id: string, to: CampaignStatus, tx?: DbTx): Promise<{ emptySubjectLeads: number; sampled: number }> {
   let emptySubjectLeads = 0;
   let sampled = 0;
   await changeStatusOn(lifecycle(deps).campaigns, actor, id, to, async (campaign) => {
@@ -126,7 +126,7 @@ export const unarchiveCampaign = (deps: CampaignDeps, actor: Actor, id: string):
 
 export const deleteCampaign = (deps: CampaignDeps, actor: Actor, id: string): Promise<void> => deleteOn(lifecycle(deps), "email", actor, id);
 
-export function enrollLeads(deps: CampaignDeps, actor: Actor, id: string, input: { query?: string; limit?: number; dryRun?: boolean }, options: EnrollOptions = {}, tx?: DbHandle): Promise<EnrollResult> {
+export function enrollLeads(deps: CampaignDeps, actor: Actor, id: string, input: { query?: string; limit?: number; dryRun?: boolean }, options: EnrollOptions = {}, tx?: DbTx): Promise<EnrollResult> {
   return enrollOn(lifecycle(deps).campaigns, actor, id, input, options, tx);
 }
 
@@ -152,7 +152,7 @@ export async function previewStep(deps: CampaignDeps, actor: Actor, id: string, 
     subject: rendered.subject === "" ? "(reply in the same thread)" : rendered.subject,
     bodyText: rendered.bodyText,
     usedSampleLead: real === null,
-    leadName: (real?.fullName ?? real?.firstName ?? null) as string | null,
+    leadName: (real?.fullName ?? real?.firstName ?? null),
     unresolved: await unresolvedForLead(deps.fields, actor.organizationId, [step.subject ?? "", step.body], variables),
   };
 }
@@ -169,7 +169,7 @@ export async function getCampaignDetail(deps: CampaignDeps, actor: Actor, id: st
   return { campaign, enrollments, connectedMailboxes, waitingOnUnavailable, unconfirmed };
 }
 
-export async function enrollPickedLeads(deps: CampaignDeps, actor: Actor, id: string, personIds: string[], options: EnrollOptions = {}, tx?: DbHandle): Promise<PickedEnrollCounts & EnrollResult> {
+export async function enrollPickedLeads(deps: CampaignDeps, actor: Actor, id: string, personIds: string[], options: EnrollOptions = {}, tx?: DbTx): Promise<PickedEnrollCounts & EnrollResult> {
   const counts = await enrollPickedOn(lifecycle(deps), "email", actor, id, personIds, options, tx);
   return { ...counts, alreadyEnrolled: counts.skippedDuplicate, skippedNoEmail: counts.skippedMissingIdentity };
 }

@@ -4,6 +4,7 @@ import { ConflictError } from "@/shared/errors";
 import { db } from "@/platform/db/client";
 import { gridProviders, integrationCredentials } from "@/platform/db/schema";
 import type { NewProvider, ProviderPatch, ProviderRecord, ProviderStore } from "../application/enrichment-ports";
+import { sqlState } from "@/platform/db/errors";
 
 type Row = typeof gridProviders.$inferSelect;
 
@@ -20,8 +21,6 @@ const toRecord = (row: Row): ProviderRecord => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
-
-const isUniqueViolation = (error: unknown) => (error as { code?: string; cause?: { code?: string } })?.code === "23505" || (error as { cause?: { code?: string } })?.cause?.code === "23505";
 
 /** The account a provider's key sits under. A provider key cannot hold a colon, so it never meets another account's key. */
 const enrichmentAccount = (key: string) => ({ kind: "enrichment", key: `enrichment:${key}`, name: key });
@@ -62,7 +61,7 @@ export const drizzleProviderStore: ProviderStore = {
         return toRecord(row);
       });
     } catch (error) {
-      if (isUniqueViolation(error)) throw new ConflictError(`A provider with the key "${provider.key}" already exists.`);
+      if (sqlState(error) === "23505") throw new ConflictError(`A provider with the key "${provider.key}" already exists.`);
       throw error;
     }
   },
@@ -81,7 +80,7 @@ export const drizzleProviderStore: ProviderStore = {
       if (encryptedCredential === undefined) return toRecord(row);
       const account = await saveProviderCredentialTx(tx, organizationId, enrichmentAccount(row.key), encryptedCredential);
       if (row.accountId === account.id) return toRecord(row);
-      const [linked] = await tx.update(gridProviders).set({ accountId: account.id }).where(eq(gridProviders.id, id)).returning();
+      const [linked] = await tx.update(gridProviders).set({ accountId: account.id }).where(and(eq(gridProviders.organizationId, organizationId), eq(gridProviders.id, id))).returning();
       return toRecord(linked);
     });
   },

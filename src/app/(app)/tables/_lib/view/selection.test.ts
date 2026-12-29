@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { boundsOf, cellCount, emptySelection, extendRange, headerState, inBounds, movePos, pruneSelection, selectAllLoaded, single, tabPos, toggleRow } from "./selection";
+import { boundsOf, emptySelection, extendRange, headerState, inBounds, movePos, pruneSelection, single, tabPos, toggleRow } from "./selection";
 
 const dims = { rows: 5, cols: 4 };
+
+const allOf = (rowIds: string[]) => ({ ids: new Set(rowIds), anchor: null });
 
 describe("movePos", () => {
   it("moves and clamps at the edges", () => {
@@ -39,7 +41,6 @@ describe("ranges", () => {
   it("normalizes a backwards range", () => {
     const b = boundsOf(extendRange(single({ row: 3, col: 2 }), { row: 1, col: 0 }));
     expect(b).toEqual({ r0: 1, r1: 3, c0: 0, c1: 2 });
-    expect(cellCount(b)).toBe(9);
     expect(inBounds(b, { row: 2, col: 1 })).toBe(true);
     expect(inBounds(b, { row: 4, col: 1 })).toBe(false);
   });
@@ -58,18 +59,18 @@ describe("row selection", () => {
     expect([...range.ids].sort()).toEqual(["b", "c", "d"]);
   });
   it("deselects a range with shift when the clicked row is selected", () => {
-    const anchored = { ...selectAllLoaded(ids), anchor: 0 };
+    const anchored = { ...allOf(ids), anchor: 0 };
     const next = toggleRow(anchored, ids, 2, { range: true });
     expect([...next.ids].sort()).toEqual(["d", "e"]);
   });
   it("reports the header state", () => {
     expect(headerState(emptySelection, ids)).toBe("none");
     expect(headerState(toggleRow(emptySelection, ids, 0), ids)).toBe("some");
-    expect(headerState(selectAllLoaded(ids), ids)).toBe("all");
-    expect(headerState(selectAllLoaded(ids), [])).toBe("none");
+    expect(headerState(allOf(ids), ids)).toBe("all");
+    expect(headerState(allOf(ids), [])).toBe("none");
   });
   it("prunes ids that no longer exist", () => {
-    const sel = selectAllLoaded(ids);
+    const sel = allOf(ids);
     expect([...pruneSelection(sel, new Set(["a", "b"])).ids]).toEqual(["a", "b"]);
     expect(pruneSelection(sel, new Set(ids))).toBe(sel);
   });

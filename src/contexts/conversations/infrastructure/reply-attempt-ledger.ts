@@ -4,7 +4,7 @@ import { threads, drafts, events, linkedinAccounts, messages, people, conversati
 import { viaMeta } from "@/shared/errors";
 import type { AttemptRow } from "../application/reply-ports";
 import { DRAFT_FROM, IN_FLIGHT_DRAFT_STATUSES, type DraftStatus } from "../domain/draft-status";
-import { ATTEMPT_FROM, ATTEMPT_FROM_CALL, canMoveAttempt, type AttemptStatus } from "../domain/send-attempt-status";
+import { ATTEMPT_FROM, ATTEMPT_FROM_CALL, canMoveAttempt } from "../domain/send-attempt-status";
 import { attemptVia } from "./agent-reply-gate";
 import type { Snapshot as EmailSnapshot } from "./reply-store-shared";
 
@@ -41,7 +41,7 @@ type OutboundMessage = Omit<typeof messages.$inferInsert, "idempotencyKey" | "pr
 export const toAttempt = (a: AttemptRecord): AttemptRow => ({
   id: a.id,
   draftId: a.draftId,
-  status: a.status as AttemptRow["status"],
+  status: a.status,
   error: a.error,
   rfcMessageId: ((a.request ?? {}) as { rfcMessageId?: string }).rfcMessageId ?? null,
   providerMessageId: a.providerMessageId,
@@ -70,8 +70,8 @@ function emailMessage(attempt: AttemptRecord, via: { tokenName: string } | null 
 /** The LinkedIn chat's outbound message, as the person approved it. */
 async function linkedInMessage(tx: DbTx, attempt: AttemptRecord, via: { tokenName: string } | null | undefined): Promise<OutboundMessage> {
   const snap = attempt.request as LinkedInSnapshot;
-  const [account] = await tx.select({ name: linkedinAccounts.name, username: linkedinAccounts.username }).from(linkedinAccounts).where(eq(linkedinAccounts.id, snap.accountId));
-  const [person] = await tx.select({ name: people.fullName, first: people.firstName }).from(people).where(eq(people.id, snap.personId));
+  const [account] = await tx.select({ name: linkedinAccounts.name, username: linkedinAccounts.username }).from(linkedinAccounts).where(and(eq(linkedinAccounts.organizationId, attempt.organizationId), eq(linkedinAccounts.id, snap.accountId)));
+  const [person] = await tx.select({ name: people.fullName, first: people.firstName }).from(people).where(and(eq(people.organizationId, attempt.organizationId), eq(people.id, snap.personId)));
   return {
     organizationId: attempt.organizationId,
     threadId: snap.threadId,
@@ -88,7 +88,7 @@ async function linkedInMessage(tx: DbTx, attempt: AttemptRecord, via: { tokenNam
 /** Marks the attempt and draft delivered, stores the outbound message and moves the conversation on. Runs inside a transaction. */
 export async function settleAttemptSentTx(tx: DbTx, attemptId: string, sent: { providerMessageId: string | null; providerThreadId?: string | null }, now: Date, note?: string): Promise<void> {
   const [attempt] = await tx.select().from(sendAttempts).where(eq(sendAttempts.id, attemptId)).for("update");
-  if (!attempt || !canMoveAttempt(attempt.status as AttemptStatus, note ? "reconciled" : "sent")) return;
+  if (!attempt || !canMoveAttempt(attempt.status, note ? "reconciled" : "sent")) return;
   const linkedIn = attempt.provider === "linkedin";
   const snap = attempt.request as Pick<EmailSnapshot, "threadId" | "conversationId" | "personId" | "expectedContextVersion">;
   const via = await attemptVia(tx, attempt);
@@ -101,8 +101,8 @@ export async function settleAttemptSentTx(tx: DbTx, attemptId: string, sent: { p
       error: null,
       ...(note ? { reconciledAt: now, reconciliationNote: note } : {}),
     })
-    .where(and(eq(sendAttempts.id, attempt.id), inArray(sendAttempts.status, [...ATTEMPT_FROM[note ? "reconciled" : "sent"]])));
-  await tx.update(drafts).set({ status: "sent", error: null }).where(and(eq(drafts.id, attempt.draftId), inArray(drafts.status, [...DRAFT_FROM.sent])));
+    .where(and(eq(sendAttempts.organizationId, attempt.organizationId), eq(sendAttempts.id, attempt.id), inArray(sendAttempts.status, [...ATTEMPT_FROM[note ? "reconciled" : "sent"]])));
+  await tx.update(drafts).set({ status: "sent", error: null }).where(and(eq(drafts.organizationId, attempt.organizationId), eq(drafts.id, attempt.draftId), inArray(drafts.status, [...DRAFT_FROM.sent])));
 
   const message = linkedIn ? await linkedInMessage(tx, attempt, via) : emailMessage(attempt, via);
   await tx
@@ -120,8 +120,8 @@ export async function settleAttemptSentTx(tx: DbTx, attemptId: string, sent: { p
       lastOutboundAt: at,
       lastInteractionAt: sql`greatest(coalesce(${conversations.lastInteractionAt}, ${at}), ${at})`,
     })
-    .where(eq(conversations.id, snap.conversationId));
-  await tx.update(threads).set({ updatedAt: now }).where(eq(threads.id, snap.threadId));
+    .where(and(eq(conversations.organizationId, attempt.organizationId), eq(conversations.id, snap.conversationId)));
+  await tx.update(threads).set({ updatedAt: now }).where(and(eq(threads.organizationId, attempt.organizationId), eq(threads.id, snap.threadId)));
   await tx.insert(events).values({
     organizationId: attempt.organizationId,
     personId: snap.personId,
@@ -131,6 +131,11 @@ export async function settleAttemptSentTx(tx: DbTx, attemptId: string, sent: { p
     actorUserId: attempt.actorUserId,
     meta: { draftId: attempt.draftId, attemptId: attempt.id, ...(linkedIn ? { channel: "linkedin" } : {}), note: note ?? null, ...viaMeta(via) },
   });
+}
+
+/** `settleAttemptSentTx` in a transaction of its own, for the send that just got its answer. */
+export async function settleSent(send: { attempt: { id: string } }, sent: Parameters<typeof settleAttemptSentTx>[2], now: Date, note?: string): Promise<void> {
+  await db.transaction((tx) => settleAttemptSentTx(tx, send.attempt.id, sent, now, note));
 }
 
 /** Compare-and-set: a late failure never overwrites sent, reconciled or an earlier failure. */
@@ -149,12 +154,12 @@ export async function failAttempt(attempt: { id: string; draftId: string }, erro
   });
 }
 
-/** The provider took the call and gave no answer. The send may have gone out, so nothing retries it until a person or the reconcile pass knows. */
 /** An uncertain attempt the provider could not settle goes behind the others, so more than a batch of them all get their turn. */
 export async function noteAttemptChecked(attemptId: string, now: Date): Promise<void> {
   await db.update(sendAttempts).set({ updatedAt: now }).where(and(eq(sendAttempts.id, attemptId), eq(sendAttempts.status, "delivery_uncertain")));
 }
 
+/** The provider took the call and gave no answer. The send may have gone out, so nothing retries it until a person or the reconcile pass knows. */
 export async function markAttemptUncertain(attempt: { id: string; draftId: string }, error: string): Promise<void> {
   await db.transaction(async (tx) => {
     const moved = await tx

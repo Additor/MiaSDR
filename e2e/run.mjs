@@ -13,11 +13,11 @@
  *   E2E_DIST_SUFFIX    appended to both build directories, so two checkouts or agents can build side by side
  *   E2E_OUTPUT_DIR     Playwright output directory (absolute path), so concurrent runs do not clear each other's traces
  *   E2E_PG_URL         admin connection (default postgres://postgres:test@localhost:55437/postgres)
- * Arguments after `--` go to `playwright test`.
+ * Arguments after `--` go to `playwright test`. A spec name that matches no file stops the run before the build.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -208,12 +208,37 @@ const restoreTsconfig = () => {
   if (readFileSync(tsconfigPath, "utf8") !== tsconfigOriginal) writeFileSync(tsconfigPath, tsconfigOriginal);
 };
 
+/** Playwright runs what the other names match and says nothing about one that matches no spec, so a typo would leave specs out. */
+function checkSpecNames(args) {
+  const firstFlag = args.findIndex((arg) => arg.startsWith("-"));
+  // After a flag, a word may be that flag's value, so only one written like a spec is a name.
+  const names = args.filter((arg, i) => firstFlag === -1 || i < firstFlag || /^(e2e\/)?\d{2}-/.test(arg));
+  const specs = readdirSync(path.join(root, "e2e")).filter((name) => /^\d{2}-.*\.spec\.ts$/.test(name)).map((name) => path.join(root, "e2e", name));
+  for (const name of names) {
+    const pattern = new RegExp(name.replace(/(:\d+)+$/, ""), "i");
+    if (!specs.some((spec) => pattern.test(spec))) throw new Error(`no spec matches ${name}. The specs are the e2e/NN-name.spec.ts files.`);
+  }
+}
+
+/** Says so when a reused build is older than the code, because the specs then check the code of that build. */
+function warnAboutOldBuild(name) {
+  const buildId = path.join(root, distDirOf(name), "BUILD_ID");
+  if (!existsSync(buildId)) throw new Error(`there is no ${name} build to reuse. Run without E2E_SKIP_BUILD.`);
+  const built = statSync(buildId).mtimeMs;
+  const newer = readdirSync(path.join(root, "src"), { recursive: true }).filter((file) => /\.(tsx?|css)$/.test(file) && !/\.test\.tsx?$/.test(file) && statSync(path.join(root, "src", file)).mtimeMs > built);
+  if (newer.length > 0) log(`WARNING: the ${name} build is older than ${newer.length} source files, such as src/${newer[0]}. This run checks the old code.`);
+}
+
 async function main() {
+  const extra = process.argv.slice(2).filter((a) => a !== "--");
+  checkSpecNames(extra);
   mkdirSync(runDir, { recursive: true });
   const flags = dockerfileFlags();
   const build = baseEnv();
 
   const skip = process.env.E2E_SKIP_BUILD;
+  if (skip === "1") warnAboutOldBuild("next");
+  if (skip === "1" || skip === "prod") warnAboutOldBuild("next-prod");
   if (skip !== "1") {
     log("building the test build (E2E_BUILD=1)");
     await runCommand(process.execPath, [nextBin, "build"], { ...build, NODE_ENV: "production", NEXT_DIST_DIR: distDirOf("next"), E2E_BUILD: "1" }, "next build (e2e)").finally(restoreTsconfig);
@@ -247,7 +272,6 @@ async function main() {
     E2E_PROD_CRON_SECRET: envB.CRON_SECRET,
     E2E_SERVER_LOG: serverLog,
   };
-  const extra = process.argv.slice(2).filter((a) => a !== "--");
   log("running Playwright");
   const pw = spawn(process.execPath, [path.join(root, "node_modules", "@playwright", "test", "cli.js"), "test", "-c", "e2e/playwright.config.ts", ...extra], { cwd: root, env: pwEnv, stdio: "inherit" });
   children.add(pw);

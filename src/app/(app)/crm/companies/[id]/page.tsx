@@ -35,6 +35,7 @@ import { moneyTotalsText } from "../../_components/money-text";
 import { CompanyActions } from "./company-actions";
 import { CompanyCreateDeal } from "./company-create-deal";
 import { CompanyDetails } from "./company-form";
+import { webUrl } from "@/shared/web-url";
 
 export const metadata: Metadata = { title: "Company" };
 
@@ -55,7 +56,6 @@ export default function CompanyPage({ params }: PageProps<"/crm/companies/[id]">
   );
 }
 
-const safeUrl = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url : null);
 const fieldText = (value: unknown) => (value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value));
 
 async function Company({ params }: { params: PageProps<"/crm/companies/[id]">["params"] }) {
@@ -80,7 +80,7 @@ async function Company({ params }: { params: PageProps<"/crm/companies/[id]">["p
   ]);
   const now = new Date().toISOString();
   const title = company.name ?? company.domain;
-  const linkedin = safeUrl(company.linkedinUrl);
+  const linkedin = webUrl(company.linkedinUrl);
   const known = new Set(columns.map((c) => c.key));
   const editable = columns.filter((c) => !c.isCore).map((c) => ({ key: c.key, name: c.name, value: fieldText(company.custom[c.key]) }));
   const stale = Object.entries(company.custom)

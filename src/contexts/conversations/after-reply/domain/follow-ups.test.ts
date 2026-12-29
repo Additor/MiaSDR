@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  canRunTransition,
-  canStepTransition,
   RUN_FROM,
   STEP_FROM,
   assertThreadBelongsToConversation,
@@ -52,21 +50,21 @@ describe("publish validation", () => {
 
 describe("state machines", () => {
   it("allows only the documented run transitions", () => {
-    expect(canRunTransition("active", "paused")).toBe(true);
-    expect(canRunTransition("paused", "active")).toBe(true);
-    expect(canRunTransition("interrupted", "active")).toBe(false);
-    expect(canRunTransition("completed", "cancelled")).toBe(false);
-    expect(canRunTransition("cancelled", "active")).toBe(false);
+    expect(RUN_FROM.paused.includes("active")).toBe(true);
+    expect(RUN_FROM.active.includes("paused")).toBe(true);
+    expect(RUN_FROM.active.includes("interrupted")).toBe(false);
+    expect(RUN_FROM.cancelled.includes("completed")).toBe(false);
+    expect(RUN_FROM.active.includes("cancelled")).toBe(false);
   });
 
   it("keeps sent, skipped and cancelled steps final", () => {
-    expect(canStepTransition("scheduled", "drafting")).toBe(true);
-    expect(canStepTransition("drafting", "awaiting_review")).toBe(true);
-    expect(canStepTransition("awaiting_review", "sent")).toBe(true);
-    expect(canStepTransition("failed", "scheduled")).toBe(true);
-    expect(canStepTransition("sent", "scheduled")).toBe(false);
-    expect(canStepTransition("skipped", "sent")).toBe(false);
-    expect(canStepTransition("scheduled", "sent")).toBe(false);
+    expect(STEP_FROM.drafting.includes("scheduled")).toBe(true);
+    expect(STEP_FROM.awaiting_review.includes("drafting")).toBe(true);
+    expect(STEP_FROM.sent.includes("awaiting_review")).toBe(true);
+    expect(STEP_FROM.scheduled.includes("failed")).toBe(true);
+    expect(STEP_FROM.scheduled.includes("sent")).toBe(false);
+    expect(STEP_FROM.sent.includes("skipped")).toBe(false);
+    expect(STEP_FROM.sent.includes("scheduled")).toBe(false);
   });
 });
 

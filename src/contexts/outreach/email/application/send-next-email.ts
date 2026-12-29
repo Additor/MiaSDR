@@ -7,6 +7,7 @@ import { unsubscribeLinks } from "../domain/unsubscribe-token";
 import { defaultWorkingHours } from "../../domain/working-hours";
 import { mailboxPolicyViolation, type MailboxDomainPolicy } from "./mailbox-management";
 import { ProviderSendError, type Clock, type MailboxProvider, type OutreachStore, type SendClaim } from "./ports";
+import { errorText } from "@/shared/error-text";
 
 export interface EngineDeps {
   store: OutreachStore;
@@ -94,7 +95,7 @@ async function deliver(deps: EngineDeps, claim: SendClaim): Promise<SendOutcome>
     await deps.store.markSent(claim, sent, deps.clock.now());
     return { kind: "sent", sendId: claim.sendId };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorText(error);
     if (error instanceof ProviderSendError && error.kind === "definite") {
       const failedAt = deps.clock.now();
       if (error.scope === "account") {
@@ -135,7 +136,7 @@ export async function recheckFailedMailboxes(deps: EngineDeps, deadline = Number
       await deps.store.recordMailboxCheck(mailbox.id, null, now);
       report.recovered += 1;
     } catch (error) {
-      await deps.store.recordMailboxCheck(mailbox.id, error instanceof Error ? error.message : "Could not verify this mailbox.", now);
+      await deps.store.recordMailboxCheck(mailbox.id, errorText(error), now);
     }
   }
   return report;

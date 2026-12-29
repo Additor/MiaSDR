@@ -8,7 +8,7 @@ export const GET = async (request: Request, { params }: RouteContext<"/api/grid/
   const { tableId } = await params;
   const url = new URL(request.url);
   return withActor((actor) => {
-    const query = z.object({ rowId: z.string().uuid(), columnKey: z.string().min(1) }).parse({ rowId: url.searchParams.get("rowId"), columnKey: url.searchParams.get("columnKey") });
+    const query = z.object({ rowId: z.uuid(), columnKey: z.string().min(1) }).parse({ rowId: url.searchParams.get("rowId"), columnKey: url.searchParams.get("columnKey") });
     return cellRuns(gridRunDeps(), actor, tableId, query.rowId, query.columnKey);
   });
 };

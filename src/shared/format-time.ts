@@ -1,6 +1,8 @@
+import { countOf } from "./format-number";
+
 /**
  * Deterministic timestamp text. Server and browser must print the same string, so every function takes an explicit
- * IANA zone and builds the text from numeric parts. Nothing reads the viewer's locale or zone. A value that is not a
+ * IANA zone and builds the text from numeric parts. Nothing reads the viewer's locale or zone but `browserTime`. A value that is not a
  * valid date formats as an empty string.
  */
 
@@ -41,6 +43,20 @@ export function formatDate(value: Date | string | number, timeZone: string): str
   return parts(value, timeZone)?.date ?? "";
 }
 
+/** "March 8, 2026" in the given IANA zone, for a sentence. */
+export function longDate(value: Date | string | number, timeZone: string): string {
+  const day = formatDate(value, timeZone);
+  return day && calendarText(day, { month: "long", day: "numeric", year: "numeric" });
+}
+
+/** "Sun, Mar 8" for a calendar day such as "2026-03-08". A day has no zone. */
+export const weekdayText = (day: string): string => calendarText(day, { weekday: "short", month: "short", day: "numeric" });
+
+const calendarText = (day: string, options: Intl.DateTimeFormatOptions) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+
+/** "02:05 PM" on the reader's own clock. Only for text the browser makes after the page loaded: the server's clock is another one. */
+export const browserTime = (value: Date | string | number): string => new Date(value).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+
 /** "2026-03-08 14:05 UTC". Used as the tooltip so the stored instant stays visible next to the organization-zone text. */
 export function formatUtc(value: Date | string | number): string {
   const text = formatDateTime(value, "UTC");
@@ -79,7 +95,7 @@ export function elapsed(value: Date | string | number, now: Date | string | numb
   const base = new Date(now).getTime();
   if (Number.isNaN(then) || Number.isNaN(base)) return "";
   const minutes = Math.floor(Math.max(0, base - then) / 60_000);
-  const unit = (count: number, short: string, word: string) => (long ? `${count} ${word}${count === 1 ? "" : "s"}` : `${count} ${short}`);
+  const unit = (count: number, short: string, word: string) => (long ? countOf(count, word) : `${count} ${short}`);
   if (minutes < 1) return "under a minute";
   if (minutes < 60) return unit(minutes, "min", "minute");
   const hours = Math.floor(minutes / 60);

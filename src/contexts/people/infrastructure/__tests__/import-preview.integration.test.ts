@@ -79,7 +79,7 @@ describeDb("import dry run", () => {
     await sql.end();
   });
 
-  /** One random org and file. `archived` hides the Plan column, `renamedKey` stores it under another key. */
+  /** One random org and file. `archived` hides the Plan column, a renamed one is stored under another key. */
   async function scenario(seed: number) {
     const next = rng(seed);
     const pick = <T>(items: T[]) => items[Math.floor(next() * items.length)];

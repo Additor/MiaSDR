@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2Icon, KeyRoundIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { gridRequest } from "../_lib/data/client";
 import { centsToDollarsText, dollarsToCents } from "../_lib/data/run-request";
 import { catalogGroups, impactText, usageLine, type CatalogEntry, type ProviderImpact, type ProviderUsage, type ProviderView } from "../_lib/data/providers";
+import { useLoad } from "@/app/_lib/use-load";
 
 interface Props {
   catalog: CatalogEntry[];
@@ -22,15 +23,12 @@ interface Props {
 /** The provider catalog with connect, replace key and disconnect. A saved key is never shown again. */
 export function ProviderManager({ catalog, providers, onChanged }: Props) {
   const [usage, setUsage] = useState<{ days: number; usage: ProviderUsage[] } | null>(null);
-  useEffect(() => {
-    let live = true;
-    void gridRequest<{ days: number; usage: ProviderUsage[] }>("/api/grid/providers/usage", "GET").then((res) => {
-      if (live && res.ok && res.data) setUsage(res.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [providers]);
+  const readUsage = useCallback(async () => {
+    const res = await gridRequest<{ days: number; usage: ProviderUsage[] }>("/api/grid/providers/usage", "GET");
+    return res.ok ? () => setUsage(res.data) : null;
+  }, []);
+  // A provider connected or removed changes the list, so the usage loads again.
+  useLoad(readUsage, { again: providers.map((p) => p.key).join() });
   return (
     <div className="stack-section">
       {catalogGroups(catalog).map((group) => (

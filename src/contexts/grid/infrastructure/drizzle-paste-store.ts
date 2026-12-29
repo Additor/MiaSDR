@@ -2,10 +2,12 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { gridColumns, gridRows } from "@/platform/db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import type { ColumnRecord, PasteRequest, PasteResult, PasteWrite } from "../application/ports";
 import { placeAfter, uniqueColumnKey, uniqueColumnName } from "../domain/keys";
 import { asColumn, insertValues, listIn, lockTable, renumber } from "./drizzle-column-store";
 import { asRow, patchCells } from "./row-sql";
+import { must } from "@/shared/must";
 
 const INSERT_CHUNK = 500;
 
@@ -44,10 +46,10 @@ export async function pasteBlock(
     const lockedById = new Map(locked.map((r) => [r.id, r]));
 
     const addRows = request.height - foundIds.length;
-    if (addRows > request.limits.maxNewRows) throw new ValidationError(`A paste can add up to ${request.limits.maxNewRows.toLocaleString("en-US")} rows.`);
+    if (addRows > request.limits.maxNewRows) throw new ValidationError(`A paste can add up to ${formatCount(request.limits.maxNewRows)} rows.`);
     if (addRows > 0) {
       const [{ count }] = await tx.select({ count: sql<number>`count(*)::int` }).from(gridRows).where(inTable);
-      if (count + addRows > request.limits.maxRows) throw new ConflictError(`A table can hold at most ${request.limits.maxRows.toLocaleString("en-US")} rows.`);
+      if (count + addRows > request.limits.maxRows) throw new ConflictError(`A table can hold at most ${formatCount(request.limits.maxRows)} rows.`);
     }
 
     // New columns go after the last column of the block, one after the other, each renumbering under the lock when the gap is gone.
@@ -98,7 +100,7 @@ export async function pasteBlock(
       previous: new Map([...lockedById].map(([id, r]) => [id, r.cells] as const).concat(newIds.map((id) => [id, {}] as const))),
       addedRows: newIds.length,
       createdColumns: created,
-      rows: rowIds.map((id) => asRow(byId.get(id)!)),
+      rows: rowIds.map((id) => asRow(must(byId.get(id), "the pasted row"))),
     };
   });
 }

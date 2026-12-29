@@ -148,7 +148,7 @@ export function BrainItemDialog({ open, onOpenChange, item, hasCompanyProfile }:
         {picksKind && (
           <Field>
             <FieldLabel htmlFor={`${id}-kind`}>Kind</FieldLabel>
-            <Select items={kindItems} value={draft.kind} onValueChange={(next) => next && setKind(next as BrainItemKind)}>
+            <Select items={kindItems} value={draft.kind} onValueChange={(next) => next && setKind(next)}>
               <SelectTrigger id={`${id}-kind`} className="w-full">
                 <SelectValue />
               </SelectTrigger>

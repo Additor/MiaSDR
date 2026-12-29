@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { env } from "@/shared/env";
-import { testHelpersBuilt } from "@/shared/test-route-gate";
+import { fakeControlsOn } from "@/shared/test-route-gate";
 import type { FakeBehavior } from "@/contexts/outreach/email/infrastructure/fake-mailbox-provider";
 import { FakeMailboxProvider } from "@/contexts/outreach/email/infrastructure/fake-mailbox-provider";
 import { mailboxProvider } from "@/contexts/outreach/infrastructure/composition";
 import { linkedinGateways } from "@/contexts/outreach/linkedin/infrastructure/linkedin-composition";
 import { hashPassword } from "better-auth/crypto";
 import { db } from "@/platform/db/client";
+import { hasCronSecret } from "@/platform/jobs/cron-secret";
 import { accounts, linkedinAccounts, members, users } from "@/platform/db/schema";
 import { receiveInboundLinkedIn } from "@/contexts/conversations/infrastructure/composition";
 import { eq } from "drizzle-orm";
@@ -20,11 +21,9 @@ import { FakeLinkedInGateway, type FakeLinkedInBehavior } from "@/contexts/outre
  * Same bearer secret as the job tick.
  */
 function allowed(request: Request): boolean {
-  if (!testHelpersBuilt() || process.env.E2E_FAKE_CONTROLS !== "1") return false;
+  if (!fakeControlsOn()) return false;
   if (env().MAILBOX_PROVIDER !== "fake" && env().LINKEDIN_PROVIDER !== "fake") return false;
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return request.headers.get("authorization") === `Bearer ${secret}`;
+  return hasCronSecret(request);
 }
 
 export async function POST(request: Request) {
@@ -34,7 +33,7 @@ export async function POST(request: Request) {
   const li = (await linkedinGateways().forAccount({ organizationId: "", accountId: "" })) as FakeLinkedInGateway;
   switch (body.action) {
     case "deliverInbound":
-      return NextResponse.json(mail.deliverInbound(String(body.mailbox), (body.email ?? {}) as never));
+      return NextResponse.json(mail.deliverInbound(String(body.mailbox), (body.email ?? {}) as Parameters<FakeMailboxProvider["deliverInbound"]>[1]));
     case "mailBehavior": {
       const mode = body.mode as FakeBehavior;
       mail.behavior = () => mode;

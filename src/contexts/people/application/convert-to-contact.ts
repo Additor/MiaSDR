@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { MAX_CONVERT_PREVIEW_IDS } from "./conversion-terms";
 
@@ -15,11 +15,11 @@ export type Lifecycle = "lead" | "contact";
 /** The leads side of the transition: the `people.lifecycle` read and write. `drizzle-lead-lifecycle.ts` implements it. */
 export interface LeadLifecycleStore {
   /** The person's lifecycle, or null when the person is not in the organization. */
-  lifecycleOf(tx: DbHandle, organizationId: string, personId: string): Promise<Lifecycle | null>;
+  lifecycleOf(tx: DbTx, organizationId: string, personId: string): Promise<Lifecycle | null>;
   /** Lifecycle of each id that exists in the organization. An unknown id has no entry. */
   lifecycles(organizationId: string, personIds: readonly string[]): Promise<Map<string, Lifecycle>>;
   /** One update sets `lifecycle` and `converted_at`. Idempotent: false when the person is already a contact (no row changed). */
-  markConverted(tx: DbHandle, organizationId: string, personId: string, at: Date): Promise<boolean>;
+  markConverted(tx: DbTx, organizationId: string, personId: string, at: Date): Promise<boolean>;
 }
 
 export interface PersonStopInput {
@@ -41,14 +41,14 @@ export interface PersonEventInput {
 /** What the conversion writes through other contexts. All of them run in the caller's transaction. */
 export interface ConversionPorts {
   /** Locks the person's conversations `FOR NO KEY UPDATE` in id order, then the person advisory lock (conversations `lockPersonConversations`). */
-  lockPerson(tx: DbHandle, organizationId: string, personId: string): Promise<void>;
+  lockPerson(tx: DbTx, organizationId: string, personId: string): Promise<void>;
   /**
    * The conversion's stop (conversations `stopContactTx`): cancels the person's pending and active enrollments with reason
    * `converted`, interrupts their active and paused follow-up runs and retires the unsent drafts of those runs. Counted in the transaction.
    */
-  stopContact(tx: DbHandle, input: PersonStopInput): Promise<{ enrollments: number; runs: number; drafts: number }>;
+  stopContact(tx: DbTx, input: PersonStopInput): Promise<{ enrollments: number; runs: number; drafts: number }>;
   /** Appends a row to the person's history (conversations `appendPersonEvent`; the conversation is null). */
-  appendEvent(tx: DbHandle, input: PersonEventInput): Promise<void>;
+  appendEvent(tx: DbTx, input: PersonEventInput): Promise<void>;
 }
 
 export type ConvertDeps = Pick<LeadLifecycleStore, "lifecycleOf" | "markConverted"> & ConversionPorts;
@@ -77,7 +77,7 @@ const NOTHING_STOPPED = { enrollments: 0, runs: 0, drafts: 0 };
  * it. The caller runs it inside one transaction (with `lock_timeout` and one retry on 40P01 or 55P03), so any throw undoes
  * every step. Idempotent: a contact returns `changed: false`.
  */
-export async function convertToContact(deps: ConvertDeps, tx: DbHandle, input: ConvertInput): Promise<ConvertResult> {
+export async function convertToContact(deps: ConvertDeps, tx: DbTx, input: ConvertInput): Promise<ConvertResult> {
   const { organizationId, personId } = input;
   const now = input.now ?? new Date();
   await deps.lockPerson(tx, organizationId, personId);

@@ -17,6 +17,7 @@ import { BRAIN_FIELDS } from "@/contexts/brain/domain/brain-fields";
 import { MAX_TITLE } from "@/contexts/brain/domain/brain-item";
 import { BRAIN_KIND_LABELS } from "@/contexts/brain/domain/brain-kinds";
 import type { SuggestionView } from "@/contexts/mia/application/mia-use-cases";
+import { countOf } from "@/shared/format-number";
 import { fieldsOf, formValuesOf, requiredFilled } from "../_lib/brain-form";
 import { FieldInput } from "./brain-item-dialog";
 
@@ -138,7 +139,7 @@ function SuggestionRow({ view }: { view: SuggestionView }) {
           </p>
         )}
       </div>
-      {toCheck > 0 && <Badge variant="secondary">{toCheck === 1 ? "1 value to check" : `${toCheck} values to check`}</Badge>}
+      {toCheck > 0 && <Badge variant="secondary">{countOf(toCheck, "value")} to check</Badge>}
       {!gone && (
         <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
           Review

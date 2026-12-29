@@ -6,6 +6,8 @@ import { TICK_FAILURE_PREFIX } from "@/platform/jobs/failure-log";
 import { claimSlot, finishSlot } from "@/platform/jobs/slots";
 import { MAX_EVENT_ATTEMPTS } from "../domain/linkedin";
 import type { LinkedInOperationsStore, WebhookBacklog } from "../application/linkedin-operations";
+import { rowsOf } from "@/platform/db/sql-values";
+import { likeStarts } from "@/shared/like";
 
 const p = inboundEvents;
 
@@ -16,7 +18,7 @@ export const drizzleLinkedInOperationsStore: LinkedInOperationsStore = {
     return db
       .select({ id: jobRuns.id, job: jobRuns.job, slot: jobRuns.slot, status: jobRuns.status, organizationId: jobRuns.organizationId, startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, error: jobRuns.error })
       .from(jobRuns)
-      .where(and(eq(jobRuns.organizationId, organizationId), notLike(jobRuns.job, `${TICK_FAILURE_PREFIX}%`)))
+      .where(and(eq(jobRuns.organizationId, organizationId), notLike(jobRuns.job, likeStarts(TICK_FAILURE_PREFIX))))
       .orderBy(desc(jobRuns.startedAt))
       .limit(limit);
   },
@@ -58,7 +60,7 @@ export const drizzleLinkedInOperationsStore: LinkedInOperationsStore = {
        )
       returning ev.id
     `);
-    return (rows as unknown as unknown[]).length;
+    return rowsOf<unknown>(rows).length;
   },
 
   async resetDailyCounters(organizationId, now, audit) {

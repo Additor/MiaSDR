@@ -1,12 +1,7 @@
-import { sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { db } from "@/platform/db/client";
+import { databaseAnswers } from "@/platform/db/ping";
 
 export async function GET() {
-  try {
-    await db.execute(sql`select 1`);
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ ok: false }, { status: 503 });
-  }
+  const ok = await databaseAnswers();
+  return NextResponse.json({ ok }, { status: ok ? 200 : 503 });
 }

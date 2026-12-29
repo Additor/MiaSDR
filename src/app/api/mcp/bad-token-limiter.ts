@@ -36,6 +36,7 @@ export class BadTokenLimiter {
     this.windows.delete(ip);
     this.windows.set(ip, { start, count });
     // The first key is the IP seen longest ago.
-    if (this.windows.size > MAX_IPS) this.windows.delete(this.windows.keys().next().value!);
+    const oldest = this.windows.keys().next();
+    if (this.windows.size > MAX_IPS && !oldest.done) this.windows.delete(oldest.value);
   }
 }

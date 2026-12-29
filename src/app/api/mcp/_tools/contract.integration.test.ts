@@ -70,12 +70,13 @@ describeDb("MCP contract", () => {
   });
 
   it("gives the server instructions to a client of either era", async () => {
-    const { SERVER_INSTRUCTIONS } = await import("./instructions");
+    const { serverInstructions } = await import("./instructions");
+    const readOnly = serverInstructions("read");
     const modern = await callMcp(POST, { era: "modern", token: caller.token, method: "server/discover" });
-    expect(JSON.stringify(modern.body)).toContain(JSON.stringify(SERVER_INSTRUCTIONS).slice(1, 60));
+    expect(JSON.stringify(modern.body)).toContain(JSON.stringify(readOnly).slice(1, 60));
     const legacy = await callMcp(POST, { era: "legacy", token: caller.token, method: "initialize", params: legacyInitialize });
-    expect((legacy.body as { result: { instructions: string } }).result.instructions).toBe(SERVER_INSTRUCTIONS);
-    expect(SERVER_INSTRUCTIONS).toMatchSnapshot();
+    expect((legacy.body as { result: { instructions: string } }).result.instructions).toBe(readOnly);
+    expect(readOnly).toMatchSnapshot();
   });
 
   it("lists the fourteen read tools by name, each read-only with object schemas", () => {

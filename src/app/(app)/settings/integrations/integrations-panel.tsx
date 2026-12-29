@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/shell/empty-state";
 import { StatusBadge } from "@/components/shell/status-badge";
@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow, useApiAction } from "@/app/_lib/use-api-action";
+import { useAfterRender } from "@/app/_lib/use-after-render";
 import { AiModelCard } from "./ai-model-card";
 import { EnrichmentProviders } from "./enrichment-providers";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
@@ -43,6 +44,7 @@ interface Provider {
 export function IntegrationsPanel({ accounts, providers, aiOn }: { accounts: Account[]; providers: Provider[]; aiOn: boolean }) {
   const router = useRouter();
   const [providerKey, setProviderKey] = useState(providers[0]?.key ?? "");
+  const afterRender = useAfterRender();
   const [error, setError] = useState<string | null>(null);
   const { isBusy, run } = useApiAction<"save">();
   const pending = isBusy("save");
@@ -57,7 +59,7 @@ export function IntegrationsPanel({ accounts, providers, aiOn }: { accounts: Acc
     .map((a) => `${a.id}:${a.credentialUpdatedAt ?? ""}`)
     .join("|");
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!provider) return;
     const form = event.currentTarget;
@@ -81,8 +83,7 @@ export function IntegrationsPanel({ accounts, providers, aiOn }: { accounts: Acc
     const target = providers.find((p) => p.key === key);
     if (!target) return;
     setProviderKey(key);
-    // The field renders after the provider changes; focus it on the next frame.
-    requestAnimationFrame(() => document.getElementById(target.fields[0]?.name ?? "")?.focus());
+    afterRender(() => document.getElementById(target.fields[0]?.name ?? "")?.focus());
   }
 
   /** What removing `account` does to AI, for the confirm dialog. The server works out where AI goes. */

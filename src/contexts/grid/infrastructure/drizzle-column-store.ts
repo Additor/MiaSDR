@@ -135,7 +135,7 @@ export const drizzleColumnStore: ColumnStore = {
       }
       await tx
         .update(gridTables)
-        .set({ view: decision.view as Record<string, unknown>, updatedAt: new Date() })
+        .set({ view: decision.view, updatedAt: new Date() })
         .where(and(eq(gridTables.organizationId, organizationId), eq(gridTables.id, tableId)));
       // Strip the keys from every row. A column created later with the same key must not inherit the old values.
       await tx

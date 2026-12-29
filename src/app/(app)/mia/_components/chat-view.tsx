@@ -9,10 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
+import { usePolling } from "@/app/_lib/use-polling";
 import { CHAT_MESSAGE_CHARS, isAppLink, partsText, TOOL_LABELS, type ChatPart, type MiaMessageRole, type MiaMessageStatus } from "@/contexts/mia/domain/mia-chat";
 import { startTurn } from "../_lib/read-turn";
 import { ChatMarkdown } from "./chat-markdown";
 import { askKey } from "./new-chat";
+import { randomId } from "@/app/_lib/random-id";
 
 export interface ChatMessage {
   id: string;
@@ -51,33 +53,25 @@ export function ChatView({ threadId, initial, going: initiallyGoing, unavailable
     end.current?.scrollIntoView({ block: "end" });
   }, [messages]);
 
-  /** Reads the saved chat: whether an answer is going, or null when the chat could not be read. */
-  const reload = useCallback(async (): Promise<boolean | null> => {
+  /** Reads the saved chat and says whether an answer is going, or that the read failed or the chat is gone. */
+  const reload = useCallback(async (): Promise<"going" | "ended" | "unread" | "gone"> => {
     const res = await callApi<{ messages: ChatMessage[]; going: boolean }>(`/api/mia/threads/${threadId}`, "GET");
-    if (!res.ok || !res.data) return null;
+    if (res.status === 404) return "gone";
+    if (!res.ok || !res.data) return "unread";
     setMessages(res.data.messages);
-    return res.data.going;
+    return res.data.going ? "going" : "ended";
   }, [threadId]);
 
-  useEffect(() => {
-    if (!polling) return;
-    let stop = false;
-    const tick = async () => {
-      if (stop) return;
-      const going = await reload();
-      if (stop) return;
-      if (going) setTimeout(tick, POLL_MS);
-      else {
-        setPolling(false);
-        router.refresh();
-      }
-    };
-    const timer = setTimeout(tick, POLL_MS);
-    return () => {
-      stop = true;
-      clearTimeout(timer);
-    };
-  }, [polling, reload, router]);
+  usePolling(
+    async (live) => {
+      const state = await reload();
+      // A read that failed says nothing about the answer, so the next tick asks again.
+      if (!live() || state === "going" || state === "unread") return;
+      setPolling(false);
+      router.refresh();
+    },
+    { active: polling, everyMs: POLL_MS },
+  );
 
   /** Asks for an answer and streams it in. `accepted` runs once the server took the turn, before the answer streams. */
   const runTurn = useCallback(
@@ -112,7 +106,7 @@ export function ChatView({ threadId, initial, going: initiallyGoing, unavailable
       // The full answer for a screen reader, once: the stream itself is not read out word by word.
       setAnnounce("Mia answered.");
       // A dropped stream, or a question sent twice while its first answer still goes: the page reads what the answer saves.
-      if (!ended || (await reload())) setPolling(true);
+      if (!ended || (await reload()) === "going") setPolling(true);
       else router.refresh();
     },
     [reload, router],
@@ -139,6 +133,7 @@ export function ChatView({ threadId, initial, going: initiallyGoing, unavailable
     if (ask) router.replace(`/mia/${threadId}`, { scroll: false });
     // In the box until the server takes it, so a refusal (a limit, Mia turned off) leaves the question to send again.
     setText(question);
+    // eslint-disable-next-line no-restricted-syntax -- The question arrived with the page, so opening it is the ask. `asked` keeps it to one, and `send` reports its own failure.
     void send(question, `first-${threadId}`);
   }, [ask, initial.length, send, threadId, router]);
 
@@ -150,14 +145,14 @@ export function ChatView({ threadId, initial, going: initiallyGoing, unavailable
     const res = await runApiAction(callApi(`/api/mia/threads/${threadId}/stop`, "POST"));
     if (res.ok) return;
     // The answer ended a moment before Stop reached it: the saved answer is the result, not an error.
-    if (res.status === 404 && (await reload()) !== null) return;
+    if (res.status === 404 && ["going", "ended"].includes(await reload())) return;
     toast.error(res.error);
   }
 
   function submit() {
     const question = text.trim();
     if (question === "" || busy || unavailable) return;
-    void send(question, crypto.randomUUID());
+    void send(question, randomId());
   }
 
   return (

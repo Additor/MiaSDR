@@ -1,7 +1,8 @@
+import * as fc from "fast-check";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { describeDb, dropOrgs, testSql, uniqueKey, useTestEnv } from "../../test-support/db";
-import { DEFAULT_RETENTION } from "./prune";
+import { retentionFromEnv } from "./prune";
 import type { RolloverStep } from "./rollover";
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. */
@@ -64,18 +65,56 @@ describeDb("slot claims, daily rollover and history pruning", () => {
       expect(await slots.claimSlot(job, "s", { now: new Date(t0.getTime() + 59_000) })).toBeNull();
       const second = await slots.claimSlot(job, "s", { now: new Date(t0.getTime() + 61_000), leaseMs: 60_000 });
       expect(second).not.toBeNull();
-      // The displaced owner can neither finish nor extend.
+      // The displaced owner cannot finish the slot.
       expect(await slots.finishSlot(first!, { status: "succeeded" })).toBe(false);
-      expect(await slots.extendSlot(first!, 60_000)).toBe(false);
       expect(await slots.finishSlot(second!, { status: "succeeded" })).toBe(true);
     });
 
-    it("extends a lease", async () => {
+    it("tells two claims with the same start time apart", async () => {
       const t0 = new Date("2026-10-14T10:00:00Z");
-      const job = `t-${tag}-extend`;
-      const claim = await slots.claimSlot(job, "s", { now: t0, leaseMs: 60_000 });
-      expect(await slots.extendSlot(claim!, 600_000, new Date(t0.getTime() + 30_000))).toBe(true);
-      expect(await slots.claimSlot(job, "s", { now: new Date(t0.getTime() + 120_000) })).toBeNull();
+      const job = `t-${tag}-token`;
+      const first = await slots.claimSlot(job, "s", { now: t0, leaseMs: 0 });
+      const second = await slots.claimSlot(job, "s", { now: t0, leaseMs: 60_000 });
+      expect(second!.claimToken).not.toBe(first!.claimToken);
+      expect(await slots.finishSlot(first!, { status: "succeeded" })).toBe(false);
+      expect(await slots.finishSlot(second!, { status: "succeeded" })).toBe(true);
+    });
+
+    it("lets only the newest live claim finish, whatever order workers claim, crash and come back in", async () => {
+      const step = fc.record({ do: fc.constantFrom("claim", "finish", "fail"), worker: fc.nat(2), wait: fc.constantFrom(0, 30_000, 61_000) });
+      let round = 0;
+      await fc.assert(
+        fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 12, size: "max" }), async (steps) => {
+          const job = `t-${tag}-any-${(round += 1)}`;
+          let now = Date.parse("2026-10-14T10:00:00Z");
+          const held: Array<Awaited<ReturnType<typeof slots.claimSlot>>> = [null, null, null];
+          // What the slot must do: who holds it, until when nobody else may claim it, and whether it is done.
+          let owner: number | null = null;
+          let closedUntil = 0;
+          let done = false;
+          for (const s of steps) {
+            now += s.wait;
+            if (s.do === "claim") {
+              const claim = await slots.claimSlot(job, "s", { now: new Date(now), leaseMs: 60_000 });
+              expect(claim !== null).toBe(!done && now >= closedUntil);
+              if (!claim) continue;
+              held[s.worker] = claim;
+              owner = s.worker;
+              closedUntil = now + 60_000;
+            } else {
+              const claim = held[s.worker];
+              if (!claim) continue;
+              const outcome = s.do === "finish" ? ({ status: "succeeded" } as const) : ({ status: "failed", error: "boom", retryAfterMs: 30_000 } as const);
+              expect(await slots.finishSlot(claim, outcome, new Date(now))).toBe(owner === s.worker);
+              if (owner !== s.worker) continue;
+              owner = null;
+              done = s.do === "finish";
+              closedUntil = now + 30_000;
+            }
+          }
+        }),
+        { numRuns: 60 },
+      );
     });
 
     it("never retakes a succeeded slot, and retakes a failed one after its delay", async () => {
@@ -171,7 +210,7 @@ describeDb("slot claims, daily rollover and history pruning", () => {
   describe("history pruning", () => {
     const now = new Date("2026-10-14T12:00:00Z");
     const ago = (days: number) => new Date(now.getTime() - days * day).toISOString();
-    const retention = DEFAULT_RETENTION;
+    let retention: ReturnType<typeof retentionFromEnv>;
 
     // pruneHistory deletes every eligible row in the shared tables, not only this run's. Two runs of this file
     // against one database would delete each other's rows, and rows orphaned by an earlier failed run would
@@ -180,6 +219,7 @@ describeDb("slot claims, daily rollover and history pruning", () => {
     const PRUNE_LOCK = 7_240_118;
     let lock: postgres.ReservedSql | undefined;
     beforeAll(async () => {
+      retention = retentionFromEnv();
       lock = await sql.reserve();
       await lock`select pg_advisory_lock(${PRUNE_LOCK})`;
       for (;;) {
@@ -330,11 +370,38 @@ describeDb("slot claims, daily rollover and history pruning", () => {
       const newOk = await mk("succeeded", 3, 2);
       const oldFailed = await mk("failed", null, 3);
       const queued = await mk("queued", null, 4);
+      await sql`update ai_jobs set created_at = ${ago(200)} where id in (${oldFailed}, ${queued})`;
       await prune.pruneHistory({ now, retention, deadline: Date.now() + 60_000 });
       expect(await exists("ai_jobs", oldOk)).toBe(false);
       expect(await exists("ai_jobs", newOk)).toBe(true);
       expect(await exists("ai_jobs", oldFailed)).toBe(true);
       expect(await exists("ai_jobs", queued)).toBe(true);
+    });
+
+    it("keeps Mia's unfinished work however old it is, and deletes the finished work beside it", async () => {
+      const o = await org();
+      const [{ id: user }] = await sql`insert into users (name, email) values ('u', ${`t-${tag}-mia@x.test`}) returning id`;
+      const thread = async (turnToken: string | null) =>
+        (await sql`insert into mia_threads (organization_id, user_id, turn_token, last_message_at) values (${o}, ${user}, ${turnToken}, ${ago(400)}) returning id`)[0].id as string;
+      const message = async (threadId: string, status: string) =>
+        (await sql`insert into mia_messages (organization_id, thread_id, turn_id, role, status, parts, created_at) values (${o}, ${threadId}, gen_random_uuid(), 'assistant', ${status}, '[]'::jsonb, ${ago(400)}) returning id`)[0].id as string;
+      const suggestion = async (status: string) =>
+        (await sql`insert into mia_suggestions (organization_id, type, status, step_count, ordinal, kind, title, payload, decided_at, created_at)
+          values (${o}, 'new_item', ${status}, 1, 1, 'company_profile', 'Acme', '{}'::jsonb, ${status === "open" ? null : ago(400)}, ${ago(400)}) returning id`)[0].id as string;
+      const [talking, midTurn, empty] = [await thread(null), await thread(crypto.randomUUID()), await thread(null)];
+      const [streaming, complete] = [await message(talking, "streaming"), await message(talking, "complete")];
+      const [open, dismissed] = [await suggestion("open"), await suggestion("dismissed")];
+
+      await prune.pruneHistory({ now, retention, deadline: Date.now() + 60_000 });
+
+      expect(await exists("mia_messages", streaming)).toBe(true);
+      expect(await exists("mia_messages", complete)).toBe(false);
+      expect(await exists("mia_threads", talking)).toBe(true);
+      expect(await exists("mia_threads", midTurn)).toBe(true);
+      expect(await exists("mia_threads", empty)).toBe(false);
+      expect(await exists("mia_suggestions", open)).toBe(true);
+      expect(await exists("mia_suggestions", dismissed)).toBe(false);
+      await sql`delete from users where id = ${user}`;
     });
 
     it("the job runs once per UTC day", async () => {
@@ -349,7 +416,7 @@ describeDb("slot claims, daily rollover and history pruning", () => {
     });
 
     it("reopens the same day's slot at once when a run is cut short", async () => {
-      // decisions.md "History pruning": a run cut short marks its slot failed with no delay and continues on the next tick.
+      // docs/decisions.md, "History pruning and retention": a run cut short marks its slot failed with no delay and continues on the next tick.
       // The slot follows the wall clock here because finishSlot stamps the retry time with it.
       // Other files call the tick route, which runs this same daily slot. A run that finds the slot taken returns no
       // detail, so the cut run retries on a fresh slot row, and the resume accepts a tick that finished the slot first.

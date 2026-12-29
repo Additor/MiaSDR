@@ -83,12 +83,12 @@ function EntityColumns({ entity, columns, canManage }: { entity: Entity; columns
     if (ran === null) throw new Error(LIST_BUSY);
   }
 
-  async function add(e: React.FormEvent) {
+  async function add(e: React.SubmitEvent) {
     e.preventDefault();
     if (await change("/api/leads/columns", "POST", { entity, name }, "Field added.")) setName("");
   }
 
-  async function rename(event: React.FormEvent, id: string) {
+  async function rename(event: React.SubmitEvent, id: string) {
     event.preventDefault();
     if (draft.trim() === "") return;
     if (await change(`/api/leads/columns/${id}`, "PATCH", { name: draft.trim() }, "Field renamed.")) setEditingId(null);

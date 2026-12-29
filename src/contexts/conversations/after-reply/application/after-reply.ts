@@ -11,6 +11,7 @@ import {
 import { byGroupThenOrder } from "../../domain/reply-handling";
 import { assertPublishable, parseSteps, type RunStatus, type StepInput, type StepType } from "../domain/follow-ups";
 import type { AfterReplyStore, FlowCampaign, FlowRunRow, FlowState, StopReplyTypeRow } from "./follow-up-ports";
+import { countOf } from "@/shared/format-number";
 
 /**
  * The campaign setting Follow-ups after a reply. A campaign either hands a classified reply to the Inbox (`handoff`) or lets the
@@ -156,7 +157,7 @@ export async function saveCampaignAfterReply(deps: AfterReplyDeps, actor: Actor,
     }
   } else if (current.inProgress.length > 0 && input.confirmStopRuns !== true) {
     const count = current.inProgress.length;
-    throw new ConflictError(`${count} follow-up${count === 1 ? "" : "s"} in progress will stop. Confirm to switch off.`, { code: "runs_in_progress", count });
+    throw new ConflictError(`${countOf(count, "follow-up")} in progress will stop. Confirm to switch off.`, { code: "runs_in_progress", count });
   }
 
   const { stoppedRuns } = await deps.flows.save({

@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { sqlName } from "@/platform/db/sql-values";
 
 /*
  * The stop review rule. Conversations owns it, and the baseline publishes it as two views: `stop_review_open_messages` and
@@ -8,11 +9,13 @@ import { sql, type SQL } from "drizzle-orm";
  */
 
 /** True when a pick `alias` of a reply reads it as a request to stop: the stored flag, or the stop request type as its proposal. */
-export const pickAsksToStopSql = (alias: string): SQL =>
-  sql.raw(`(coalesce((${alias}.response->>'stopRequested')::boolean, false) or exists (select 1 from reply_types st where st.id = ${alias}.proposed_reply_type_id and st.system_role = 'stop_request'))`);
+export const pickAsksToStopSql = (alias: string): SQL => {
+  const pick = sqlName(alias);
+  return sql`(coalesce((${pick}.response->>'stopRequested')::boolean, false) or exists (select 1 from reply_types st where st.id = ${pick}.proposed_reply_type_id and st.organization_id = ${pick}.organization_id and st.system_role = 'stop_request'))`;
+};
 
 /** True when the words of a message `alias` ask to stop, as ingest read them. It holds before any pick, and with no AI provider. */
-export const wordsAskToStopSql = (alias: string): SQL => sql.raw(`coalesce(${alias}.raw->>'stopAsked', 'false') = 'true'`);
+export const wordsAskToStopSql = (alias: string): SQL => sql`coalesce(${sqlName(alias)}.raw->>'stopAsked', 'false') = 'true'`;
 
 /**
  * True when the reply `messageId` asks to stop, in a pick's reading or in its own words, and no person reviewed it

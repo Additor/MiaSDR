@@ -3,7 +3,7 @@
 import { useServerDraft } from "@/app/_lib/use-server-draft";
 import { TriangleAlertIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { Count } from "@/components/shell/section";
 import { StatusBadge } from "@/components/shell/status-badge";
@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow, toastResult, useApiAction } from "@/app/_lib/use-api-action";
+import { usePolling } from "@/app/_lib/use-polling";
 import { formatCount } from "@/shared/format-number";
 import { formatDateTime } from "@/shared/format-time";
 import { syncLine, type StoredSyncStatus } from "./sync-status";
@@ -101,65 +102,54 @@ export function LinkedInPanel({ state, canManage, zones, members, ownerOnConnect
   const refresh = () => router.refresh();
   const pendingLinks = state?.vendor.pollsConnect ? state.links.filter((link) => link.status === "pending").map((link) => link.id).join(",") : "";
   const [formVendor, setFormVendor] = useState<string | null>(null);
-  const checkingLinks = useRef(false);
+  /** When each open link may be asked about again: later after a failed check, never once it settled. */
+  const linkNotBefore = useRef(new Map<string, number>());
 
   // This vendor's link does not report back, and its page does not return here: ask until the sign-in settles.
-  useEffect(() => {
-    if (!pendingLinks) return;
-    // Every open link, since the person may finish any of them. One pass at a time, across a change of links too: a slow check reads the profile, which spends a credit.
-    const settled = new Set<string>();
-    const notBefore = new Map<string, number>();
-    let stopped = false;
-    const timer = setInterval(() => {
-      if (checkingLinks.current) return;
-      checkingLinks.current = true;
-      void (async () => {
-        try {
-          for (const linkId of pendingLinks.split(",")) {
-            if (stopped) return;
-            if (settled.has(linkId) || Date.now() < (notBefore.get(linkId) ?? 0)) continue;
-            const result = await runApiAction(callApi<{ status: string; error: string | null }>("/api/linkedin/accounts/connect-status", "POST", { linkId }), { expectData: true });
-            if (!result.ok) continue;
-            if (result.data.status === "pending") {
-              if (result.data.error) {
-                notBefore.set(linkId, Date.now() + CONNECT_RETRY_MS);
-                router.refresh();
-              }
-              continue;
-            }
-            settled.add(linkId);
-            if (result.data.status === "completed") toast.success("LinkedIn account connected.");
-            else toast.error(result.data.error ?? "LinkedIn did not connect the account.");
+  // Every open link, since the person may finish any of them. One pass at a time, across a change of links too: a slow check
+  // reads the profile, which spends a credit. The sign-in happens in another tab, so a hidden tab keeps asking.
+  usePolling(
+    async (live) => {
+      for (const linkId of pendingLinks.split(",")) {
+        if (!live()) return;
+        if (Date.now() < (linkNotBefore.current.get(linkId) ?? 0)) continue;
+        const result = await runApiAction(callApi<{ status: string; error: string | null }>("/api/linkedin/accounts/connect-status", "POST", { linkId }), { expectData: true });
+        if (!result.ok) continue;
+        if (result.data.status === "pending") {
+          if (result.data.error) {
+            linkNotBefore.current.set(linkId, Date.now() + CONNECT_RETRY_MS);
             router.refresh();
           }
-        } finally {
-          checkingLinks.current = false;
+          continue;
         }
-      })();
-    }, 5000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [pendingLinks, router]);
+        linkNotBefore.current.set(linkId, Infinity);
+        if (result.data.status === "completed") toast.success("LinkedIn account connected.");
+        else toast.error(result.data.error ?? "LinkedIn did not connect the account.");
+        router.refresh();
+      }
+    },
+    { active: pendingLinks !== "", everyMs: 5_000, whenHidden: true },
+  );
 
   // Back from the Unipile wizard: pull the new account in at once, then drop the query so a reload does not repeat it.
+  const finishWizard = useEffectEvent(async (outcome: string) => {
+    if (outcome === "success") {
+      const result = await runApiAction(callApi("/api/linkedin/sync", "POST"));
+      if (result.ok) toast.success("LinkedIn account connected.");
+      else toast.error(`Connected, but the account list could not be refreshed. Choose Sync accounts. ${result.error}`);
+    } else {
+      toast.error("LinkedIn did not connect the account. Start again from Connect a LinkedIn account.");
+    }
+    router.replace("/settings/linkedin");
+    router.refresh();
+  });
   useEffect(() => {
     const outcome = params.get("unipile");
     if (!outcome || returned.current) return;
     returned.current = true;
-    (async () => {
-      if (outcome === "success") {
-        const result = await runApiAction(callApi("/api/linkedin/sync", "POST"));
-        if (result.ok) toast.success("LinkedIn account connected.");
-        else toast.error(`Connected, but the account list could not be refreshed. Choose Sync accounts. ${result.error}`);
-      } else {
-        toast.error("LinkedIn did not connect the account. Start again from Connect a LinkedIn account.");
-      }
-      router.replace("/settings/linkedin");
-      router.refresh();
-    })();
-  }, [params, router]);
+    // eslint-disable-next-line no-restricted-syntax -- The return from the wizard is the one trigger: it runs once, and its result is told, not shown as state.
+    void finishWizard(outcome);
+  }, [params]);
 
   if (!canManage || !state) return <AdminNotice action="connect or change LinkedIn" replacesPage />;
   const vendor = state.connected ? state.vendor : (state.vendors.find((item) => item.key === (formVendor ?? state.formVendor)) ?? state.vendor);
@@ -169,7 +159,7 @@ export function LinkedInPanel({ state, canManage, zones, members, ownerOnConnect
   const runsLater = vendor.key === "linkedapi";
   const syncAccounts = () => void run("sync", async () => toastResult(await runApiAction(callApi("/api/linkedin/sync", "POST"), { refresh }), "Accounts synced."));
 
-  function connect(event: FormEvent<HTMLFormElement>) {
+  function connect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -495,10 +485,10 @@ function WebhookBadge({ webhooks }: { webhooks: StoredWebhookStatus | null }) {
   );
 }
 
-/** The owner select's value for an account nobody owns. */
 /** How long a link lasts, in words. */
 const linkLifetime = (minutes: number | null) => (minutes !== null && minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes ?? 15} minutes`);
 
+/** The owner select's value for an account nobody owns. */
 const NO_OWNER = "none";
 
 const ownerChoices = (members: Array<{ userId: string; name: string }>) => [{ value: NO_OWNER, label: "No owner" }, ...members.map((m) => ({ value: m.userId, label: m.name }))];
@@ -547,7 +537,7 @@ function AccountRow({
   const messageWarning = Number.isInteger(messageNumber) && messageNumber >= MESSAGE_LIMIT_RULE.min && messageNumber <= MESSAGE_LIMIT_RULE.max ? messageLimitWarning(messageNumber) : null;
   const name = account.name ?? account.username ?? "LinkedIn account";
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (values.hours.days.length === 0) return setError("Pick at least one sending day.");
     void run("save", async () => {

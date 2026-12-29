@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { CONTACT_DELETE_STATEMENT_TIMEOUT, type ContactDeleteStore, type ContactForDelete } from "../application/contact-delete";
 import { stampCompaniesLeftByContacts } from "./company-domain-store";
 import { rowsOf } from "@/platform/db/sql-values";
 import { deleteDoNotContactTx, doNotContactSql, isSuppressed, lockDoNotContactTx, suppressDoNotContactAddressesTx, suppressedSql } from "./reachability";
+import { setStatementTimeout } from "@/platform/db/person-locks";
 
 /*
  * The leads side of a contact delete ("Contacts and Companies CRUD" in docs/decisions.md):
@@ -38,7 +39,7 @@ const asPerson = (row: PersonRow | undefined): ContactForDelete | null =>
     : null;
 
 /** The person with the do not contact flag and the suppression state of the email. `FOR UPDATE OF p` locks the people row only. */
-async function personOf(tx: DbHandle, organizationId: string, personId: string, lock: boolean): Promise<ContactForDelete | null> {
+async function personOf(tx: DbTx, organizationId: string, personId: string, lock: boolean): Promise<ContactForDelete | null> {
   const [row] = rowsOf<PersonRow>(
     await tx.execute(sql`
       select p.id, p.full_name, p.email, p.linkedin_url, p.linkedin_slug, p.lifecycle, p.company_id,
@@ -55,7 +56,7 @@ export const drizzleContactDeleteStore: ContactDeleteStore = {
   read: (tx, organizationId, personId) => personOf(tx, organizationId, personId, false),
   lock: (tx, organizationId, personId) => personOf(tx, organizationId, personId, true),
   limitStatements: async (tx) => {
-    await tx.execute(sql.raw(`set local statement_timeout = '${CONTACT_DELETE_STATEMENT_TIMEOUT}'`));
+    await setStatementTimeout(tx, CONTACT_DELETE_STATEMENT_TIMEOUT);
   },
   lockDoNotContact: lockDoNotContactTx,
   keepEmailSuppressed: async (tx, organizationId, person) => {

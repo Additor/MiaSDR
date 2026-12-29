@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { usePageRefresh } from "@/app/_lib/use-polling";
 
 export const SENDING_POLL_MS = 3_000;
 export const SENDING_WATCH_MS = 60_000;
@@ -15,22 +15,11 @@ export const VENDOR_WATCH_MS = 61 * 60_000;
  * instead; a new send mounts a new watch. `awaitingVendor`: a vendor runs the send later, so it reads slower for much longer.
  */
 export function useSendingWatch(awaitingVendor = false): boolean {
-  const router = useRouter();
   const [timedOut, setTimedOut] = useState(false);
-
-  useEffect(() => {
-    const started = Date.now();
-    const limit = awaitingVendor ? VENDOR_WATCH_MS : SENDING_WATCH_MS;
-    const timer = window.setInterval(() => {
-      if (Date.now() - started >= limit) {
-        window.clearInterval(timer);
-        setTimedOut(true);
-        return;
-      }
-      router.refresh();
-    }, awaitingVendor ? VENDOR_POLL_MS : SENDING_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [router, awaitingVendor]);
-
+  usePageRefresh(true, {
+    everyMs: awaitingVendor ? VENDOR_POLL_MS : SENDING_POLL_MS,
+    limitMs: awaitingVendor ? VENDOR_WATCH_MS : SENDING_WATCH_MS,
+    onLimit: () => setTimedOut(true),
+  });
   return !timedOut;
 }

@@ -4,6 +4,7 @@ import { tokenAccess, tokenActions, tokenScopesProblem, type McpScope } from "..
 import { mcpSettingsProblem, type McpSettings, type McpSettingsPatch } from "../domain/mcp-settings";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import type { AuditEntry } from "@/contexts/tenancy/application/audit-log";
+import { DAY_MS } from "@/shared/utc-day";
 
 /** A token as lists show it. The secret appears once, in the answer to `createMcpToken`. */
 export interface McpTokenView {
@@ -98,7 +99,6 @@ export interface McpTokenDeps {
   installIrreversibleEnabled: boolean;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** What a new token may do. `send` also needs the organization's agent sending on. */
 export const MCP_TOKEN_ACCESS = ["read", "write", "send"] as const;
 export type McpTokenAccess = (typeof MCP_TOKEN_ACCESS)[number];
@@ -152,7 +152,7 @@ export async function updateMcpSettings(deps: Pick<McpTokenDeps, "store">, actor
   if (actionLimits.length > 0) {
     entries.push(audit(actor, "mcp.agent_action_limits", undefined, Object.fromEntries(ACTION_LIMITS.map((key) => [key, actionLimits.includes(key) ? patch[key] : current[key]]))));
   }
-  if (entries.length > 0) await deps.store.saveSettings(actor.organizationId, patch as McpSettingsPatch, actor.userId, entries);
+  if (entries.length > 0) await deps.store.saveSettings(actor.organizationId, patch, actor.userId, entries);
   return deps.store.settings(actor.organizationId);
 }
 

@@ -1,8 +1,8 @@
 import { sqlState, violatedConstraint } from "@/platform/db/errors";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { companies, contactPolicies, entityColumns, people, suppressionList } from "@/platform/db/schema";
-import { HELD_LOCK_TIMEOUT, lockPeopleOutreachTx, setLockTimeout } from "@/platform/db/person-locks";
+import { HELD_LOCK_TIMEOUT, lockPeopleOutreachTx, setLockTimeout, setStatementTimeout } from "@/platform/db/person-locks";
 import { rowsOf, uuidList } from "@/platform/db/sql-values";
 import { TRY_AGAIN } from "@/platform/db/errors";
 import { ConflictError, NotFoundError, ValidationError } from "@/shared/errors";
@@ -292,7 +292,7 @@ export const createLeadRepository = ({ activity, detailActivity }: { activity: A
 };
 
 /** The people of the organization among `ids`, in id order, `FOR UPDATE` when `lock` is set. */
-async function peopleForDelete(tx: DbHandle, organizationId: string, ids: readonly string[], lock: boolean): Promise<LeadForDelete[]> {
+async function peopleForDelete(tx: DbTx, organizationId: string, ids: readonly string[], lock: boolean): Promise<LeadForDelete[]> {
   if (ids.length === 0) return [];
   const rows = rowsOf<{ id: string; full_name: string | null; email: string | null; lifecycle: string }>(
     await tx.execute(sql`
@@ -310,7 +310,7 @@ export const createLeadDeleteStore = (activity: ActivityCondition): LeadDeleteSt
     return rows.map((row) => row.id);
   },
   limitStatements: async (tx) => {
-    await tx.execute(sql.raw(`set local statement_timeout = '${LEAD_DELETE_STATEMENT_TIMEOUT}'`));
+    await setStatementTimeout(tx, LEAD_DELETE_STATEMENT_TIMEOUT);
   },
   read: (tx, organizationId, ids) => peopleForDelete(tx, organizationId, ids, false),
   async lock(tx, organizationId, ids) {

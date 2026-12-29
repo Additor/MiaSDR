@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { orThrow, runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
+import { usePageRefresh } from "@/app/_lib/use-polling";
 import { isActiveRun, MIA_MAX_INPUT_CHARS, MIA_RUN_LABELS, type MiaCapability, type MiaRunStatus } from "@/contexts/mia/domain/mia-run";
+import { countOf } from "@/shared/format-number";
+import { OffAction } from "@/app/(app)/_components/off-action";
 
 type FillMode = "url" | "text";
 
@@ -34,9 +37,11 @@ export function FillWithMiaButton({ unavailable, variant = "outline" }: { unavai
 
   return (
     <>
-      <Button variant={variant} disabled={unavailable !== null} title={unavailable ?? undefined} onClick={() => setOpen(true)}>
-        Fill with Mia
-      </Button>
+      {unavailable !== null ? <OffAction reason={unavailable}>Fill with Mia</OffAction> : (
+        <Button variant={variant} onClick={() => setOpen(true)}>
+          Fill with Mia
+        </Button>
+      )}
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
@@ -99,9 +104,11 @@ export function SortWithMiaButton({ itemId, unavailable }: { itemId: string; una
           {error}
         </p>
       )}
-      <Button variant="outline" disabled={unavailable !== null || isBusy(itemId)} title={unavailable ?? undefined} onClick={() => void start()}>
-        {isBusy(itemId) ? "Starting…" : "Sort with Mia"}
-      </Button>
+      {unavailable !== null ? <OffAction reason={unavailable}>Sort with Mia</OffAction> : (
+        <Button variant="outline" disabled={isBusy(itemId)} onClick={() => void start()}>
+          {isBusy(itemId) ? "Starting…" : "Sort with Mia"}
+        </Button>
+      )}
     </>
   );
 }
@@ -116,11 +123,9 @@ export interface MiaRunLine {
   cancelRequested: boolean;
 }
 
-const POLL_MS = 3_000;
-
 function lineOf(run: MiaRunLine): string {
   const what = run.site ? `Reading ${run.site}` : MIA_RUN_LABELS[run.capability];
-  const found = run.suggestionCount === 1 ? "1 suggestion" : `${run.suggestionCount} suggestions`;
+  const found = countOf(run.suggestionCount, "suggestion");
   if (run.status === "waiting_limit") return `${what}: waiting for tomorrow's tokens. ${found} so far.`;
   if (run.cancelRequested) return `${what}: stopping.`;
   if (isActiveRun(run.status)) return `${what}: ${found} so far.`;
@@ -136,11 +141,7 @@ export function MiaRunLines({ runs }: { runs: MiaRunLine[] }) {
   const [error, setError] = useState<string | null>(null);
   // A job waiting for tomorrow's tokens changes nothing until then, so it is no reason to keep asking.
   const moving = runs.some((r) => r.status === "queued" || r.status === "running");
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => router.refresh(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  usePageRefresh(moving);
 
   if (runs.length === 0) return null;
   const stop = (id: string) =>

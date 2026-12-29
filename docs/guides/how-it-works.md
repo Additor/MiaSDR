@@ -4,7 +4,7 @@
 
 A job runner (the tick) runs every 60 seconds. Each tick does these steps in order:
 
-1. **Read inboxes.** For every connected mailbox, the app asks Gmail for new messages since a stored cursor. It does not receive pushes from Google, so a reply can take up to a minute to appear. LinkedIn replies arrive by Unipile webhook.
+1. **Read inboxes.** For every connected mailbox, the app asks Gmail for new messages since a stored cursor. It does not receive pushes from Google, so a reply can take up to a minute to appear. LinkedIn replies arrive by webhook when the provider sends them. For a provider that does not, the app reads the chats about every 10 minutes.
 2. **Apply what it found.** Bounces, replies and auto-replies update leads and campaigns.
 3. **Send.** The app claims at most one due email per mailbox, checks the rules below one more time, and sends it through Gmail.
 
@@ -75,10 +75,10 @@ MiaSDR runs on your server and database. It talks to these services, and only wh
 | Service | What it receives | When |
 | --- | --- | --- |
 | Gmail (Google) | Each outgoing email with its recipient, subject and body. Requests to read new mail in the connected mailboxes. | Mailbox connected |
-| Unipile | Your Unipile API key, LinkedIn profile lookups, invitations with their note, messages and search URLs, for the LinkedIn accounts you connect. | LinkedIn connected |
+| Your LinkedIn provider (Unipile, Edges, gtm-api or Linked API) | Your key for that provider, LinkedIn profile lookups, invitations with their note, messages and search URLs, for the LinkedIn accounts you connect. | LinkedIn connected |
 | AI provider (Anthropic, Vercel AI Gateway or OpenRouter) | The inbound message text and thread subject, the lead's name, title and company (and email for some prompts), your Brain items (the kinds reply prompts read), operator instructions and business context, notes left on a reply type change, and the sender name. The grid's AI columns send the cell values their prompt uses. Calls use your organization's own key. A gateway forwards each request to the provider of the model you picked. | An AI provider is connected |
 | Resend | Auth emails: invitations, password resets and verification. | `RESEND_API_KEY` and `AUTH_EMAIL_FROM` set. Without them the text goes to the server log. |
-| Enrichment providers | The cell values a Tables enrichment sends to the provider you configured. Only the hosts in `GRID_HTTP_ALLOWED_HOSTS` can be called. | You run an enrichment |
+| Enrichment providers | The cell values a Tables enrichment sends to the provider you configured. A Custom HTTP provider can call only the hosts in `GRID_HTTP_ALLOWED_HOSTS`. | You run an enrichment |
 
 Saved credentials stay encrypted in your database with `INTEGRATION_CREDENTIALS_KEY`. The AI adapter does not log message bodies or keys.
 

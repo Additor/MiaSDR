@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { AgentMessage, AgentTool } from "@/contexts/ai/application/agent-ports";
+import { agentTool, type AgentMessage } from "@/contexts/ai/application/agent-ports";
 import { buildAgentModel } from "@/contexts/ai/infrastructure/sdk-agent-model";
 import { AI_CONNECTIONS } from "@/contexts/integrations/domain/ai-connections";
 
@@ -25,7 +25,7 @@ const SYSTEM = [{ text: "You look up one fact, then report it by calling `finish
 function tools() {
   const asked: string[] = [];
   const finished: string[] = [];
-  const lookup: AgentTool<{ name: string }> = {
+  const lookup = agentTool({
     name: "lookup",
     description: "Reads the price of a plan.",
     input: z.object({ name: z.string() }),
@@ -33,8 +33,8 @@ function tools() {
       asked.push(name);
       return "The Starter plan costs USD 99 per month.";
     },
-  };
-  const finish: AgentTool<{ answer: string }> = {
+  });
+  const finish = agentTool({
     name: "finish",
     description: "Reports the answer and ends the job.",
     input: z.object({ answer: z.string() }),
@@ -42,8 +42,8 @@ function tools() {
       finished.push(answer);
       return "Done.";
     },
-  };
-  return { list: [lookup, finish] as unknown as AgentTool<never>[], asked, finished };
+  });
+  return { list: [lookup, finish], asked, finished };
 }
 
 describe.each(CASES)("Mia on $key ($model)", ({ key, apiKey, model }) => {

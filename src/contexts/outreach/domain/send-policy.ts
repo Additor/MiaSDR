@@ -1,4 +1,5 @@
 import { isWithinWorkingHours, type WorkingHours } from "./working-hours";
+import { DAY_MS } from "@/shared/utc-day";
 
 export const DEFAULT_GAP_MINUTES: [number, number] = [18, 24];
 const GAP_BOUNDS = { min: 1, max: 240 };
@@ -111,7 +112,7 @@ export const UNCERTAIN_AFTER_MINUTES = 10;
 /** A send still missing from the mailbox after this long is treated as not sent. */
 export const NOT_FOUND_GRACE_MINUTES = 30;
 
-/** Days after the previous step, as milliseconds, for the next step's due time. */
+/** When a step is due that waits `waitDays` after the one before. */
 export function dueAfterDays(from: Date, waitDays: number): Date {
-  return new Date(from.getTime() + waitDays * 24 * 60 * 60 * 1000);
+  return new Date(from.getTime() + waitDays * DAY_MS);
 }

@@ -1,4 +1,5 @@
 import { ValidationError } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 
 /** Spend and size limits for one run request. The queue itself never grows past `maxRows` x columns per request. */
 export const DEFAULT_MAX_ROWS = 1000;
@@ -49,7 +50,7 @@ export function resolveFirstN(requested: number | undefined, maxRows: number): n
     throw new ValidationError(`firstN must be a whole number from 1 to ${HARD_MAX_ROWS}.`);
   }
   if (requested > maxRows) {
-    throw new ValidationError(`First ${requested.toLocaleString("en-US")} rows is more than the row limit of ${maxRows.toLocaleString("en-US")}. Lower the number or raise the row limit.`);
+    throw new ValidationError(`First ${formatCount(requested)} rows is more than the row limit of ${formatCount(maxRows)}. Lower the number or raise the row limit.`);
   }
   return requested;
 }
@@ -62,7 +63,7 @@ export function clampConcurrency(requested: number | undefined): number {
 /** Throws when a run would pass its row or cost limit. `worstCaseCents` is the sum over every cell the run queues. */
 export function assertWithinLimits(input: { rows: number; worstCaseCents: number; maxRows: number; maxCostCents?: number }): number {
   if (input.rows > input.maxRows) {
-    throw new ValidationError(`This run has more rows than the limit of ${input.maxRows.toLocaleString("en-US")}. Select fewer rows or raise the row limit.`);
+    throw new ValidationError(`This run has more rows than the limit of ${formatCount(input.maxRows)}. Select fewer rows or raise the row limit.`);
   }
   const estimate = input.worstCaseCents;
   if (input.maxCostCents !== undefined && estimate > input.maxCostCents) {

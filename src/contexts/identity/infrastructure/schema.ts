@@ -1,4 +1,5 @@
 import { boolean, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { createdAt, updatedAt } from "@/platform/db/row-columns";
 
 /**
  * Better Auth identity tables (better-auth 1.7.x, `usePlural: true`,
@@ -6,12 +7,6 @@ import { boolean, index, integer, jsonb, pgTable, text, timestamp, uuid } from "
  * must not change; column names are snake_case.
  */
 
-export const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
-export const updatedAt = () =>
-  timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull();
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),

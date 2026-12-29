@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -72,13 +72,13 @@ export function StagesPanel({ settings: initial, canManage }: { settings: StageS
     void write("/api/deal-stages/order", "PUT", { ids });
   }
 
-  async function rename(event: FormEvent) {
+  async function rename(event: SubmitEvent) {
     event.preventDefault();
     if (!renaming || renaming.name.trim() === "") return;
     if (await write(`/api/deal-stages/${renaming.id}`, "PATCH", { name: renaming.name.trim() }, "Stage renamed.")) setRenaming(null);
   }
 
-  async function add(event: FormEvent) {
+  async function add(event: SubmitEvent) {
     event.preventDefault();
     if (name.trim() === "") return;
     if (await write("/api/deal-stages", "POST", { name: name.trim(), kind }, `Added ${name.trim()}.`)) setName("");

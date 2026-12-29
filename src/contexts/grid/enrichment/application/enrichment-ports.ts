@@ -171,8 +171,8 @@ export interface CellJob {
   maxAttempts: number;
   /** What earlier tries of this cell left: the steps that missed, the first miss verdict and the cents spent. */
   providerState: RetryState | null;
-  /** The lease token. Every write that finishes the job is fenced by it. */
-  lockedAt: Date;
+  /** Written by the claim. Every write that finishes the job is fenced by it and by `attempts`. */
+  claimToken: string;
 }
 
 export type RunOutcome = "hit" | "miss" | "error" | "failed" | "skipped" | "cancelled";
@@ -264,8 +264,7 @@ export interface GridRunStore {
    */
   fillOutputFromLedger(organizationId: string, tableId: string, input: { runnerKey: string; outputKey: string; columnKey: string }): Promise<number>;
   listColumns(organizationId: string, tableId: string): Promise<ColumnRow[]>;
-  /** Rows in table order. With `rowIds` only those rows, still scoped to the table. */
-  /** Rows in table order (position, then id). `offset` skips that many rows of the same ordering. */
+  /** Rows in table order (position, then id). With `rowIds` only those rows, still scoped to the table. `offset` skips that many rows of the same ordering. */
   listRows(organizationId: string, tableId: string, options: { rowIds?: string[]; limit: number; offset?: number }): Promise<GridRowRef[]>;
   /**
    * Runs `plan` under the table lock (the same row lock the column store takes), then applies its renumber, edits and
@@ -274,9 +273,9 @@ export interface GridRunStore {
    */
   changeColumns(organizationId: string, tableId: string, plan: (context: ColumnChangeContext) => Promise<ColumnChange> | ColumnChange): Promise<{ inserted: ColumnRow[]; updated: ColumnRow[] } | null>;
 
-  /** One job per (row, column). A job that is queued again goes back to `queued`; a running one is left alone. Returns the cells queued. */
   /**
-   * A job queued again keeps what earlier tries left (the worker drops it once the inputs change) and any later
+   * One job per (row, column). A job that is queued again goes back to `queued`; a running one is left alone. Returns the
+   * cells queued. A job queued again keeps what earlier tries left (the worker drops it once the inputs change) and any later
    * `runAfter` a vendor asked for. `fresh` starts it over and skips reused answers.
    */
   enqueue(organizationId: string, tableId: string, targets: EnqueueTarget[], options: { priority: number; now: Date; fresh?: boolean }): Promise<number>;

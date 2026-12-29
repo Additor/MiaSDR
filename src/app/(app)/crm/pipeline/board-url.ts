@@ -1,3 +1,5 @@
+import { firstParam } from "@/shared/page-param";
+
 /** URL state of the Pipeline board. */
 export interface BoardUrlState {
   owner?: string;
@@ -5,12 +7,10 @@ export interface BoardUrlState {
   showAll?: boolean;
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
 export function parseBoardUrl(params: Record<string, string | string[] | undefined>): BoardUrlState {
-  const owner = first(params.owner)?.trim() || undefined;
-  const q = first(params.q)?.trim().slice(0, 200) || undefined;
-  return { owner, q, showAll: first(params.showAll) === "1" };
+  const owner = firstParam(params.owner)?.trim() || undefined;
+  const q = firstParam(params.q)?.trim().slice(0, 200) || undefined;
+  return { owner, q, showAll: firstParam(params.showAll) === "1" };
 }
 
 export function boardHref(state: BoardUrlState): string {

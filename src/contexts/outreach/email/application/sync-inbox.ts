@@ -2,6 +2,8 @@ import { errorText } from "@/shared/error-text";
 import { classifyInbound } from "../domain/inbound";
 import type { InboundOutcome, InboundStore } from "../../application/inbound-ports";
 import type { Clock, MailboxProvider } from "./ports";
+import { countOf } from "@/shared/format-number";
+import { DAY_MS } from "@/shared/utc-day";
 
 export interface InboxDeps {
   store: InboundStore;
@@ -13,7 +15,7 @@ export interface InboxDeps {
 
 /** A message that fails this many times in a row is recorded in `inbound_events` and skipped, so it cannot hold the cursor back. */
 export const MAX_MESSAGE_ATTEMPTS = 5;
-const DEAD_LETTER_WINDOW_MS = 7 * 24 * 3600 * 1000;
+const DEAD_LETTER_WINDOW_MS = 7 * DAY_MS;
 
 export type InboundCounts = Partial<Record<InboundOutcome | "dead_lettered", number>>;
 
@@ -25,7 +27,7 @@ export type SyncOutcome =
 export const INBOUND_EVENTS_PATH = "/settings/inbound-events";
 
 export const deadLetterNote = (count: number) =>
-  `${count} inbound message${count === 1 ? "" : "s"} failed ${MAX_MESSAGE_ATTEMPTS} times and ${count === 1 ? "was" : "were"} skipped. Review ${count === 1 ? "it" : "them"} at ${INBOUND_EVENTS_PATH}.`;
+  `${countOf(count, "inbound message")} failed ${MAX_MESSAGE_ATTEMPTS} times and ${count === 1 ? "was" : "were"} skipped. Review ${count === 1 ? "it" : "them"} at ${INBOUND_EVENTS_PATH}.`;
 
 const DEAD_LETTER_NOTE = /\d+ inbound messages? failed \d+ times and (?:was|were) skipped\. (?:Review (?:it|them) at \/settings\/inbound-events\.|See the inbound events table\.)\s*/;
 

@@ -8,6 +8,7 @@ import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/comp
 import { authClient } from "@/contexts/identity/infrastructure/auth-client";
 import type { InvitationView } from "@/contexts/tenancy/application/invitation-view";
 import { HOME } from "@/app/_lib/home";
+import { longDate } from "@/shared/format-time";
 
 const ROLE_LABEL: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
 
@@ -81,7 +82,7 @@ export function AcceptInvitation({ invitationId, view }: { invitationId: string;
       return (
         <Notice
           title="Invitation expired"
-          description={`The invitation to ${view.organizationName} from ${view.inviterName} expired on ${new Date(view.expiresAt).toLocaleDateString("en", { dateStyle: "long" })}. Ask ${view.inviterName} to send a new one.`}
+          description={`The invitation to ${view.organizationName} from ${view.inviterName} expired on ${longDate(view.expiresAt, "UTC")}. Ask ${view.inviterName} to send a new one.`}
         />
       );
     case "used":
@@ -101,7 +102,7 @@ export function AcceptInvitation({ invitationId, view }: { invitationId: string;
             <CardTitle as="h1">Join {view.organizationName}</CardTitle>
             <CardDescription>
               {view.inviterName} invited you to join {view.organizationName} as {ROLE_LABEL[view.role] ?? view.role}. You are signed in as {view.viewerEmail}. The invitation expires on{" "}
-              {new Date(view.expiresAt).toLocaleDateString("en", { dateStyle: "long" })}.
+              {longDate(view.expiresAt, "UTC")}.
             </CardDescription>
           </CardHeader>
           <CardFooter className="flex-col items-stretch gap-group">

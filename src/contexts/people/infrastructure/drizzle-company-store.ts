@@ -3,12 +3,13 @@ import { db } from "@/platform/db/client";
 import { companies, entityColumns } from "@/platform/db/schema";
 import { ValidationError } from "@/shared/errors";
 import type { CompanyStore } from "../application/company-management";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 export const drizzleCompanyStore: CompanyStore = {
   async update(organizationId, companyId, plan) {
     return db.transaction(async (tx) => {
       // The registry lock first, as for column delete and import, so a value never lands under a deleted field.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-columns:" + organizationId + ":companies"}, 0))`);
+      await advisoryLockTx(tx, lockKeys.fields(organizationId, "companies"));
       const keys = [...Object.keys(plan.customSet), ...plan.customRemove];
       if (keys.length > 0) {
         const active = await tx

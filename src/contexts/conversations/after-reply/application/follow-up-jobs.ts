@@ -1,3 +1,4 @@
+import { tallyInto } from "@/shared/tally";
 import type { Job } from "@/platform/jobs/types";
 import { assertStepsBelongToVersion, draftRetryDelayMs, interruptReason, MAX_DRAFT_ATTEMPTS, renderTemplate, stepGuidance } from "../domain/follow-ups";
 import { produceDraft } from "../../ai/application/ai-jobs";
@@ -6,6 +7,7 @@ import type { ReplyAiResolver } from "../../ai/application/ai-ports";
 import type { ReplyStore } from "../../application/reply-ports";
 import type { ClaimedStep, LinkOutcome, RunStore, FollowUpEngineStore } from "./follow-up-ports";
 import { startRun } from "./follow-ups";
+import { errorText } from "@/shared/error-text";
 
 export interface FollowUpJobDeps {
   engine: FollowUpEngineStore;
@@ -25,7 +27,7 @@ const START_BATCH = 50;
 const SWEEP_PAGE = 200;
 const DEFER_MS = 10 * 60_000;
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+const errorMessage = (error: unknown) => errorText(error).slice(0, 1000);
 
 /** The counter for a link: the path's own name when it linked, else why the link came too late. */
 const linkCount = (outcome: LinkOutcome, linked: string) => (outcome === "linked" ? linked : outcome === "stopped" ? "stopped_while_drafting" : "claim_lost");
@@ -172,7 +174,7 @@ export function createFollowUpJobs(deps: FollowUpJobDeps): Job[] {
       failureKeys: ["start_failed", "failed"],
       async run(ctx) {
         const detail: Record<string, number> = {};
-        const count = (key: string) => (detail[key] = (detail[key] ?? 0) + 1);
+        const count = tallyInto(detail);
         let processed = 0;
 
         // Triggers first, so a run a reply just ended never reaches the claim below.

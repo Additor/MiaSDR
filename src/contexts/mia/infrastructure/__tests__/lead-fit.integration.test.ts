@@ -7,7 +7,7 @@ import { readLeadFit } from "@/read-models/lead-fit";
 import { ConflictError, type Actor } from "@/shared/errors";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, type TestOrg } from "@/test-support/db";
 import type { LeadFitAssessor } from "../../application/mia-ports";
-import { cancelFitBatch, latestFitBatch, startFitCheck, updateMiaSettings, type MiaDeps } from "../../application/mia-use-cases";
+import { cancelFitBatch, fitRoom, latestFitBatch, startFitCheck, updateMiaSettings, type MiaDeps } from "../../application/mia-use-cases";
 import { createMiaRunJob } from "../../application/mia-worker";
 import type { FitOutput } from "../../domain/lead-fit";
 import { fakeFitAssessor } from "../fit-assessor";
@@ -170,12 +170,51 @@ describeDb("Mia fit checks", () => {
     expect(await startFitCheck(deps(), actor, [person])).toMatchObject({ queued: 0, skipped: 1 });
   });
 
+  it("holds the tokens of a batch while it is queued, running or waiting, so a second batch cannot spend them", async () => {
+    const actor = await fixture();
+    await icp(actor);
+    await updateMiaSettings(deps(), { ...actor, role: "owner" }, { dailyTokenLimit: 250_000 });
+    const leads = (count: number) => Promise.all(Array.from({ length: count }, (_, i) => lead(actor, `Held ${i}`, "VP Sales")));
+    const { batchId } = await startFitCheck(deps(), actor, await leads(15));
+    const six = await leads(6);
+
+    for (const status of ["queued", "running", "waiting_limit"]) {
+      await sql`update mia_runs set status = ${status}, claim_token = ${status === "running" ? sql`gen_random_uuid()` : null} where batch_id = ${batchId}`;
+      expect((await fitRoom(deps(), actor)).people, status).toBe(5);
+      await expect(startFitCheck(deps(), actor, six), status).rejects.toMatchObject({ details: { code: "mia_daily_limit" } });
+    }
+    await sql`update mia_runs set status = 'cancelled', claim_token = null where batch_id = ${batchId}`;
+    expect(await startFitCheck(deps(), actor, six)).toMatchObject({ queued: 6 });
+  });
+
+  it("charges the day for an answer whose worker lost the check, and saves no verdict from it", async () => {
+    const actor = await fixture();
+    await icp(actor);
+    const person = await lead(actor, "Lena Lost", "VP Sales");
+    const { batchId } = await startFitCheck(deps(), actor, [person]);
+    let paid = 0;
+    await pass({
+      ...fakeFitAssessor,
+      async assess(request) {
+        const answer = await fakeFitAssessor.assess(request);
+        paid = answer.usage.inputTokens + answer.usage.outputTokens + (answer.usage.cacheWriteTokens ?? 0);
+        await sql`update mia_runs set claim_token = gen_random_uuid(), attempts = attempts + 1 where batch_id = ${batchId}`;
+        return answer;
+      },
+    });
+    expect(paid).toBeGreaterThan(0);
+    expect(await deps().runs.usedToday(actor.organizationId, new Date())).toBe(paid);
+    expect(await assessment(person)).toBeUndefined();
+  });
+
   it("stops a batch, and a deleted lead takes its check and its verdict with it", async () => {
     const actor = await fixture();
     await icp(actor);
     const kept = await lead(actor, "Kim Kept", "VP Sales");
     const gone = await lead(actor, "Gus Gone", "VP Sales");
     const { batchId } = await startFitCheck(deps(), actor, [kept, gone]);
+    // One check waits for tomorrow's tokens. A stop ends it as well.
+    await sql`update mia_runs set status = 'waiting_limit' where batch_id = ${batchId} and person_id = ${kept}`;
     await cancelFitBatch(deps(), actor, batchId);
     expect(await latestFitBatch(deps(), actor)).toMatchObject({ cancelled: 2, going: 0 });
     await expect(cancelFitBatch(deps(), actor, batchId)).rejects.toThrow("already ended");

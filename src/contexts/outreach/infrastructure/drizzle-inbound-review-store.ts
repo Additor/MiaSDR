@@ -1,12 +1,13 @@
 import { and, count, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { inboundEvents, mailboxes, users } from "@/platform/db/schema";
+import { DAY_MS } from "@/shared/utc-day";
 import { MAX_EVENT_ATTEMPTS } from "../linkedin/domain/linkedin";
 import type { InboundEventState, InboundReviewStore, InboundSource, InboundStateFilter } from "../application/inbound-review";
 import { deadLetterNote, hasDeadLetterNote, withoutDeadLetterNote } from "../email/application/sync-inbox";
 
 const ERROR_CHARS = 300;
-const DEAD_LETTER_WINDOW_MS = 7 * 24 * 3600 * 1000;
+const DEAD_LETTER_WINDOW_MS = 7 * DAY_MS;
 
 const p = inboundEvents;
 

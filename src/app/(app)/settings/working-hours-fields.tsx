@@ -49,7 +49,7 @@ export function hoursSummary(draft: HoursDraft): string {
   if (order.length === 0) return "No sending days";
   const indexes = order.map((key) => DAYS.findIndex((d) => d.key === key));
   const run = indexes.every((index, i) => i === 0 || index === indexes[i - 1] + 1);
-  const label = (key: string) => DAYS.find((d) => d.key === key)!.label;
+  const label = (key: string) => DAYS.find((d) => d.key === key)?.label ?? key;
   const days = order.length === 7 ? "Every day" : run && order.length > 2 ? `${label(order[0])} to ${label(order[order.length - 1])}` : order.map(label).join(", ");
   return `${days}, ${draft.start} to ${draft.end}, ${draft.timeZone}`;
 }
@@ -68,7 +68,7 @@ export function WorkingHoursFields({ id, value, onChange, zones, disabled }: { i
       </Field>
       <FieldSet>
         <FieldLegend variant="label">Send on</FieldLegend>
-        <ToggleGroup multiple variant="outline" size="sm" spacing={1} value={value.days} onValueChange={(days) => onChange({ ...value, days: days as string[] })} disabled={disabled} aria-label="Sending days" className="flex-wrap">
+        <ToggleGroup multiple variant="outline" size="sm" spacing={1} value={value.days} onValueChange={(days) => onChange({ ...value, days: days })} disabled={disabled} aria-label="Sending days" className="flex-wrap">
           {DAYS.map((d) => (
             <ToggleGroupItem key={d.key} value={d.key} aria-label={d.name} className="min-w-11 data-pressed:border-foreground/40 data-pressed:bg-muted data-pressed:font-semibold">
               {d.label}

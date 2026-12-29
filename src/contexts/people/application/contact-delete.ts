@@ -1,16 +1,17 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { PersonAssistantCopies } from "./lead-ports";
 import { retryOnce, sqlState, TRY_AGAIN } from "@/platform/db/errors";
 import { ConflictError, NotFoundError, ValidationError, viaMeta, type Actor } from "@/shared/errors";
 import { AGENT_DELETE_PROTECTED, mergeContactBlockers } from "../domain/person-delete-policy";
 import type { AgentProtected } from "./lead-ports";
 import type { LeadsAudit } from "./leads-audit";
+import { isUuid } from "@/shared/uuid";
 
 /*
  * Contact delete ("Contacts and Companies CRUD" in docs/decisions.md). A contact without an open deal goes
  * with their closed deals, reply handling, conversations, messages, history, notes, tasks, enrollments and sends, in one
- * transaction. The use case owns the order of plan 4.3; each context deletes its own rows through the ports below, which the
- * composition root (`src/composition/person-lifecycle.ts`) wires. Any member can delete (P4).
+ * transaction. The use case owns the order; each context deletes its own rows through the ports below, which the
+ * composition root (`src/composition/person-lifecycle.ts`) wires. Any member can delete.
  */
 
 /** The person as the delete reads it. */
@@ -68,48 +69,46 @@ export interface ContactDeleteExpected {
 /** The leads side: the people row. `drizzle-contact-delete-store.ts` implements it. */
 export interface ContactDeleteStore {
   /** The person without a lock, with the reach facts the preview states. */
-  read(tx: DbHandle, organizationId: string, personId: string): Promise<ContactForDelete | null>;
-  /** Step 2: the people row `FOR UPDATE`. */
-  lock(tx: DbHandle, organizationId: string, personId: string): Promise<ContactForDelete | null>;
+  read(tx: DbTx, organizationId: string, personId: string): Promise<ContactForDelete | null>;
+  /** The people row `FOR UPDATE`. */
+  lock(tx: DbTx, organizationId: string, personId: string): Promise<ContactForDelete | null>;
   /** `statement_timeout` for the rest of the transaction. */
-  limitStatements(tx: DbHandle): Promise<void>;
-  /** Step 3: the person's do not contact row `FOR UPDATE`. A person without a row is not marked. */
-  lockDoNotContact(tx: DbHandle, organizationId: string, personId: string): Promise<{ doNotContact: boolean }>;
-  /** Step 9: a person marked do not contact leaves their address suppressed. Returns whether the address is suppressed after the call. */
-  keepEmailSuppressed(tx: DbHandle, organizationId: string, person: { id: string; email: string | null }): Promise<boolean>;
-  /** Step 14: deletes the do not contact row and the people row. Notes, tasks and `lead_ccs` go with it. */
-  deletePerson(tx: DbHandle, organizationId: string, personId: string): Promise<void>;
+  limitStatements(tx: DbTx): Promise<void>;
+  /** The person's do not contact row `FOR UPDATE`. A person without a row is not marked. */
+  lockDoNotContact(tx: DbTx, organizationId: string, personId: string): Promise<{ doNotContact: boolean }>;
+  /** A person marked do not contact leaves their address suppressed. Returns whether the address is suppressed after the call. */
+  keepEmailSuppressed(tx: DbTx, organizationId: string, person: { id: string; email: string | null }): Promise<boolean>;
+  /** Deletes the do not contact row and the people row. Notes, tasks and `lead_ccs` go with it. */
+  deletePerson(tx: DbTx, organizationId: string, personId: string): Promise<void>;
   /** A company whose last contact went stays in Companies. */
-  stampCompaniesLeftByContacts(tx: DbHandle, organizationId: string, companyIds: readonly string[]): Promise<void>;
+  stampCompaniesLeftByContacts(tx: DbTx, organizationId: string, companyIds: readonly string[]): Promise<void>;
 }
 
 /** Conversations: `person-handling.ts` and `person-purge.ts`. */
 export interface ContactDeleteHandling {
-  lockPersonForDelete(tx: DbHandle, organizationId: string, personId: string): Promise<void>;
-  counts(tx: DbHandle, organizationId: string, personId: string): Promise<{ threads: number; messages: number; events: number; notes: number; tasks: number }>;
-  blockers(tx: DbHandle, organizationId: string, personId: string): Promise<Array<{ reason: "send_in_flight" | "ai_job_running" }>>;
-  purge(tx: DbHandle, organizationId: string, personId: string): Promise<unknown>;
+  lockPersonForDelete(tx: DbTx, organizationId: string, personId: string): Promise<void>;
+  counts(tx: DbTx, organizationId: string, personId: string): Promise<{ threads: number; messages: number; events: number; notes: number; tasks: number }>;
+  blockers(tx: DbTx, organizationId: string, personId: string): Promise<Array<{ reason: "send_in_flight" | "ai_job_running" }>>;
+  purge(tx: DbTx, organizationId: string, personId: string): Promise<unknown>;
 }
 
 /** Deals: `person-deals.ts`, and a read of the person's deals for the preview. */
 export interface ContactDeleteDeals {
   /** Every deal of the person, without a lock. */
-  list(tx: DbHandle, organizationId: string, personId: string): Promise<ContactDealRef[]>;
-  /** Step 4: every deal of the person `FOR UPDATE`. */
-  lock(tx: DbHandle, organizationId: string, personId: string): Promise<ContactDealRef[]>;
-  counts(tx: DbHandle, organizationId: string, personId: string): Promise<{ won: number; lost: number; wonTitles: string[] }>;
-  /** Step 11. */
-  deleteClosed(tx: DbHandle, organizationId: string, personId: string): Promise<unknown>;
+  list(tx: DbTx, organizationId: string, personId: string): Promise<ContactDealRef[]>;
+  /** Every deal of the person `FOR UPDATE`. */
+  lock(tx: DbTx, organizationId: string, personId: string): Promise<ContactDealRef[]>;
+  counts(tx: DbTx, organizationId: string, personId: string): Promise<{ won: number; lost: number; wonTitles: string[] }>;
+  deleteClosed(tx: DbTx, organizationId: string, personId: string): Promise<unknown>;
 }
 
 /** Outreach: `person-outreach.ts`. */
 export interface ContactDeleteOutreach {
   /** After the deals, before the blockers: the person's enrollments `FOR UPDATE` in id order, so no send claim lands between the blockers and the purge. */
-  lockEnrollments(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<unknown>;
-  counts(tx: DbHandle, organizationId: string, personId: string): Promise<{ campaigns: number; sends: number }>;
-  blockers(tx: DbHandle, organizationId: string, personId: string, now: Date): Promise<Array<{ reason: "send_in_flight" } | { reason: "recent_send" | "recent_invite"; until: Date }>>;
-  /** Step 12. */
-  purge(tx: DbHandle, organizationId: string, personId: string): Promise<unknown>;
+  lockEnrollments(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<unknown>;
+  counts(tx: DbTx, organizationId: string, personId: string): Promise<{ campaigns: number; sends: number }>;
+  blockers(tx: DbTx, organizationId: string, personId: string, now: Date): Promise<Array<{ reason: "send_in_flight" } | { reason: "recent_send" | "recent_invite"; until: Date }>>;
+  purge(tx: DbTx, organizationId: string, personId: string): Promise<unknown>;
 }
 
 export interface ContactDeleteDeps {
@@ -122,7 +121,7 @@ export interface ContactDeleteDeps {
   agentProtected: AgentProtected;
   audit: LeadsAudit;
   /** One transaction with `lock_timeout` set to `CONVERSION_LOCK_TIMEOUT`. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
   now?: () => Date;
 }
 
@@ -138,14 +137,12 @@ export interface ContactDeletePreview {
   agentProtected: boolean;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** The statement timeout of the delete: a contact with a long history rolls back and answers `try_again` past it. */
 export const CONTACT_DELETE_STATEMENT_TIMEOUT = "30s";
 
 export const CONTACT_GONE = "This contact no longer exists.";
 
-/** `{Name}` of section 6: the full name, else the email, else "this contact". */
+/** How the messages name a person: the full name, else the email, else "this contact". */
 const nameOf = (person: Pick<ContactForDelete, "fullName" | "email">) => person.fullName?.trim() || person.email?.trim() || "this contact";
 const Name = (person: Pick<ContactForDelete, "fullName" | "email">) => {
   const name = nameOf(person);
@@ -172,13 +169,13 @@ const openDealsBlocker = (deals: ContactDealRef[]): ContactDeleteBlocker[] => {
 };
 
 /** Every blocker in one list: the open deals, then outreach, then conversations, without repeating `send_in_flight`. */
-async function blockersOf(deps: ContactDeleteDeps, tx: DbHandle, actor: Actor, personId: string, deals: ContactDealRef[], now: Date): Promise<ContactDeleteBlocker[]> {
+async function blockersOf(deps: ContactDeleteDeps, tx: DbTx, actor: Actor, personId: string, deals: ContactDealRef[], now: Date): Promise<ContactDeleteBlocker[]> {
   const outreach = await deps.outreach.blockers(tx, actor.organizationId, personId, now);
   const handling = await deps.handling.blockers(tx, actor.organizationId, personId);
   return mergeContactBlockers<ContactDeleteBlocker>(openDealsBlocker(deals), outreach, handling);
 }
 
-async function countsOf(deps: ContactDeleteDeps, tx: DbHandle, actor: Actor, personId: string): Promise<ContactDeleteCounts> {
+async function countsOf(deps: ContactDeleteDeps, tx: DbTx, actor: Actor, personId: string): Promise<ContactDeleteCounts> {
   const deals = await deps.deals.counts(tx, actor.organizationId, personId);
   const handling = await deps.handling.counts(tx, actor.organizationId, personId);
   const outreach = await deps.outreach.counts(tx, actor.organizationId, personId);
@@ -216,7 +213,7 @@ function checkPerson(person: ContactForDelete | null): ContactForDelete {
  * any click, and the dialog shows its counts. 404 for a person outside the organization; 409 `not_a_contact` for a lead.
  */
 export async function previewContactDelete(deps: ContactDeleteDeps, actor: Actor, personId: string): Promise<ContactDeletePreview> {
-  if (!UUID.test(personId)) throw new NotFoundError(CONTACT_GONE);
+  if (!isUuid(personId)) throw new NotFoundError(CONTACT_GONE);
   const organizationId = actor.organizationId;
   const now = deps.now?.() ?? new Date();
   return deps.transaction(async (tx) => {
@@ -242,7 +239,7 @@ export async function previewContactDelete(deps: ContactDeleteDeps, actor: Actor
  * `try_again` after one retry on a lock error, or past the statement timeout.
  */
 export async function deleteContact(deps: ContactDeleteDeps, actor: Actor, personId: string, input: { expected: unknown }): Promise<{ deleted: ContactDeleteCounts }> {
-  if (!UUID.test(personId)) throw new NotFoundError(CONTACT_GONE);
+  if (!isUuid(personId)) throw new NotFoundError(CONTACT_GONE);
   const expected = parseDeleteExpected(input.expected);
   const organizationId = actor.organizationId;
   try {

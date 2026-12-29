@@ -15,7 +15,7 @@ export default defineConfig({
   forbidOnly: true,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"]],
+  reporter: [["list"], ["./checked-run.ts"]],
   use: {
     baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3000",
     actionTimeout: 15_000,

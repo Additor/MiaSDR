@@ -1,6 +1,7 @@
 import { errorText } from "@/shared/error-text";
 import { clearTickFailures, recordTickFailure, type TickFailure } from "./failure-log";
 import type { TickReport } from "./types";
+import { UUID_PATTERN } from "@/shared/uuid";
 
 /**
  * Turns a tick report into log lines and failure records. The embedded scheduler and the cron endpoint both call it,
@@ -32,7 +33,7 @@ interface Seen {
 /** Numbers and ids vary between runs of the same fault. Removing them lets repeats collapse. */
 export function failureSignature(message: string): string {
   return message
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")
+    .replace(new RegExp(UUID_PATTERN, "gi"), "<id>")
     .replace(/\d+/g, "#")
     .slice(0, 160);
 }
@@ -89,7 +90,7 @@ export function createTickObserver(options: ObserverOptions = {}) {
           await persist({ job: job.name, signature, message, occurrences: entry.occurrences, firstSeenAt: new Date(entry.firstSeenAt), now: new Date(t) });
         } catch (error) {
           // The log line above already carries the failure. A broken database must not stop the scheduler.
-          log("warn", line({ event: "job.failure_conversation_failed", job: job.name, error: errorText(error) }));
+          log("warn", line({ event: "job.failure_record_failed", job: job.name, error: errorText(error) }));
         }
       }
 

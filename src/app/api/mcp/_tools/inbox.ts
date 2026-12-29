@@ -5,7 +5,8 @@ import { inboxDeps } from "@/contexts/conversations/infrastructure/composition";
 import { ValidationError } from "@/shared/errors";
 import { isUuid } from "@/shared/uuid";
 import { defineTool, READ_ONLY } from "./define";
-import { appLinks, counted, fencedExcerpt, fencedField, messageSource, UNTRUSTED_NOTE, untrusted } from "./output";
+import { appLinks, fencedExcerpt, fencedField, messageSource, UNTRUSTED_NOTE, untrusted } from "./output";
+import { countOf } from "@/shared/format-number";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -105,7 +106,7 @@ export const listInboxTool = defineTool({
         threads: [],
         scheduled: rows.map((r) => ({ kind: r.kind, personId: r.personId, personName: r.personName, channel: r.channel, sourceName: r.sourceName, stepLabel: r.stepLabel, subject: fencedField(out, r.subject), dueAt: r.dueAt.toISOString() })),
       };
-      return { summary: `${counted(total, "scheduled send")}. Page ${params.page}.`, structured };
+      return { summary: `${countOf(total, "scheduled send")}. Page ${params.page}.`, structured };
     }
 
     const { rows, total } = await listInbox(deps, actor, params);
@@ -127,7 +128,7 @@ export const listInboxTool = defineTool({
       appUrl: links.thread(r.threadId),
     }));
     const pages = Math.max(1, Math.ceil(total / INBOX_PAGE_SIZE));
-    const summary = [`${counted(total, "conversation")} in ${params.view}. Page ${params.page} of ${pages}.`, ...(threads.length > 0 ? [UNTRUSTED_NOTE] : [])].join("\n");
+    const summary = [`${countOf(total, "conversation")} in ${params.view}. Page ${params.page} of ${pages}.`, ...(threads.length > 0 ? [UNTRUSTED_NOTE] : [])].join("\n");
     return { summary, structured: { ...base, total, threads, scheduled: [] } };
   },
 });

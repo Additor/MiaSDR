@@ -6,7 +6,7 @@ import { withoutDeadLetterNote } from "@/contexts/outreach/email/application/syn
 import { mailboxDeps } from "@/contexts/outreach/infrastructure/composition";
 import { inboundReviewDeps } from "@/contexts/outreach/infrastructure/inbound-review-composition";
 import type { Actor } from "@/shared/errors";
-import { formatCount } from "@/shared/format-number";
+import { countOf, formatCount } from "@/shared/format-number";
 import { recentTickFailures } from "@/platform/jobs/failure-log";
 import { readSchedulerHealth, schedulerProblem } from "@/platform/jobs/heartbeat";
 import { pendingMigrations } from "@/platform/db/migration-status";
@@ -38,7 +38,7 @@ export async function loadInstallProblems(): Promise<{ failures: Awaited<ReturnT
   const scheduler = schedulerProblem(health);
   return {
     failures,
-    problems: [...(scheduler ? [scheduler] : []), ...(pending ? [`${formatCount(pending)} database migration${pending === 1 ? " has" : "s have"} not been applied. Run pnpm db:migrate, or set RUN_MIGRATIONS=true.`] : [])],
+    problems: [...(scheduler ? [scheduler] : []), ...(pending ? [`${countOf(pending, "database migration has", "database migrations have")} not been applied. Run pnpm db:migrate, or set RUN_MIGRATIONS=true.`] : [])],
   };
 }
 

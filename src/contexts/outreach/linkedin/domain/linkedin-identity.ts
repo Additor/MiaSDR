@@ -1,6 +1,7 @@
 // Pure rules for reading a LinkedIn profile reference: a public slug, or a member id from a
 // Sales Navigator, Recruiter or classic provider id. No I/O.
 import { linkedinSlug } from "./linkedin";
+import { isLinkedinHost, segmentId } from "@/contexts/people/domain/linkedin-url";
 
 /** A provider member id (ACo..., ACw..., AE...). It is case sensitive, so callers must never lowercase it. */
 export const PROVIDER_ID = /^A(Co|Cw|E)[A-Za-z0-9_-]+$/;
@@ -17,17 +18,6 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 // The id segment runs to the next `?`, `/` or `#`; the id itself is cut at the first `,` after decoding, so `%2C` separates like `,`.
 const SALES_PATH = /^\/sales\/(?:lead|people)\/([^?/#]+)/i;
 const RECRUITER_PATH = /^\/talent\/(?:profile\/|hire\/[^/]+\/profile\/)([^?/#]+)/i;
-
-/** The member id of a path segment: percent-decoded, cut at the first comma. */
-function segmentId(segment: string): string {
-  let decoded = segment;
-  try {
-    decoded = decodeURIComponent(segment);
-  } catch {
-    // keep the raw segment
-  }
-  return decoded.split(",")[0];
-}
 
 /** Lowercases and decodes a public slug the way the people context stores it, so a write-back matches an import. */
 export function normalizePublicSlug(value: string | null | undefined): string | null {
@@ -58,8 +48,6 @@ function parseUrl(text: string): URL | null {
     return null;
   }
 }
-
-const isLinkedinHost = (host: string) => host === "linkedin.com" || host.endsWith(".linkedin.com");
 
 /**
  * Sales Navigator and Recruiter URLs carry a member id in the path, cut at the first `,`, `?` or `/`.

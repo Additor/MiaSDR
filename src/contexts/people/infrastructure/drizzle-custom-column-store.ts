@@ -3,6 +3,7 @@ import { db, type DbTx } from "@/platform/db/client";
 import { companies, entityColumns, people } from "@/platform/db/schema";
 import type { ColumnTx, CustomColumn, CustomColumnStore, CustomColumnWithUsage } from "../application/custom-columns";
 import type { ColumnEntity } from "../domain/custom-columns";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 const selection = {
   id: entityColumns.id,
@@ -86,7 +87,7 @@ export const drizzleCustomColumnStore: CustomColumnStore = {
   transact(organizationId, entity, fn) {
     return db.transaction(async (tx) => {
       // One writer per organization and entity, so two admins cannot both claim a name or interleave a reorder.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-columns:" + organizationId + ":" + entity}, 0))`);
+      await advisoryLockTx(tx, lockKeys.fields(organizationId, entity));
       return fn(txFor(tx, organizationId, entity));
     });
   },

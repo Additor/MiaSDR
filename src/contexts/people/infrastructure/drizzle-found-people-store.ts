@@ -4,6 +4,7 @@ import { people } from "@/platform/db/schema";
 import type { FoundPeopleStore } from "../application/found-people";
 import { canonicalProfileUrl } from "../domain/linkedin-url";
 import { planFoundPeople, type ExistingFoundPerson } from "../domain/found-people";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 const CHUNK = 500;
 
@@ -11,7 +12,7 @@ export const drizzleFoundPeopleStore: FoundPeopleStore = {
   async upsert({ organizationId, source, candidates, tx: outer }) {
     return inTransaction(outer, async (tx) => {
       // The CSV import takes the same lock, so the two cannot insert one profile at once.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-import:" + organizationId}, 0))`);
+      await advisoryLockTx(tx, lockKeys.leadsImport(organizationId));
 
       const memberIdOf = sql<string | null>`${people.raw}->>'linkedin_member_id'`;
       const columns = { id: people.id, linkedinSlug: people.linkedinSlug, memberId: memberIdOf, firstName: people.firstName, lastName: people.lastName, fullName: people.fullName, title: people.title };

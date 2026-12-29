@@ -1,4 +1,5 @@
 import type { LinkedInInboundEvent } from "../../../domain/linkedin";
+import { asRecord } from "@/shared/record-of";
 
 /*
  * Webhook payloads, per developer.unipile.com/docs (read 2026-10-14):
@@ -21,13 +22,11 @@ export const WEBHOOKS = [
   { name: "messaging:message_received", source: "messaging", event: "message_received" },
 ] as const;
 
-type Json = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
-const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
 
 /** Normalizes a raw Unipile payload. Returns null for other accounts types and for events this app ignores. */
 export function parseUnipilePayload(payload: unknown): LinkedInInboundEvent | null {
-  const body = obj(payload);
+  const body = asRecord(payload);
   const account = str(body.account_id);
   if (!account || body.account_type !== "LINKEDIN") return null;
 
@@ -38,11 +37,11 @@ export function parseUnipilePayload(payload: unknown): LinkedInInboundEvent | nu
   }
 
   if (body.event === "message_received") {
-    const ownerId = str(obj(body.account_info).user_id);
-    const sender = obj(body.sender);
+    const ownerId = str(asRecord(body.account_info).user_id);
+    const sender = asRecord(body.sender);
     const senderId = str(sender.attendee_provider_id);
     const fromAccountOwner = ownerId !== null && senderId === ownerId;
-    const attendees = (Array.isArray(body.attendees) ? body.attendees : []).flatMap((attendee) => str(obj(attendee).attendee_provider_id) ?? []);
+    const attendees = (Array.isArray(body.attendees) ? body.attendees : []).flatMap((attendee) => str(asRecord(attendee).attendee_provider_id) ?? []);
     // An echo: the other person is the attendee that is neither us nor the sender.
     const counterparty = fromAccountOwner ? (attendees.find((id) => id !== ownerId && id !== senderId) ?? null) : senderId;
     return {
@@ -67,7 +66,7 @@ const HANDLED_EVENTS = new Set<string>(WEBHOOKS.map((hook) => hook.event));
 
 /** Names the event when Unipile sent one this app acts on and `parseUnipilePayload` could not read it. */
 export function unreadablePayloadEvent(payload: unknown): string | null {
-  const body = obj(payload);
+  const body = asRecord(payload);
   const event = str(body.event);
   if (!event || !HANDLED_EVENTS.has(event)) return null;
   if (body.account_type !== undefined && body.account_type !== "LINKEDIN") return null;

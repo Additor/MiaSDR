@@ -72,7 +72,7 @@ export const getTableTool = defineTool({
             }),
           ),
         })),
-        jobs: jobs as unknown as Record<string, unknown>,
+        jobs: { ...jobs },
         appUrl: table ? appLinks(out).workbook(table.workbookId) : "",
       },
     };

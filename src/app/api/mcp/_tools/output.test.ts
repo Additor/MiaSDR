@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { appLinks, clip, counted, estimateTokens, excerpt, fencedField, fitItems, isCutCopy, MAX_RESPONSE_TOKENS, toolOutputContext, unfenced, untrusted } from "./output";
+import { appLinks, clip, estimateTokens, excerpt, fencedField, fitItems, isCutCopy, MAX_RESPONSE_TOKENS, toolOutputContext, unfenced, untrusted } from "./output";
+import { countOf } from "@/shared/format-number";
 
 const ctx = toolOutputContext("https://app.example.com");
 
@@ -75,8 +76,8 @@ describe("MCP tool output", () => {
   });
 
   it("counts with the noun that fits", () => {
-    expect(counted(1, "item")).toBe("1 item");
-    expect(counted(3, "item")).toBe("3 items");
-    expect(counted(2, "person", "people")).toBe("2 people");
+    expect(countOf(1, "item")).toBe("1 item");
+    expect(countOf(3, "item")).toBe("3 items");
+    expect(countOf(2, "person", "people")).toBe("2 people");
   });
 });

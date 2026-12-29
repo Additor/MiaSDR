@@ -17,7 +17,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/grid/table
       name: body.name,
       type: body.type,
       config: body.config,
-      autoRun: body.autoRun as boolean | undefined,
+      autoRun: body.autoRun,
       afterColumnId: nullableIdField(body.afterColumnId, "afterColumnId"),
     });
   });

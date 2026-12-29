@@ -14,7 +14,7 @@ import { followUpModeFactsTx } from "../../infrastructure/follow-up-mode-facts";
 import { insertDraftTx } from "../../infrastructure/reply-store-drafts";
 import type { Tx } from "../../after-reply/infrastructure/follow-up-stop";
 import { SEND_COUNTED } from "@/contexts/outreach/domain/send-status";
-import { sqlValues } from "@/platform/db/sql-values";
+import { rowsOf, sqlName, sqlValues } from "@/platform/db/sql-values";
 
 /**
  * The facts of `decideReplyType` that the classify context does not carry, read in the apply transaction: whether
@@ -95,10 +95,10 @@ const failureMarks = (kind: FailureKind) =>
 
 /**
  * Whether the organization ever wrote to the sender of message `m`: an outbound message to the address or in another
- * conversation of the same conversation (LinkedIn has no address), or a campaign send to a person with that address.
+ * thread of the same conversation (LinkedIn has no address), or a campaign send to a person with that address.
  */
 const senderKnown = (alias: string) => {
-  const m = sql.raw(alias);
+  const m = sqlName(alias);
   return sql`(
   exists (select 1 from messages o where o.organization_id = ${m}.organization_id and o.direction = 'outbound' and lower(o.to_address) = lower(${m}.from_address))
   or exists (select 1 from messages o join threads oc on oc.id = o.thread_id join threads mc on mc.conversation_id = oc.conversation_id
@@ -117,7 +117,7 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
       .update(aiJobs)
       .set({ ...endOrRerun({ status: "failed", at: now }), lastError: "The worker stopped during the last attempt.", payload: sql`case when ${RERUN} then ${aiJobs.payload} - 'rerun' else ${failureMarks("lease")} end`, ...UNLOCK })
       .where(and(eq(aiJobs.kind, kind), eq(aiJobs.status, "running"), sql`${aiJobs.lockedAt} < ${expired.toISOString()}::timestamptz`, sql`${aiJobs.attempts} >= ${aiJobs.maxAttempts}`));
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<JobRow>(await db.execute(sql`
       with candidate as (
         select id from ai_jobs
         where kind = ${kind}
@@ -134,7 +134,7 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
       from candidate
       where j.id = candidate.id
       returning j.id, j.organization_id, j.kind, j.entity_id, j.attempts, j.max_attempts, j.claim_token
-    `)) as unknown as JobRow[];
+    `));
     return rows[0] ? toClaimed(rows[0]) : null;
   },
 
@@ -175,7 +175,7 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
       const moved = await tx
         .update(aiJobs)
         .set({ ...endOrRerun({ status: "failed", at: now }), lastError, payload: sql`case when ${RERUN} then ${aiJobs.payload} - 'rerun' else ${failureMarks(failureKind)} end`, ...UNLOCK })
-        .where(heldClaim(job))
+        .where(and(eq(aiJobs.organizationId, job.organizationId), heldClaim(job)))
         .returning({ id: aiJobs.id, status: aiJobs.status });
       if (moved.length === 0 || moved[0].status !== "failed" || job.kind !== "classification") return;
       if (!conversation) return;
@@ -198,16 +198,16 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
 
   async skipOverCap(job, now) {
     // A person asked for this job (a correction that queues a draft), so the unknown-sender cap does not apply.
-    const [own] = await db.select({ payload: aiJobs.payload }).from(aiJobs).where(eq(aiJobs.id, job.id));
+    const [own] = await db.select({ payload: aiJobs.payload }).from(aiJobs).where(and(eq(aiJobs.organizationId, job.organizationId), eq(aiJobs.id, job.id)));
     if ((own?.payload as { humanInitiated?: boolean } | null)?.humanInitiated) return false;
-    const [general] = await db.execute(sql`select "values" as v from channel_settings where organization_id = ${job.organizationId} and channel = 'general'`) as unknown as Array<{ v: Record<string, unknown> }>;
+    const [general] = rowsOf<{ v: Record<string, unknown> }>(await db.execute(sql`select "values" as v from channel_settings where organization_id = ${job.organizationId} and channel = 'general'`));
     const cap = readUnknownSenderAiCap(general?.v?.[UNKNOWN_SENDER_AI_CAP_KEY]);
     const zone = await organizationTimeZone(job.organizationId);
     const dayStart = startOfLocalDay(now, zone);
     // The cap counts replies, not jobs: a message's classification and its draft use one place. Jobs rank by
     // (started_at, id), so a concurrent pair sees each other in a fixed order and no lock is needed. Skipped jobs
     // drop out of the count, so every reply after the limit sees the same number and is skipped too.
-    const [row] = (await db.execute(sql`
+    const [row] = rowsOf<{ known: boolean; admitted: boolean; ahead: number }>(await db.execute(sql`
       with me as (
         select j.id, j.started_at, m.id as message_id, ${senderKnown("m")} as known
         from ai_jobs j
@@ -231,7 +231,7 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
              exists (select 1 from earlier e where e.message_id = me.message_id) as admitted,
              (select count(*)::int from earlier e where e.message_id <> me.message_id) as ahead
       from me
-    `)) as unknown as Array<{ known: boolean; admitted: boolean; ahead: number }>;
+    `));
     if (!row || row.known || row.admitted || row.ahead < cap) return false;
     const detail = `The organization's limit of ${cap} AI jobs a day for senders it never wrote to is used up.`;
     const done = await db
@@ -243,7 +243,7 @@ export const drizzleAiJobWorkerStore: AiJobWorkerStore = {
         payload: sql`${aiJobs.payload} || ${JSON.stringify({ skipReason: "daily_cap", cap })}::jsonb`,
         ...UNLOCK,
       })
-      .where(heldClaim(job))
+      .where(and(eq(aiJobs.organizationId, job.organizationId), heldClaim(job)))
       .returning({ id: aiJobs.id });
     return done.length > 0;
   },

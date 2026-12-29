@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { Suspense } from "react";
 import { PageSkeleton } from "@/components/shell/page-skeleton";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
@@ -12,14 +12,13 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { InboundEventsPanel } from "./inbound-events-panel";
 import { AdminNotice } from "../admin-notice";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Inbound events" };
 
 const PAGE_SIZE = 25;
 const STATES: InboundStateFilter[] = ["open", "dead", "retrying", "queued", "dismissed", "all"];
 const SOURCES = ["all", "gmail", "linkedin"] as const;
-
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
 export default function InboundEventsPage({ searchParams }: PageProps<"/settings/inbound-events">) {
   return (
@@ -36,9 +35,9 @@ async function InboundEvents({ searchParams }: { searchParams: PageProps<"/setti
   const ctx = await requireOrgContext();
   if (!isOwnerOrAdmin(ctx.role)) return <AdminNotice action="review inbound events" replacesPage />;
   const params = await searchParams;
-  const state = STATES.find((s) => s === first(params.state)) ?? "open";
-  const source = SOURCES.find((s) => s === first(params.source)) ?? "all";
-  const page = parsePageParam(first(params.page));
+  const state = STATES.find((s) => s === firstParam(params.state)) ?? "open";
+  const source = SOURCES.find((s) => s === firstParam(params.source)) ?? "all";
+  const page = parsePageParam(firstParam(params.page));
   const actor = toActor(ctx);
   const [result, backlog] = await Promise.all([
     listInboundEvents(inboundReviewDeps(), actor, { state, source, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
@@ -47,7 +46,7 @@ async function InboundEvents({ searchParams }: { searchParams: PageProps<"/setti
   ]);
   return (
     <InboundEventsPanel
-      rows={JSON.parse(JSON.stringify(result.rows))}
+      rows={toJson(result.rows)}
       total={result.total}
       page={page}
       pageSize={PAGE_SIZE}

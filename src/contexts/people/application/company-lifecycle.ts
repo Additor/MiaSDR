@@ -1,14 +1,16 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { retryOnce } from "@/platform/db/errors";
 import { ConflictError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { checkCompanyDomain, companyLabel } from "../domain/company-domain";
 import { planCompanyEdit } from "../domain/company-edit";
 import { planCompanyMerge, type CompanyFieldInfo, type FieldConflict, type FilledField } from "../domain/company-merge";
 import type { LeadsAudit } from "./leads-audit";
+import { isUuid } from "@/shared/uuid";
+import { countOf } from "@/shared/format-number";
 
 /*
  * Add company, company merge and company delete ("Contacts and Companies CRUD" in docs/decisions.md).
- * Any member can run them (P4). Every writer of a domain holds its domain lock, and merge and delete hold `leads-import:{org}`
+ * Any member can run them. Every writer of a domain holds its domain lock, and merge and delete hold `leads-import:{org}`
  * first, so an import never sees half a merge and no alias appears under a running import. Every company write bumps
  * `companies.version`, which the merge and the delete check against what the dialog showed.
  */
@@ -38,51 +40,51 @@ export interface MergedValues {
 /** The leads side of these use cases. `drizzle-company-lifecycle-store.ts` implements it; every method runs in the caller's transaction. */
 export interface CompanyLifecycleStore {
   /** `leads-import:{org}`: a running import finishes first, and none starts until commit. */
-  lockImport(tx: DbHandle, organizationId: string): Promise<void>;
+  lockImport(tx: DbTx, organizationId: string): Promise<void>;
   /** The domain lock of each domain, in sorted order. */
-  lockDomains(tx: DbHandle, organizationId: string, domains: readonly string[]): Promise<void>;
+  lockDomains(tx: DbTx, organizationId: string, domains: readonly string[]): Promise<void>;
   /** `leads-columns:{org}:companies`, the field registry lock `updateCompany` takes. */
-  lockCompanyFields(tx: DbHandle, organizationId: string): Promise<void>;
+  lockCompanyFields(tx: DbTx, organizationId: string): Promise<void>;
   /** The short lock timeout for every wait once the transaction holds a lock (`HELD_LOCK_TIMEOUT`). */
-  holdLockTimeout(tx: DbHandle): Promise<void>;
+  holdLockTimeout(tx: DbTx): Promise<void>;
   /** The company that holds `domain` as another domain. */
-  aliasOwner(tx: DbHandle, organizationId: string, domain: string): Promise<string | null>;
+  aliasOwner(tx: DbTx, organizationId: string, domain: string): Promise<string | null>;
   /** The company of `domain` `FOR UPDATE`, and whether Companies lists it. */
-  companyByDomainForUpdate(tx: DbHandle, organizationId: string, domain: string): Promise<{ id: string; name: string | null; listed: boolean } | null>;
+  companyByDomainForUpdate(tx: DbTx, organizationId: string, domain: string): Promise<{ id: string; name: string | null; listed: boolean } | null>;
   /** Inserts a listed company; null when another writer holds the domain already. */
-  insertListedCompany(tx: DbHandle, organizationId: string, row: { domain: string; name: string | null; linkedinUrl: string | null }): Promise<string | null>;
+  insertListedCompany(tx: DbTx, organizationId: string, row: { domain: string; name: string | null; linkedinUrl: string | null }): Promise<string | null>;
   /** Stamps `crm_listed_at` and bumps `version`. */
-  stampListed(tx: DbHandle, organizationId: string, companyId: string): Promise<void>;
+  stampListed(tx: DbTx, organizationId: string, companyId: string): Promise<void>;
   /** Companies without a lock. */
-  read(tx: DbHandle, organizationId: string, companyIds: readonly string[]): Promise<CompanyRow[]>;
+  read(tx: DbTx, organizationId: string, companyIds: readonly string[]): Promise<CompanyRow[]>;
   /** The same rows `FOR UPDATE`, in id order. */
-  lockCompanies(tx: DbHandle, organizationId: string, companyIds: readonly string[]): Promise<CompanyRow[]>;
+  lockCompanies(tx: DbTx, organizationId: string, companyIds: readonly string[]): Promise<CompanyRow[]>;
   /** The company's other domains, sorted. */
-  otherDomains(tx: DbHandle, organizationId: string, companyId: string): Promise<string[]>;
+  otherDomains(tx: DbTx, organizationId: string, companyId: string): Promise<string[]>;
   /** The organization's company fields, archived ones included, in Settings order. */
-  companyFields(tx: DbHandle, organizationId: string): Promise<CompanyFieldInfo[]>;
+  companyFields(tx: DbTx, organizationId: string): Promise<CompanyFieldInfo[]>;
   /** The people of a company `FOR UPDATE`, in id order. */
-  lockPeopleOf(tx: DbHandle, organizationId: string, companyId: string): Promise<void>;
+  lockPeopleOf(tx: DbTx, organizationId: string, companyId: string): Promise<void>;
   /** Moves every person of `fromId` to `toId`; the number moved. */
-  movePeople(tx: DbHandle, organizationId: string, fromId: string, toId: string): Promise<number>;
+  movePeople(tx: DbTx, organizationId: string, fromId: string, toId: string): Promise<number>;
   /** Writes the merged values on the kept company and bumps `version`. */
-  writeMerged(tx: DbHandle, organizationId: string, companyId: string, values: MergedValues): Promise<void>;
+  writeMerged(tx: DbTx, organizationId: string, companyId: string, values: MergedValues): Promise<void>;
   /** Moves the other domains of `fromId` to `toId`. */
-  moveOtherDomains(tx: DbHandle, organizationId: string, fromId: string, toId: string): Promise<void>;
+  moveOtherDomains(tx: DbTx, organizationId: string, fromId: string, toId: string): Promise<void>;
   /** Deletes the merged company. */
-  deleteMerged(tx: DbHandle, organizationId: string, companyId: string): Promise<void>;
-  addOtherDomain(tx: DbHandle, organizationId: string, row: { companyId: string; domain: string; mergedCompanyId: string; mergedName: string | null; createdBy: string | null }): Promise<void>;
+  deleteMerged(tx: DbTx, organizationId: string, companyId: string): Promise<void>;
+  addOtherDomain(tx: DbTx, organizationId: string, row: { companyId: string; domain: string; mergedCompanyId: string; mergedName: string | null; createdBy: string | null }): Promise<void>;
   /** The people an earlier merge of `otherId` into `keptId` moved, or null when no such merge happened. */
-  mergeReplay(tx: DbHandle, organizationId: string, keptId: string, otherId: string): Promise<number | null>;
+  mergeReplay(tx: DbTx, organizationId: string, keptId: string, otherId: string): Promise<number | null>;
   /** Deletes a company with no people; false when someone still points at it. */
-  deleteIfEmpty(tx: DbHandle, organizationId: string, companyId: string): Promise<boolean>;
+  deleteIfEmpty(tx: DbTx, organizationId: string, companyId: string): Promise<boolean>;
 }
 
 export interface CompanyLifecycleDeps {
   companies: CompanyLifecycleStore;
   audit: LeadsAudit;
   /** One transaction with `lock_timeout` set to `CONVERSION_LOCK_TIMEOUT`. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
 }
 
 /** Counts of other contexts for the merge preview, wired by the composition root. */
@@ -97,17 +99,13 @@ export interface CompanyMergePreviewDeps extends CompanyLifecycleDeps {
   mergeReads: CompanyMergeReads;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 const GONE = "This company no longer exists. It may have merged into another company.";
 const gone = (company?: { name: string | null; domain: string }) =>
   new NotFoundError(company ? `${companyLabel(company)} no longer exists. It may have merged into another company.` : GONE);
 
 /** `company_in_use`: a zero part drops. */
 export function companyInUseMessage(company: { name: string | null; domain: string }, people: { contacts: number; leads: number }): string {
-  const parts = [people.contacts > 0 ? count(people.contacts, "contact", "contacts") : null, people.leads > 0 ? count(people.leads, "lead", "leads") : null].filter(Boolean);
+  const parts = [people.contacts > 0 ? countOf(people.contacts, "contact", "contacts") : null, people.leads > 0 ? countOf(people.leads, "lead", "leads") : null].filter(Boolean);
   return `${companyLabel(company)} still has ${parts.join(" and ")}. Merge it into another company, or move those people first.`;
 }
 
@@ -210,7 +208,7 @@ export interface MergeResult {
 const summary = (row: CompanyRow): MergeSideSummary => ({ id: row.id, name: row.name, domain: row.domain, version: row.version, people: row.contacts + row.leads });
 
 function checkPair(keptId: string, otherId: string) {
-  if (!UUID.test(keptId) || !UUID.test(otherId)) throw new NotFoundError(GONE);
+  if (!isUuid(keptId) || !isUuid(otherId)) throw new NotFoundError(GONE);
   if (keptId.toLowerCase() === otherId.toLowerCase()) throw new ConflictError("Pick another company to merge.", { code: "same_company" });
 }
 
@@ -252,7 +250,7 @@ function parseExpected(expected: unknown): MergeExpected {
 }
 
 /**
- * Merges `otherId` into `keptId` in one transaction, in the order of plan 4.3: replay, `leads-import`, the domain locks, the
+ * Merges `otherId` into `keptId` in one transaction, in this order: replay, `leads-import`, the domain locks, the
  * field registry lock, the other's people, both company rows, then the writes and the audit row. 404 when a company is gone;
  * 409 `same_company`; 409 `company_changed` when a version or a people count differs from the preview; 409 `try_again`.
  */
@@ -330,11 +328,11 @@ export async function mergeCompanies(deps: CompanyLifecycleDeps, actor: Actor, k
 // Delete ----------------------------------------------------------------------------------------------------------------------
 
 /**
- * Deletes a company that no person points at, with its other domains (P5). 404 when it is gone; 409 `company_changed` on a stale
+ * Deletes a company that no person points at, with its other domains. 404 when it is gone; 409 `company_changed` on a stale
  * `expectedVersion`; 409 `company_in_use { contacts, leads }` while a contact or a lead points at it.
  */
 export async function deleteCompany(deps: CompanyLifecycleDeps, actor: Actor, companyId: string, options: { expectedVersion?: number } = {}): Promise<void> {
-  if (!UUID.test(companyId)) throw new NotFoundError(GONE);
+  if (!isUuid(companyId)) throw new NotFoundError(GONE);
   const organizationId = actor.organizationId;
   const store = deps.companies;
   await retryOnce(() =>

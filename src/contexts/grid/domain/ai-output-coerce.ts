@@ -1,3 +1,4 @@
+import { formatCount } from "@/shared/format-number";
 /**
  * Checks and converts one AI answer to the type of its output column, before the write. The model answers email,
  * url, date and json fields as text; a wrong answer ("next Tuesday" for a date) must not land in a typed column.
@@ -59,7 +60,7 @@ export function coerceAiOutput(type: string, raw: unknown): AiCoercion {
     }
     case "json": {
       if (typeof raw !== "string") return raw !== null && typeof raw === "object" ? sizeChecked(raw) : reject("The answer is not JSON.");
-      if (raw.length > MAX_AI_JSON_CHARS) return reject(`The JSON is longer than ${MAX_AI_JSON_CHARS.toLocaleString("en-US")} characters.`);
+      if (raw.length > MAX_AI_JSON_CHARS) return reject(`The JSON is longer than ${formatCount(MAX_AI_JSON_CHARS)} characters.`);
       try {
         const parsed: unknown = JSON.parse(raw);
         if (parsed === null) return { ok: true, value: null };
@@ -70,14 +71,14 @@ export function coerceAiOutput(type: string, raw: unknown): AiCoercion {
     }
     default: {
       const text = typeof raw === "string" ? raw : String(raw);
-      return text.length > MAX_AI_TEXT_CHARS ? reject(`The answer is longer than ${MAX_AI_TEXT_CHARS.toLocaleString("en-US")} characters.`) : { ok: true, value: text };
+      return text.length > MAX_AI_TEXT_CHARS ? reject(`The answer is longer than ${formatCount(MAX_AI_TEXT_CHARS)} characters.`) : { ok: true, value: text };
     }
   }
 }
 
 function sizeChecked(value: unknown): AiCoercion {
   const text = JSON.stringify(value);
-  if (text.length > MAX_AI_JSON_CHARS) return reject(`The JSON is longer than ${MAX_AI_JSON_CHARS.toLocaleString("en-US")} characters.`);
+  if (text.length > MAX_AI_JSON_CHARS) return reject(`The JSON is longer than ${formatCount(MAX_AI_JSON_CHARS)} characters.`);
   return { ok: true, value: value as object };
 }
 

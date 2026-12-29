@@ -6,6 +6,8 @@ import { MAILBOX_CHECK_FROM, MAILBOX_DISABLE_FROM, MAILBOX_ENABLE_FROM, type Mai
 import { type WorkingHours } from "../../domain/working-hours";
 import type { MailboxProvider } from "./ports";
 import type { MailboxRecord, MailboxStore } from "../../application/management-ports";
+import { errorText } from "@/shared/error-text";
+import { countOf, nounFor } from "@/shared/format-number";
 
 /**
  * The service account can impersonate every address in the Workspace domain, so the operator may limit which
@@ -60,7 +62,7 @@ async function verifyAndRecord(deps: MailboxDeps, actor: Actor, id: string, emai
     await deps.provider.verify(emailAddress);
     await deps.mailboxes.setStatus(actor.organizationId, id, "connected", null, deps.now(), from);
   } catch (error) {
-    await deps.mailboxes.setStatus(actor.organizationId, id, "failed", error instanceof Error ? error.message : "Could not verify this mailbox.", deps.now(), from);
+    await deps.mailboxes.setStatus(actor.organizationId, id, "failed", errorText(error), deps.now(), from);
   }
 }
 
@@ -74,7 +76,7 @@ export async function connectMailbox(deps: MailboxDeps, actor: Actor, input: { e
   try {
     await deps.provider.verify(emailAddress);
   } catch (error) {
-    throw new ValidationError(error instanceof Error ? error.message : "Could not verify this mailbox.");
+    throw new ValidationError(errorText(error));
   }
   const id = await deps.mailboxes.insert(actor.organizationId, { emailAddress, displayName: input.displayName?.trim() || null, testedAt: deps.now() });
   return { id };
@@ -128,12 +130,12 @@ export async function removeMailbox(deps: MailboxDeps, actor: Actor, id: string)
   await load(deps, actor, id);
   const active = await deps.mailboxes.activeEnrollmentCount(actor.organizationId, id);
   if (active > 0) {
-    throw new ConflictError(`${active} lead${active === 1 ? " is" : "s are"} still in a sequence from this mailbox. Disable it instead, or finish those sequences first.`);
+    throw new ConflictError(`${countOf(active, "lead is", "leads are")} still in a sequence from this mailbox. Disable it instead, or finish those sequences first.`);
   }
   // Deleting the mailbox cascades its campaign_senders rows. For a campaign it was the only sender of, that empties the list and opens the campaign to every mailbox.
   const sole = await deps.mailboxes.soleSenderCampaigns(actor.organizationId, id);
   if (sole.length > 0) {
-    throw new ConflictError(`This mailbox is the only sender assigned to ${sole.length === 1 ? "campaign" : "campaigns"} ${sole.slice(0, 3).map((n) => `"${n}"`).join(", ")}${sole.length > 3 ? ` and ${sole.length - 3} more` : ""}. Assign another mailbox to ${sole.length === 1 ? "it" : "them"} or complete ${sole.length === 1 ? "it" : "them"} first.`);
+    throw new ConflictError(`This mailbox is the only sender assigned to ${nounFor(sole.length, "campaign")} ${sole.slice(0, 3).map((n) => `"${n}"`).join(", ")}${sole.length > 3 ? ` and ${sole.length - 3} more` : ""}. Assign another mailbox to ${sole.length === 1 ? "it" : "them"} or complete ${sole.length === 1 ? "it" : "them"} first.`);
   }
   await deps.mailboxes.delete(actor.organizationId, id);
 }

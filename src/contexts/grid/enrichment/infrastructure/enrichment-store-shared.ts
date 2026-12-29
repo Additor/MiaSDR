@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { DbTx } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import { gridColumns, gridJobs, gridRows } from "@/platform/db/schema";
 import { SKIPPED_CAP_MESSAGE, SKIPPED_CAP_STATUS } from "../domain/enrichment-run-limits";
 import { sanitizeOutput } from "../../domain/output-sanitize";
@@ -87,6 +87,7 @@ export async function enqueueIn(tx: Tx, organizationId: string, tableId: string,
           error: null,
           providerState: options.fresh ? sql`'{"fresh":true}'::jsonb` : requeuedState,
           lockedAt: null,
+          claimToken: null,
           priority: options.priority,
           runAfter: options.fresh ? sql`excluded.run_after` : sql`case when ${gridJobs.status} = 'queued' then greatest(${gridJobs.runAfter}, excluded.run_after) else excluded.run_after end`,
           updatedAt: new Date(),
@@ -102,8 +103,8 @@ export async function enqueueIn(tx: Tx, organizationId: string, tableId: string,
 }
 
 /** Cells with a queued, running or waiting job. A cell with a live job keeps its own status. */
-export async function pendingIn(tx: Tx, organizationId: string): Promise<number> {
-  const [row] = await tx
+export async function pendingIn(handle: DbHandle, organizationId: string): Promise<number> {
+  const [row] = await handle
     .select({ n: sql<number>`count(*)::int` })
     .from(gridJobs)
     .where(and(eq(gridJobs.organizationId, organizationId), inArray(gridJobs.status, ["queued", "running", "waiting"])));

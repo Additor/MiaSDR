@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { people } from "@/platform/db/schema";
 import { canonicalProfileUrl } from "../domain/linkedin-url";
 import { splitFullName } from "../domain/normalize";
@@ -17,7 +17,7 @@ const inboundLead = (organizationId: string, name: string | null) => {
 };
 
 /** The person with this address (case-insensitive), or a new inbound lead. */
-export async function findOrCreateLeadByEmailTx(tx: DbHandle, organizationId: string, from: { email: string; name: string | null }): Promise<{ id: string; created: boolean }> {
+export async function findOrCreateLeadByEmailTx(tx: DbTx, organizationId: string, from: { email: string; name: string | null }): Promise<{ id: string; created: boolean }> {
   const find = async () =>
     (await tx.select({ id: people.id }).from(people).where(and(eq(people.organizationId, organizationId), sql`lower(${people.email}) = ${from.email.toLowerCase()}`)))[0]?.id;
   const existing = await find();
@@ -28,11 +28,11 @@ export async function findOrCreateLeadByEmailTx(tx: DbHandle, organizationId: st
     .onConflictDoNothing()
     .returning({ id: people.id });
   if (created) return { id: created.id, created: true };
-  return { id: (await find()) as string, created: false };
+  return { id: (await find()), created: false };
 }
 
 /** The person with this public LinkedIn slug, or a new inbound lead with its canonical profile URL. */
-export async function findOrCreateLeadByLinkedInTx(tx: DbHandle, organizationId: string, from: { slug: string; name: string | null }): Promise<{ id: string; created: boolean }> {
+export async function findOrCreateLeadByLinkedInTx(tx: DbTx, organizationId: string, from: { slug: string; name: string | null }): Promise<{ id: string; created: boolean }> {
   const find = async () => (await tx.select({ id: people.id }).from(people).where(and(eq(people.organizationId, organizationId), eq(people.linkedinSlug, from.slug))))[0]?.id;
   const existing = await find();
   if (existing) return { id: existing, created: false };
@@ -42,5 +42,5 @@ export async function findOrCreateLeadByLinkedInTx(tx: DbHandle, organizationId:
     .onConflictDoNothing()
     .returning({ id: people.id });
   if (created) return { id: created.id, created: true };
-  return { id: (await find()) as string, created: false };
+  return { id: (await find()), created: false };
 }

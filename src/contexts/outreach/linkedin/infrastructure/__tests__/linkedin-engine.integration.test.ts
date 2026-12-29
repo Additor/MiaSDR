@@ -168,8 +168,34 @@ describeDb("linkedin engine", () => {
     advance(11);
     expect((await act(g2, weekly)).kind).toBe("idle");
     expect(g2.invitations).toHaveLength(1);
+    // Six and a half days after the first one, the week still holds it.
+    current = new Date("2026-10-20T22:00:00Z");
+    expect((await act(g2, weekly)).kind).toBe("idle");
     current = new Date("2026-10-22T10:00:00Z");
     expect((await act(g2, weekly)).kind).toBe("sent");
+  });
+
+  it("starts the invitation day at midnight in the account's zone", async () => {
+    const f = await fixture({ people: 2, dailyLimit: 1, hours: { timeZone: "Asia/Seoul", days: ALL_DAY } });
+    const gateway = new FakeLinkedInGateway();
+    current = new Date("2026-10-14T14:30:00Z");
+    expect((await invite(gateway, f)).kind).toBe("sent");
+    advance(11);
+    expect((await act(gateway, f)).kind).toBe("resolved");
+    advance(11);
+    expect((await act(gateway, f)).kind).toBe("idle");
+    // 00:05 in Seoul, and still the same day in UTC.
+    current = new Date("2026-10-14T15:05:00Z");
+    expect((await act(gateway, f)).kind).toBe("sent");
+  });
+
+  it("does not count messages toward the invitation limit", async () => {
+    const f = await fixture({ people: 2, dailyLimit: 1 });
+    await sql`update campaign_enrollments set status = 'completed', current_step = 2, linkedin_account_id = ${f.account} where id = ${f.enrollmentIds[0]}`;
+    await sql`
+      insert into sends (organization_id, enrollment_id, step_number, channel, status, linkedin_account_id, attempt, claimed_at, sent_at)
+      values (${f.org}, ${f.enrollmentIds[0]}, 2, 'linkedin', 'sent', ${f.account}, 1, ${start}, ${start})`;
+    expect((await invite(new FakeLinkedInGateway(), f)).kind).toBe("sent");
   });
 
   it("counts invitations still sending or with an unknown outcome toward the daily and weekly limits", async () => {
@@ -601,9 +627,36 @@ describeDb("linkedin engine", () => {
     current = new Date("2026-10-16T10:00:00Z");
     expect((await act(gateway, f)).kind).toBe("unknown");
     advance(12);
+    const asked: Date[] = [];
+    const find = gateway.findSentMessage.bind(gateway);
+    gateway.findSentMessage = (query) => (asked.push(query.since), find(query));
     expect((await engine.reconcileLinkedInSends(deps(gateway))).foundSent).toBe(1);
-    expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ current_step: 2, status: "active" });
+    // LinkedIn's clock can run behind ours, so the search starts a minute before the claim.
+    const [claim] = await sql`select claimed_at from sends where enrollment_id = ${f.enrollmentIds[0]} and step_number = 2`;
+    expect(asked).toEqual([new Date(new Date(claim.claimed_at).getTime() - 60_000)]);
+    // The next step waits its own three days, not the one day of the step that was settled.
+    expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ current_step: 2, status: "active", next_send_at: new Date("2026-10-19T10:12:00Z") });
     expect(gateway.messages).toHaveLength(1);
+  });
+
+  it("waits the next step's days when a person says an unknown message arrived", async () => {
+    const { drizzleLinkedInSendResolutionStore } = await import("../drizzle-linkedin-store");
+    const f = await fixture();
+    const gateway = new FakeLinkedInGateway();
+    await invite(gateway, f);
+    await inbound.receiveLinkedInWebhook(inboundDeps(), { provider: "unipile", organizationId: f.org, payload: acceptedPayload(f, `ACo-${f.slugs[0]}`) });
+    gateway.messageBehavior = () => "timeout-lost";
+    current = new Date("2026-10-16T10:00:00Z");
+    expect((await act(gateway, f)).kind).toBe("unknown");
+    const sendId = (await sendRows(f.enrollmentIds[0])).at(-1)?.id as string;
+    const answer = { organizationId: f.org, campaignId: f.campaign, sendId, outcome: "delivered" as const, actorUserId: "00000000-0000-4000-8000-000000000000", now: current, retryDelayMinutes: () => 15, maxAttempts: MAX_SEND_ATTEMPTS };
+    // While the vendor still runs the send, its answer decides, so a person's is refused.
+    await sql`insert into linkedin_open_operations (organization_id, linkedin_account_id, provider_account_ref, kind, subject_id, operation, submitted_at) values (${f.org}, ${f.account}, ${f.providerAccount}, 'message', ${sendId}, 'op-1', ${current})`;
+    expect(await drizzleLinkedInSendResolutionStore.resolve(answer)).toBe("not_unknown");
+    expect((await sendRows(f.enrollmentIds[0])).at(-1)).toMatchObject({ status: "unknown" });
+    await sql`delete from linkedin_open_operations where subject_id = ${sendId}`;
+    expect(await drizzleLinkedInSendResolutionStore.resolve(answer)).toBe("resolved");
+    expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ current_step: 2, status: "active", next_send_at: new Date("2026-10-19T10:00:00Z") });
   });
 
   it("pauses the account for a day when LinkedIn reports a limit, without spending the attempt", async () => {
@@ -619,6 +672,20 @@ describeDb("linkedin engine", () => {
     expect((await act(gateway, f)).kind).toBe("idle");
     advance(24 * 60);
     expect((await act(gateway, f)).kind).toBe("sent");
+  });
+
+  it("holds one lead when the limit is about that lead, and gives an ended enrollment no next send", async () => {
+    for (const ended of [false, true]) {
+      const f = await fixture();
+      const gateway = new FakeLinkedInGateway();
+      gateway.sendInvitation = async () => {
+        if (ended) await sql`update campaign_enrollments set status = 'replied', stop_reason = 'replied', next_send_at = null where id = ${f.enrollmentIds[0]}`;
+        throw new LinkedInGatewayError("Wait before writing to this person.", "definite", "rate_limited", 3_600_000, "recipient");
+      };
+      expect(await invite(gateway, f)).toEqual({ kind: "blocked", reason: "recipient_held" });
+      expect((await accountRow(f.account)).limit_reached_until).toBeNull();
+      expect((await enrollment(f.enrollmentIds[0])).next_send_at).toEqual(ended ? null : new Date(current.getTime() + 3_600_000));
+    }
   });
 
   it("marks the account disconnected on an auth refusal", async () => {
@@ -660,7 +727,7 @@ describeDb("linkedin engine", () => {
     const f = await fixture();
     await invite(gateway, f);
     const member = (await details(f.enrollmentIds[0])).provider_id as string;
-    const { account_info: _ownerUnknown, ...echo } = replyPayload(f, "ACo-owner-" + f.tag, "m-echo", "Our own note");
+    const echo = { ...replyPayload(f, "ACo-owner-" + f.tag, "m-echo", "Our own note"), account_info: undefined };
     await inbound.receiveLinkedInWebhook(inboundDeps(), { provider: "unipile", organizationId: f.org, payload: { ...echo, attendees: [{ attendee_provider_id: member }, { attendee_provider_id: "ACo-owner-" + f.tag }] } });
     // Not held for review as a stranger's message, and it counts as the acceptance a note-carrying echo means.
     const [{ held }] = await sql`select count(*)::int as held from identity_exceptions where organization_id = ${f.org}`;
@@ -925,10 +992,14 @@ describeDb("linkedin engine", () => {
     expect((await act(gateway, f)).kind).toBe("resolved");
   });
 
-  it("does not invite the same person twice from one account", async () => {
+  // An invitation whose outcome is open may have reached the person, so it counts like a confirmed one.
+  it.each(["sent", "unknown", "sending"])("does not invite the same person twice from one account when the first invitation is %s", async (status) => {
     const f = await fixture();
     const gateway = new FakeLinkedInGateway();
-    await invite(gateway, f);
+    // The first campaign gave its lead up after the invitation, so only the second one can act.
+    await sql`update campaign_enrollments set status = 'removed' where id = ${f.enrollmentIds[0]}`;
+    await sql`insert into sends (organization_id, enrollment_id, step_number, channel, status, linkedin_account_id, claimed_at, sent_at)
+      values (${f.org}, ${f.enrollmentIds[0]}, 1, 'linkedin', ${status}, ${f.account}, ${current}, case when ${status} = 'sent' then ${current}::timestamptz end)`;
     const [{ person_id: person }] = await sql`select person_id from campaign_enrollments where id = ${f.enrollmentIds[0]}`;
     const [{ id: second }] = await sql`
       insert into campaigns (organization_id, channel, name, status, steps) values (${f.org}, 'linkedin', 'c2', 'active', ${sql.json(STEPS as never)}) returning id`;
@@ -936,7 +1007,7 @@ describeDb("linkedin engine", () => {
     await sql`insert into linkedin_enrollment_details (enrollment_id, organization_id, provider_id) values (${e2}, ${f.org}, ${"ACo-" + f.slugs[0]})`;
     advance(11);
     await act(gateway, f);
-    expect(gateway.invitations).toHaveLength(1);
+    expect(gateway.invitations).toHaveLength(0);
     expect(await enrollment(e2)).toMatchObject({ status: "suppressed", stop_reason: "already_contacted_by_account" });
   });
 
@@ -957,6 +1028,16 @@ describeDb("linkedin engine", () => {
     current = new Date(start.getTime() + 31 * 86_400_000);
     expect((await engine.reconcileLinkedInSends(deps(gateway))).expired).toBeGreaterThanOrEqual(1);
     expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ status: "completed", stop_reason: "invite_not_accepted" });
+  });
+
+  it("keeps a sequence going after 30 days when the invitation was accepted", async () => {
+    const f = await fixture();
+    const gateway = new FakeLinkedInGateway();
+    await invite(gateway, f);
+    await inbound.receiveLinkedInWebhook(inboundDeps(), { provider: "unipile", organizationId: f.org, payload: acceptedPayload(f, `ACo-${f.slugs[0]}`) });
+    current = new Date(start.getTime() + 31 * 86_400_000);
+    await engine.reconcileLinkedInSends(deps(gateway));
+    expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ status: "active", stop_reason: null });
   });
 
   describe("webhook ledger", () => {

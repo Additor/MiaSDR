@@ -3,9 +3,10 @@ import { CURRENCIES, CURRENCY_EXPONENTS, currencyExponent, formatMinor, MAX_AMOU
 
 describe("currency list", () => {
   it("holds the practical ISO 4217 set with their minor-unit exponents", () => {
-    for (const code of ["USD", "EUR", "GBP", "CNY", "INR", "AUD", "CAD", "CHF", "SGD", "HKD", "SEK", "NOK", "DKK", "BRL", "MXN"]) expect(currencyExponent(code), code).toBe(2);
-    for (const code of ["KRW", "JPY"]) expect(currencyExponent(code), code).toBe(0);
-    for (const code of ["KWD", "BHD"]) expect(currencyExponent(code), code).toBe(3);
+    // A wrong exponent stores every amount of that currency 10, 100 or 1000 times off, so the odd ones are written out here.
+    const others = { KRW: 0, JPY: 0, ISK: 0, CLP: 0, VND: 0, KWD: 3, BHD: 3, OMR: 3, JOD: 3, TND: 3 };
+    expect(Object.fromEntries(Object.entries(CURRENCY_EXPONENTS).filter(([, exponent]) => exponent !== 2))).toEqual(others);
+    for (const [code, exponent] of Object.entries({ USD: 2, ...others })) expect(currencyExponent(code), code).toBe(exponent);
     expect(CURRENCIES).toEqual(Object.keys(CURRENCY_EXPONENTS).sort());
     expect(CURRENCIES.every((c) => /^[A-Z]{3}$/.test(c))).toBe(true);
   });

@@ -14,6 +14,16 @@ export interface Claim {
 export const NEW_CLAIM_TOKEN = sql`gen_random_uuid()`;
 
 /**
+ * `heldBy` for a queue without an attempt counter: the row still carries this claim's token and the time the claim wrote to
+ * `column`. The time does the counter's job against a worker of the version before tokens, which writes a new time and no
+ * token. `claimToken` is null for a claim such a worker took and this version settles.
+ */
+export function heldSince(alias: string, claim: { claimToken: string | null }, column: string, at: Date): SQL {
+  const table = sql.identifier(alias);
+  return sql`(${table}.claim_token is not distinct from ${claim.claimToken}::uuid and ${table}.${sql.identifier(column)} = ${at.toISOString()}::timestamptz)`;
+}
+
+/**
  * The fence every statement that ends or uses a claim filters with: the row still carries this claim's token and
  * counter. `alias` names the table as the statement does (`ai_jobs` in a Drizzle update, `u`, `sr`, `ev` in raw SQL).
  *

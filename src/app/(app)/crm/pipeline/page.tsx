@@ -9,18 +9,19 @@ import { PageHeader } from "@/components/shell/page-header";
 import { ScrollCue } from "@/components/shell/scroll-cue";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { board, isUuid } from "@/contexts/deals/application/deals";
+import { board } from "@/contexts/deals/application/deals";
 import { dealsDeps } from "@/composition/deals";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
 import { toActor } from "@/app/_lib/api";
 import type { DealStageList } from "../_components/deal-form";
-import { toJson } from "@/app/(app)/_components/serialize";
+import { toJson } from "@/shared/json";
 import { BoardColumn } from "./board-column";
 import { BoardMovesProvider } from "./board-moves";
 import { boardHref, parseBoardUrl, type BoardUrlState } from "./board-url";
 import { OwnerFilter } from "./owner-filter";
 import { listMemberChoices } from "@/contexts/tenancy/application/member-directory";
 import { memberDirectoryDeps } from "@/contexts/tenancy/infrastructure/member-composition";
+import { ownerParam } from "../_components/owner-param";
 
 export const metadata: Metadata = { title: "Pipeline" };
 
@@ -55,11 +56,6 @@ function BoardSkeleton() {
       </div>
     </div>
   );
-}
-
-/** An owner the use case accepts: me, none or a user id. Anything else is dropped rather than failing the page. */
-function ownerParam(owner: string | undefined): string | undefined {
-  return owner === "me" || owner === "none" || isUuid(owner) ? owner : undefined;
 }
 
 async function Board({ searchParams }: { searchParams: PageProps<"/crm/pipeline">["searchParams"] }) {

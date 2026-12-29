@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { env } from "@/shared/env";
-import * as schema from "./schema";
+import { processGlobal } from "@/shared/process-global";
 
 function createDb() {
   const e = env();
@@ -10,7 +10,8 @@ function createDb() {
     max: e.DB_POOL_MAX,
     idle_timeout: 20,
   });
-  return drizzle(client, { schema });
+  // Without the schema `db.query` does not exist: its reads would pass by the organization and status scans in src/architecture.
+  return drizzle(client);
 }
 
 type Db = ReturnType<typeof createDb>;
@@ -21,7 +22,7 @@ export type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 /** Either the pool or an open transaction. Ports take one so a caller can make several writes atomic. */
 export type DbHandle = Db | DbTx;
 
-const globalForDb = globalThis as unknown as { __miasdrDb?: Db };
+const globalForDb = processGlobal<{ __miasdrDb?: Db }>();
 
 /** The one Drizzle instance, created on first use (builds need no database). */
 export const db: Db = new Proxy({} as Db, {

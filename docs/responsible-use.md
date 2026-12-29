@@ -4,7 +4,7 @@ MiaSDR sends email and LinkedIn messages for you. You decide who receives them, 
 
 ## LinkedIn terms and account risk
 
-LinkedIn's User Agreement prohibits automated activity such as bots and scripts that send invitations or messages. MiaSDR drives LinkedIn through Unipile, a third-party gateway, and LinkedIn can detect it. The result can be a warning, a temporary restriction or a permanent ban of the profile. A banned profile loses its connections and conversations.
+LinkedIn's User Agreement prohibits automated activity such as bots and scripts that send invitations or messages. MiaSDR drives LinkedIn through a third-party gateway (Unipile, Edges, gtm-api or Linked API), and LinkedIn can detect it. The result can be a warning, a temporary restriction or a permanent ban of the profile. A banned profile loses its connections and conversations.
 
 - Use a profile you can afford to lose. Do not connect your only sales profile first.
 - Keep the defaults low. A free account sends 5 invitations a day and a premium account 30, with at most 100 a week. Limits are in Settings, LinkedIn. Raising them raises the risk.

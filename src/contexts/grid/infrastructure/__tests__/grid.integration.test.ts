@@ -436,7 +436,9 @@ describeDb("grid core", () => {
       const [key] = await withColumns(actor, t.id, [["Note", "text"]]);
       await expect(rowsUc.addRows(deps, actor, t.id, 1001)).rejects.toBeInstanceOf(ValidationError);
       await expect(rowsUc.addRows(deps, actor, t.id, 0)).rejects.toBeInstanceOf(ValidationError);
-      await expect(deps.rows.addBlank(actor.organizationId, t.id, 5, 3)).rejects.toBeInstanceOf(ConflictError);
+      const { total } = await rowsUc.getTablePage(deps, actor, t.id);
+      await expect(deps.rows.addBlank(actor.organizationId, t.id, 2, total + 1)).rejects.toBeInstanceOf(ConflictError);
+      expect(await deps.rows.addBlank(actor.organizationId, t.id, 2, total + 2)).toHaveLength(2);
       await expect(rowsUc.editCells(deps, actor, t.id, [])).rejects.toBeInstanceOf(ValidationError);
       const many = Array.from({ length: 5001 }, (_, i) => ({ rowId: "00000000-0000-4000-8000-000000000000", columnKey: `${key}`, value: i }));
       await expect(rowsUc.editCells(deps, actor, t.id, many)).rejects.toBeInstanceOf(ValidationError);

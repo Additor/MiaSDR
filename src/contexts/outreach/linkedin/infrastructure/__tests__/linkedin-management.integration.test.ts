@@ -1,7 +1,7 @@
 import { drizzleMergeFieldSource } from "../../../infrastructure/drizzle-merge-fields";
 import { createUnipileVendor } from "../vendors/unipile/unipile-vendor";
 import { unipileEventKey } from "../vendors/unipile/unipile-webhook";
-import { normalizeDsn } from "../vendors/unipile/unipile-dsn";
+import { parseDsn } from "../vendors/unipile/unipile-dsn";
 import { drizzleEnrollmentAdminStore } from "../../../infrastructure/drizzle-enrollment-admin";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { describeDb, dropOrgs, testSql, uniqueKey, useTestEnv } from "@/test-support/db";
@@ -9,6 +9,7 @@ import type { Actor } from "@/shared/errors";
 import { ConflictError, ForbiddenError, ValidationError } from "@/shared/errors";
 import { LinkedInGatewayError } from "../../application/linkedin-ports";
 import { FakeLinkedInGateway } from "../fake-linkedin-gateway";
+import { loadCampaign } from "@/contexts/outreach/application/campaign-lifecycle";
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. */
 
@@ -52,9 +53,9 @@ describeDb("linkedin connection and campaigns", () => {
   });
 
   it("normalizes the DSN", () => {
-    expect(normalizeDsn("https://API1.unipile.com:13111/")).toBe("api1.unipile.com:13111");
-    expect(normalizeDsn("api1.unipile.com")).toBe("api1.unipile.com");
-    expect(normalizeDsn("not a host")).toBeNull();
+    expect(parseDsn("https://API1.unipile.com:13111/")?.host).toBe("api1.unipile.com:13111");
+    expect(parseDsn("api1.unipile.com")?.host).toBe("api1.unipile.com");
+    expect(parseDsn("not a host")).toBeNull();
   });
 
   it("never sends the key to a host outside the allow-list and never echoes upstream text", async () => {
@@ -334,7 +335,7 @@ describeDb("linkedin connection and campaigns", () => {
     const { id } = await campaignsUc.createLinkedInCampaign(t.campaignDeps, t.actor, { name: "Q4" });
     // The starter template carries a placeholder, and no account is connected yet.
     await expect(campaignsUc.changeLinkedInCampaignStatus(t.campaignDeps, t.actor, id, "active")).rejects.toThrow(/bracketed/);
-    const campaign = await campaignsUc.getLinkedInCampaign(t.campaignDeps, t.actor, id);
+    const campaign = await loadCampaign(t.campaignDeps.campaigns, t.actor, id);
     const steps = campaign.steps.map((s) => ({ ...s, body: s.body.replace(/\[\[[^\]]*\]\]/g, "we help") }));
     await expect(campaignsUc.updateLinkedInCampaign(t.campaignDeps, t.actor, id, { steps: [{ ...steps[0], kind: "message" }] })).rejects.toBeInstanceOf(ValidationError);
     await campaignsUc.updateLinkedInCampaign(t.campaignDeps, t.actor, id, { steps });
@@ -380,7 +381,7 @@ describeDb("linkedin connection and campaigns", () => {
   it("shows the expected note length per lead from the lead's own fields and overrides", async () => {
     const t = await org();
     const { id } = await campaignsUc.createLinkedInCampaign(t.campaignDeps, t.actor, { name: "Notes" });
-    const campaign = await campaignsUc.getLinkedInCampaign(t.campaignDeps, t.actor, id);
+    const campaign = await loadCampaign(t.campaignDeps.campaigns, t.actor, id);
     const steps = campaign.steps.map((s, i) => (i === 0 ? { ...s, body: "Hi {{firstName}} at {{company}}. {{pitch}}" } : { ...s, body: s.body.replace(/\[\[[^\]]*\]\]/g, "ok") }));
     await campaignsUc.updateLinkedInCampaign(t.campaignDeps, t.actor, id, { steps });
     const [{ id: company }] = await sql`insert into companies (organization_id, name, domain) values (${t.id}, 'Acme', 'acme.test') returning id`;

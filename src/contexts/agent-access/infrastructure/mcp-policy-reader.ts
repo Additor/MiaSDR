@@ -1,11 +1,12 @@
-import { and, eq, sql } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import { and, eq } from "drizzle-orm";
+import type { DbTx } from "@/platform/db/client";
 import { mcpTokens, members } from "@/platform/db/schema";
 import { env } from "@/shared/env";
 import { agentIrreversiblePolicy, agentSendPolicy, agentSpendPolicy, usableScopes, type AgentActionRefusal, type AgentSendPolicy, type AgentSpendPolicy } from "../domain/mcp-policy";
 import type { McpSettings } from "../domain/mcp-settings";
 import { mcpSettingsIn } from "./mcp-settings-reader";
 import { lockAgentSend } from "./agent-send-lock";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /** Published for a reply that must hold this lock before a row a member change also locks. */
 export { lockAgentSend };
@@ -24,9 +25,9 @@ export interface AgentSendGate {
  * The token's scopes go through `usableScopes` with the person's role now: a member whose organization turned member
  * write tokens off, or who left, cannot send.
  */
-export async function readAgentSendGate(tx: DbHandle, input: { organizationId: string; tokenId: string; lock: "exclusive" | "shared"; now: Date }): Promise<AgentSendGate> {
+export async function readAgentSendGate(tx: DbTx, input: { organizationId: string; tokenId: string; lock: "exclusive" | "shared"; now: Date }): Promise<AgentSendGate> {
   if (input.lock === "exclusive") await lockAgentSend(tx, input.organizationId);
-  else await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${`agent-send:${input.organizationId}`}, 0))`);
+  else await advisoryLockTx(tx, lockKeys.agentSend(input.organizationId), "shared");
   // Read in statements after the lock, so they see what a save that held it committed (READ COMMITTED).
   const settings = await mcpSettingsIn(tx, input.organizationId);
   const [token] = await tx
@@ -58,8 +59,8 @@ export interface AgentActionGate {
  * under the agent-send lock, shared: reservations against one limit stay safe with a conditional write, and a policy
  * save or a revoke waits for them.
  */
-export async function readAgentActionGate(tx: DbHandle, input: { organizationId: string; tokenId: string; now: Date }): Promise<AgentActionGate> {
-  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${`agent-send:${input.organizationId}`}, 0))`);
+export async function readAgentActionGate(tx: DbTx, input: { organizationId: string; tokenId: string; now: Date }): Promise<AgentActionGate> {
+  await advisoryLockTx(tx, lockKeys.agentSend(input.organizationId), "shared");
   const settings = await mcpSettingsIn(tx, input.organizationId);
   if (!settings.enabled) return { spend: { enrichment: false, search: false, refusal: "mcp_off" }, irreversible: "mcp_off", settings };
   const [row] = await tx

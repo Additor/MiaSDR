@@ -58,7 +58,7 @@ export type StartOutcome = { started: { runId: string; created: boolean } } | { 
 /**
  * Starts a run pinned to the newest published version of the owning campaign's flow, or answers why none can start
  * (no flow, the campaign is paused or in handoff mode, a reply type set to stop follow-ups). Proves the two facts
- * SQL cannot: the conversation belongs to the conversation, and every step belongs to the pinned version. A run already
+ * SQL cannot: the thread belongs to the conversation, and every step belongs to the pinned version. A run already
  * started for the same message and version is returned as is.
  */
 export async function attemptRun(deps: DepsWith<"loadStart" | "createRun">, input: StartRunInput): Promise<StartOutcome> {

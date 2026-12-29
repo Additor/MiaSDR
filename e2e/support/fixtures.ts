@@ -520,10 +520,6 @@ export async function signOut(page: Page): Promise<void> {
   await page.context().clearCookies();
 }
 
-/**
- * Waits until React has attached its handlers to the element. Server-rendered inputs show up before
- * hydration, and a change event fired earlier (setInputFiles) is lost because no onChange exists yet.
- */
 /** Opens the record header's More menu and chooses `item` (Delete lead, Delete contact). */
 export async function chooseFromMoreMenu(page: Page, item: string): Promise<void> {
   const more = page.getByRole("button", { name: /^More actions for / }).first();
@@ -533,6 +529,9 @@ export async function chooseFromMoreMenu(page: Page, item: string): Promise<void
 }
 
 /**
+ * Waits until React has attached its handlers to the element. Server-rendered inputs show up before
+ * hydration, and a change event fired earlier (setInputFiles) is lost because no onChange exists yet.
+ *
  * Finds the element anew on each try: React can replace the one the server sent, and that one never hydrates. While a page
  * streams, the server's copy can also wait in a hidden node beside the one React rendered, so this holds out for a single copy.
  */

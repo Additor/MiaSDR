@@ -6,7 +6,7 @@ import { ForbiddenError, NotFoundError, type Actor } from "@/shared/errors";
 import type { Job } from "@/platform/jobs/types";
 import { createTestOrg, describeDb, dropOrgs, testSql, uniqueKey, useTestEnv, type TestOrg } from "@/test-support/db";
 import { randomUUID } from "node:crypto";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 describeDb("failed AI jobs: requeue and sweep", () => {
   useTestEnv({ MAILBOX_PROVIDER: "fake" });

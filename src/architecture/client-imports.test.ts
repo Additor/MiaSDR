@@ -81,8 +81,7 @@ export function clientReach(entries: string[], reader: SourceReader): Record<str
 const RAW_FETCH: Record<string, string> = {
   "src/app/_lib/api-client.ts": "`callApi` itself.",
   "src/app/(app)/mia/_lib/read-turn.ts": "Mia's answer arrives as a stream of JSON lines, read as they come; `callApi` reads one JSON body.",
-  "src/app/(app)/crm/contacts/_components/contacts-bulk-bar.tsx": "Export selected downloads the CSV as a blob; `callApi` reads JSON.",
-  "src/app/(app)/tables/_components/table-workspace.tsx": "Export downloads the CSV as a blob; `callApi` reads JSON.",
+  "src/app/_lib/download-file.ts": "A download reads the answer as a blob; `callApi` reads JSON.",
 };
 
 describe("client imports", () => {
@@ -92,13 +91,13 @@ describe("client imports", () => {
       if (file.startsWith("src/app/api/")) continue;
       if (/\bfetch\(/.test(disk.read(file))) found[file] = RAW_FETCH[file] ?? "(not listed: call the API through callApi)";
     }
-    expect(found).toEqual(RAW_FETCH);
+    expect(found, "Use `callApi` from @/app/_lib/api-client: it reads the error shape and never throws. A listed file without a raw fetch leaves RAW_FETCH.").toEqual(RAW_FETCH);
   });
 
   it("loads from the server side only domain modules, leaf application modules and the listed modules", () => {
     const entries = ["src/app", "src/components"].flatMap((dir) => sourceFiles(path.join(ROOT, dir))).filter((file) => isClientEntry(disk.read(file)));
     expect(entries.length).toBeGreaterThan(100);
-    expect(clientReach(entries, disk)).toEqual({});
+    expect(clientReach(entries, disk), "This module would ship to the browser. Move what the screen needs to the context's domain/ (pure), or read it on the server and pass it as a prop.").toEqual({});
   }, 60_000);
 
   it("follows a helper, refuses an application module that loads a store and lets a type import pass", () => {

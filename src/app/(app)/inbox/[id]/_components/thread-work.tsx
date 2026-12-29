@@ -10,7 +10,7 @@ import { eventLabel } from "@/app/(app)/_components/event-labels";
 import { groupLabel } from "@/contexts/conversations/domain/reply-handling";
 import { personHref } from "@/app/(app)/_components/person/person-href";
 import { RecordDisclosure } from "@/app/(app)/_components/record/record-header";
-import { toJson } from "@/app/(app)/_components/serialize";
+import { toJson } from "@/shared/json";
 import { AfterReplyControls } from "./after-reply-controls";
 import { AiPicksHistory } from "./ai-picks-history";
 import { conversationAfterReply, conversationDetail } from "./thread-data";

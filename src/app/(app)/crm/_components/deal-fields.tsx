@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { DatePicker } from "@/components/shell/date-picker";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -9,24 +9,21 @@ import { CURRENCIES } from "@/contexts/deals/domain/money";
 import { callApi } from "@/app/_lib/api-client";
 import { memberItems } from "@/app/(app)/_components/member-select";
 import { NO_OWNER, stageChoices, type DealFieldValues, type DealMemberOption, type DealStageList } from "./deal-form";
+import { useLoad } from "@/app/_lib/use-load";
 
 /** The stages for a dialog: the `given` list, or one fetch the first time the dialog opens. */
 export function useDealStages(open: boolean, given?: DealStageList): { stages: DealStageList | null; error: string | null } {
   const [fetched, setFetched] = useState<DealStageList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const need = open && !given && !fetched;
-  useEffect(() => {
-    if (!need) return;
-    let live = true;
-    void callApi<DealStageList>("/api/deal-stages", "GET").then((result) => {
-      if (!live) return;
+  const readStages = useCallback(async () => {
+    const result = await callApi<DealStageList>("/api/deal-stages", "GET");
+    return () => {
       if (result.ok && result.data) setFetched(result.data);
       else setError(result.error ?? "Could not load the stages. Close the dialog and try again.");
-    });
-    return () => {
-      live = false;
     };
-  }, [need]);
+  }, []);
+  useLoad(readStages, { active: need });
   return { stages: given ?? fetched, error: given || fetched ? null : error };
 }
 

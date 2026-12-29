@@ -1,5 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { ValidationError } from "@/shared/errors";
+import { errorText } from "@/shared/error-text";
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -41,18 +42,18 @@ export function parseCsv(buffer: Buffer): ParsedCsv {
 
   let headers: string[] = [];
   try {
-    const records = parse(text, {
+    const records = parse<Record<string, string>>(text, {
       delimiter: detectDelimiter(text),
       columns: (first: string[]) => (headers = uniqueHeaders(first)),
       skip_empty_lines: true,
       relax_column_count: true,
       relax_quotes: true,
       trim: true,
-    }) as Array<Record<string, string>>;
+    });
     if (records.length === 0) throw new CsvError("The file has a header row but no leads.");
     return { headers, rows: records };
   } catch (error) {
     if (error instanceof CsvError) throw error;
-    throw new CsvError(`The file could not be read as CSV: ${error instanceof Error ? error.message : "unknown error"}`);
+    throw new CsvError(`The file could not be read as CSV: ${errorText(error)}`);
   }
 }

@@ -37,6 +37,7 @@ import { EnrollmentSelectionProvider, RemoveRowButton, SelectAllRows, SelectRow 
 import { LinkedInStepsEditor } from "./linkedin-steps-editor";
 import { SendingRules } from "./sending-rules";
 import { StartBlockers } from "./start-blockers";
+import { countOf } from "@/shared/format-number";
 
 // Same rule as the start check on the server: a [[bracketed]] starter placeholder left in a message body.
 const PLACEHOLDER = /\[\[[^\]]*\]\]/;
@@ -143,7 +144,7 @@ export async function LinkedInCampaignView({ id, query, tab, actor }: { id: stri
                   <EnrollmentListFilters base={base} query={query} counts={enrollments.counts} campaignStatus={campaign.status} />
                   {overCount > 0 && (
                     <p role="status" className="text-sm text-destructive">
-                      {overCount} lead{overCount === 1 ? "" : "s"} on this page {overCount === 1 ? "has" : "have"} an invitation note over {INVITE_NOTE_MAX} characters after merge fields. Starting is still allowed, and those invitations fail when they go out.
+                      {countOf(overCount, "lead")} on this page {overCount === 1 ? "has" : "have"} an invitation note over {INVITE_NOTE_MAX} characters after merge fields. Starting is still allowed, and those invitations fail when they go out.
                     </p>
                   )}
                   {enrollments.total === 0 ? (

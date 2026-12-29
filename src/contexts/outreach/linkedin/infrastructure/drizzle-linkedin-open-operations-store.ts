@@ -5,6 +5,7 @@ import { isLiveEnrollment } from "../../domain/enrollment-status";
 import type { LinkedInOpenOperationStore, LinkedInResolveClaim, LinkedInSettleClaim, OpenLinkedInOperation } from "../application/linkedin-ports";
 import { linkedinRules } from "../domain/linkedin";
 import { REPLY_CHECK_DAYS, type OpenOperationKind } from "../domain/linkedin-operations";
+import { DAY_MS } from "@/shared/utc-day";
 
 const o = linkedinOpenOperations;
 const q = linkedinSearchQueries;
@@ -119,7 +120,7 @@ async function replyCheckSubject(enrollmentId: string, account: { id: string; pr
 }
 
 /** A reply is anything the person wrote since this enrollment's outreach began. */
-export const replyCheckSince = (outreachStartedAt: Date | null, now: Date) => outreachStartedAt ?? new Date(now.getTime() - REPLY_CHECK_DAYS * 86_400_000);
+export const replyCheckSince = (outreachStartedAt: Date | null, now: Date) => outreachStartedAt ?? new Date(now.getTime() - REPLY_CHECK_DAYS * DAY_MS);
 
 async function searchSubject(searchId: string, account: { id: string; providerAccountId: string }) {
   const [row] = await db.select().from(q).where(eq(q.id, searchId));
@@ -138,6 +139,7 @@ async function searchSubject(searchId: string, account: { id: string; providerAc
     quotaLeft: 0,
     gapSeconds: linkedinRules(settings?.values ?? null).searchGapSeconds,
     account,
+    claimToken: row.claimToken,
     // A resume clears the lease, and a write with the wrong one changes nothing. The epoch never matches.
     leaseUntil: row.leaseUntil ?? new Date(0),
     live: row.status === "running",

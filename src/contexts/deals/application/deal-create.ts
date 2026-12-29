@@ -4,7 +4,9 @@ import { retryOnce, TRY_AGAIN } from "@/platform/db/errors";
 import { ConflictError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { defaultDealTitle, initialStagePosition } from "../domain/deal";
 import type { AddContactWithDealDeps, DealPerson, DealsDeps, StoppedCounts } from "./deal-ports";
-import { MAX_BULK_CONVERT_IDS, BULK_TIME_BUDGET_MS, isUuid, isAlreadyConverted, type CreateDealInput, type DealFields, parseDealFields, pickStage, personOf } from "./deal-input";
+import { MAX_BULK_CONVERT_IDS, BULK_TIME_BUDGET_MS, isAlreadyConverted, type CreateDealInput, type DealFields, parseDealFields, pickStage, personOf } from "./deal-input";
+import { errorText } from "@/shared/error-text";
+import { isUuid } from "@/shared/uuid";
 
 export interface CreateDealResult {
   dealId: string;
@@ -142,7 +144,7 @@ export async function createDealsFromLeads(
           : error instanceof ConflictError && error.details?.code === "try_again"
             ? "retryable"
             : "failed";
-      if (reason === "failed") console.error(`[deals] bulk create failed for person ${personId}: ${error instanceof Error ? error.message : String(error)}`);
+      if (reason === "failed") console.error(`[deals] bulk create failed for person ${personId}: ${errorText(error)}`);
       result.skipped.push({ personId, reason });
     }
   }

@@ -7,7 +7,7 @@ import { checkNoneInFlight, checkConversationOpen, checkReplyText, checkThreadWr
 import { buildDraftContext } from "./thread-context";
 import { toAttempt } from "./reply-attempt-ledger";
 import { toDraftRow, mailboxFor, blockedAddressesFor, knownCcsFor, ccContextFor, draftCanBecome, draftIn } from "./reply-store-shared";
-import { canMoveDraft, IN_FLIGHT_DRAFT_STATUSES, UNSENT_DRAFT_STATUSES, type DraftStatus } from "../domain/draft-status";
+import { canMoveDraft, IN_FLIGHT_DRAFT_STATUSES, UNSENT_DRAFT_STATUSES } from "../domain/draft-status";
 import { isDoNotContact, isSuppressed } from "@/contexts/people/infrastructure/reachability";
 
 type AiDraft = NewDraft & { feedback?: string | null };
@@ -124,12 +124,12 @@ export const replyDraftMethods: Pick<ReplyStore, "panel" | "draftContext" | "dra
       .select()
       .from(drafts)
       // A stale draft stays visible, flagged out of date, until a person regenerates or discards it or a newer draft replaces it.
-      .where(and(eq(drafts.threadId, threadId), sql`${drafts.status} <> 'discarded'`))
+      .where(and(eq(drafts.organizationId, organizationId), eq(drafts.threadId, threadId), sql`${drafts.status} <> 'discarded'`))
       .orderBy(desc(drafts.createdAt))
       .limit(1);
     let draft: PanelData["draft"] = null;
     if (draftRow) {
-      const [attempt] = await db.select().from(sendAttempts).where(eq(sendAttempts.draftId, draftRow.id)).orderBy(desc(sendAttempts.createdAt)).limit(1);
+      const [attempt] = await db.select().from(sendAttempts).where(and(eq(sendAttempts.organizationId, organizationId), eq(sendAttempts.draftId, draftRow.id))).orderBy(desc(sendAttempts.createdAt)).limit(1);
       const [token] = draftRow.writtenViaTokenId
         ? await db.select({ name: mcpTokens.name }).from(mcpTokens).where(and(eq(mcpTokens.id, draftRow.writtenViaTokenId), eq(mcpTokens.organizationId, organizationId)))
         : [];
@@ -145,7 +145,7 @@ export const replyDraftMethods: Pick<ReplyStore, "panel" | "draftContext" | "dra
     const [newest] = await db
       .select({ subject: messages.subject })
       .from(messages)
-      .where(and(eq(messages.threadId, threadId), sql`${messages.subject} is not null`))
+      .where(and(eq(messages.organizationId, organizationId), eq(messages.threadId, threadId), sql`${messages.subject} is not null`))
       .orderBy(desc(messages.sentAt))
       .limit(1);
 
@@ -229,11 +229,11 @@ export const replyDraftMethods: Pick<ReplyStore, "panel" | "draftContext" | "dra
       if (channel === "email" && (await isSuppressed(tx, input.organizationId, head.email))) throw new ConflictError("This address is on the suppression list. A reply cannot be written.");
       if (await isDoNotContact(tx, input.organizationId, head.personId)) throw new ConflictError("This person is marked do not contact. A reply cannot be written.");
 
-      // The send rule's unit: the conversation. A reply in flight on another conversation of the conversation leaves this one free.
+      // The send rule's unit: the thread. A reply in flight on another thread of the conversation leaves this one free.
       const [inFlight] = await tx
         .select({ id: drafts.id, status: drafts.status })
         .from(drafts)
-        .where(and(eq(drafts.threadId, input.threadId), draftIn(IN_FLIGHT_DRAFT_STATUSES)))
+        .where(and(eq(drafts.organizationId, input.organizationId), eq(drafts.threadId, input.threadId), draftIn(IN_FLIGHT_DRAFT_STATUSES)))
         .limit(1);
       checkNoneInFlight(inFlight, null, channel);
 
@@ -309,7 +309,7 @@ export const replyDraftMethods: Pick<ReplyStore, "panel" | "draftContext" | "dra
           error: null,
           writtenViaTokenId: input.writtenViaTokenId,
         })
-        .where(eq(drafts.id, draftId))
+        .where(and(eq(drafts.organizationId, organizationId), eq(drafts.id, draftId)))
         .returning();
       return toDraftRow(updated);
     });
@@ -324,11 +324,11 @@ export const replyDraftMethods: Pick<ReplyStore, "panel" | "draftContext" | "dra
         .where(and(eq(drafts.id, draftId), eq(drafts.organizationId, organizationId)))
         .for("update", { of: drafts });
       if (!row) throw new NotFoundError("Draft not found");
-      if (!canMoveDraft(row.status as DraftStatus, "discarded")) {
+      if (!canMoveDraft(row.status, "discarded")) {
         throw new ConflictError(`A draft that is ${row.status.replace(/_/g, " ")} cannot be discarded.`);
       }
       if (expectedRevision !== undefined && row.revision !== expectedRevision) throw new ConflictError("The draft changed since you opened it. Reload and review it again.");
-      await tx.update(drafts).set({ status: "discarded" }).where(and(eq(drafts.id, draftId), draftCanBecome("discarded")));
+      await tx.update(drafts).set({ status: "discarded" }).where(and(eq(drafts.organizationId, organizationId), eq(drafts.id, draftId), draftCanBecome("discarded")));
       await tx.insert(events).values({ organizationId, personId: row.personId, conversationId: row.conversationId, eventType: "draft.discarded", actorType: "human", actorUserId, meta: { draftId, ...viaMeta(via) } });
     });
   },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LinkedInGatewayError } from "../../../../application/linkedin-ports";
-import { normalizeDsn, parseDsn } from "../unipile-dsn";
+import { parseDsn } from "../unipile-dsn";
 import { UnipileGateway, classifyHttpError } from "../unipile-gateway";
 
 interface Call {
@@ -130,7 +130,7 @@ describe("UnipileGateway requests", () => {
     await expect(gateway.verify()).rejects.toBeInstanceOf(LinkedInGatewayError);
   });
 
-  it("uses the scheme parseDsn decided, and agrees with normalizeDsn on odd forms", async () => {
+  it("uses the scheme parseDsn decided, on odd forms too", async () => {
     const seen: string[] = [];
     const impl = async (input: RequestInfo | URL) => {
       seen.push(String(input));
@@ -151,7 +151,6 @@ describe("UnipileGateway requests", () => {
     ];
     for (const [input, expected] of table) {
       const parsed = parseDsn(input, policy);
-      expect(normalizeDsn(input, policy)).toBe(parsed?.host ?? null);
       if (expected === null) {
         expect(parsed).toBeNull();
         continue;

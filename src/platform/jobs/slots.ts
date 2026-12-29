@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import { heldSince, NEW_CLAIM_TOKEN } from "@/platform/db/claim";
 import { db } from "@/platform/db/client";
 import { jobRuns } from "./schema";
 
@@ -11,15 +12,15 @@ import { jobRuns } from "./schema";
  *   slot succeeded.
  * - A crashed owner leaves `running` with an expired lease, so the next caller
  *   takes it over. A failed slot is retaken after its retry delay.
- * - The claim is fenced by `startedAt`: a late `finishSlot` or `extendSlot`
- *   from a displaced owner changes nothing.
+ * - The claim is fenced by its token: a late `finishSlot` from a displaced
+ *   owner changes nothing.
  */
 export interface SlotClaim {
   id: string;
   job: string;
   slotKey: string;
   organizationId: string | null;
-  /** The claim's fence. */
+  claimToken: string;
   startedAt: Date;
 }
 
@@ -38,31 +39,21 @@ export async function claimSlot(job: string, slotKey: string, options: ClaimSlot
   const leaseUntil = new Date(now.getTime() + (options.leaseMs ?? DEFAULT_SLOT_LEASE_MS));
   const [row] = await db
     .insert(jobRuns)
-    .values({ organizationId, job, slot: slotKey, status: "running", leaseUntil, startedAt: now })
+    .values({ organizationId, job, slot: slotKey, status: "running", leaseUntil, claimToken: NEW_CLAIM_TOKEN, startedAt: now })
     .onConflictDoUpdate({
       target: [jobRuns.job, jobRuns.slot, jobRuns.organizationId],
-      set: { status: "running", leaseUntil, startedAt: now, finishedAt: null, error: null },
+      set: { status: "running", leaseUntil, claimToken: NEW_CLAIM_TOKEN, startedAt: now, finishedAt: null, error: null },
       setWhere: and(
         sql`${jobRuns.status} <> 'succeeded'`,
         sql`(${jobRuns.leaseUntil} is null or ${jobRuns.leaseUntil} <= ${now.toISOString()}::timestamptz)`,
       ),
     })
-    .returning({ id: jobRuns.id });
-  return row ? { id: row.id, job, slotKey, organizationId, startedAt: now } : null;
+    .returning({ id: jobRuns.id, claimToken: sql<string>`${jobRuns.claimToken}` });
+  return row ? { id: row.id, job, slotKey, organizationId, claimToken: row.claimToken, startedAt: now } : null;
 }
 
 const fence = (claim: SlotClaim) =>
-  and(eq(jobRuns.id, claim.id), eq(jobRuns.status, "running"), eq(jobRuns.startedAt, claim.startedAt));
-
-/** Extend the lease of a long run. False means the claim was lost. */
-export async function extendSlot(claim: SlotClaim, leaseMs: number, now: Date = new Date()): Promise<boolean> {
-  const rows = await db
-    .update(jobRuns)
-    .set({ leaseUntil: new Date(now.getTime() + leaseMs) })
-    .where(fence(claim))
-    .returning({ id: jobRuns.id });
-  return rows.length === 1;
-}
+  and(eq(jobRuns.id, claim.id), eq(jobRuns.status, "running"), heldSince("job_runs", claim, "started_at", claim.startedAt));
 
 export type SlotOutcome =
   | { status: "succeeded" }
@@ -76,6 +67,7 @@ export async function finishSlot(claim: SlotClaim, outcome: SlotOutcome, now: Da
     .update(jobRuns)
     .set({
       status: outcome.status,
+      claimToken: null,
       finishedAt: now,
       error: ok ? null : outcome.error.slice(0, 2000),
       leaseUntil: ok ? null : new Date(now.getTime() + (outcome.retryAfterMs ?? DEFAULT_SLOT_LEASE_MS)),

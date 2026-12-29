@@ -17,6 +17,7 @@ import { DEFAULT_REPLY_TYPES } from "../../domain/default-reply-types";
 import { replyAskedToStopSql } from "../../stopping/infrastructure/stop-requested-sql";
 import { doNotContactSql, suppressedSql } from "@/contexts/people/infrastructure/reachability";
 import { organizationTimeZone } from "@/contexts/tenancy/infrastructure/drizzle-organization-store";
+import { countOf } from "@/shared/format-number";
 
 const toStepView = (r: typeof followUpSteps.$inferSelect): StepView => ({
   id: r.id,
@@ -170,7 +171,7 @@ export const drizzleAfterReplyStore: AfterReplyStore = {
           .where(and(eq(followUpRuns.flowId, flow.id), eq(followUpRuns.organizationId, input.organizationId), inArray(followUpRuns.status, [...ACTIVE_RUN_STATUSES])))
           .orderBy(asc(followUpRuns.createdAt));
         if (runs.length > 0 && !input.confirmStopRuns) {
-          throw new ConflictError(`${runs.length} follow-up${runs.length === 1 ? "" : "s"} in progress will stop. Confirm to switch off.`, { code: "runs_in_progress", count: runs.length });
+          throw new ConflictError(`${countOf(runs.length, "follow-up")} in progress will stop. Confirm to switch off.`, { code: "runs_in_progress", count: runs.length });
         }
         if (flow.status !== "archived") await tx.update(followUpFlows).set({ status: "archived", updatedAt: input.now }).where(eq(followUpFlows.id, flow.id));
         let stopped = 0;
@@ -489,7 +490,7 @@ export const drizzleRunStore: RunStore = {
           hasPublished: sql<boolean>`exists (${db
             .select({ one: sql`1` })
             .from(followUpVersions)
-            .where(and(eq(followUpVersions.flowId, followUpFlows.id), eq(followUpVersions.status, "published")))})`,
+            .where(and(eq(followUpVersions.organizationId, organizationId), eq(followUpVersions.flowId, followUpFlows.id), eq(followUpVersions.status, "published")))})`,
         })
         .from(followUpFlows)
         .where(flowOf(organizationId, campaign.id));
@@ -540,7 +541,7 @@ export const drizzleRunStore: RunStore = {
                   .from(followUpStepRuns)
                   .where(and(eq(followUpStepRuns.followUpRunId, run.id), isNotNull(followUpStepRuns.draftId), inArray(followUpStepRuns.status, ["drafting", "awaiting_review", "failed"]))),
               ),
-              and(sql`${drafts.request}->>'followUpRunId' = ${run.id}`, notExists(tx.select({ one: sql`1` }).from(followUpStepRuns).where(eq(followUpStepRuns.draftId, drafts.id)))),
+              and(sql`${drafts.request}->>'followUpRunId' = ${run.id}`, notExists(tx.select({ one: sql`1` }).from(followUpStepRuns).where(and(eq(followUpStepRuns.organizationId, event.organizationId), eq(followUpStepRuns.draftId, drafts.id))))),
             ),
           ),
         );

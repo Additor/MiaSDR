@@ -22,31 +22,29 @@ const UI = path.join(ROOT, "src/components/ui");
 const PLACEMENT_PROPS = new Set(["side", "align", "sideOffset", "alignOffset", "collisionPadding", "collisionAvoidance", "alignItemWithTrigger"]);
 const FROM_POPUP_TS = /popupPositioner\(|\b[A-Z_]+_POSITIONER\b/;
 
-describe("popup placement", () => {
-  it("the primitives' types accept only the two moves", () => {
-    // tsc does the checking: the lines exist for `satisfies`, and nothing runs.
-    void [
-      // @ts-expect-error A popup opens under its trigger or, at the bottom edge, above it.
-      { side: "left" } satisfies ComponentProps<typeof SelectContent>,
-      // @ts-expect-error A popup lines up with the start or the end of its trigger.
-      { align: "center" } satisfies ComponentProps<typeof DropdownMenuContent>,
-      // @ts-expect-error The offsets and the edge padding come from popup.ts.
-      { sideOffset: 12 } satisfies ComponentProps<typeof PopoverContent>,
-      // @ts-expect-error The offsets and the edge padding come from popup.ts.
-      { collisionPadding: 0 } satisfies ComponentProps<typeof ComboboxContent>,
-      // @ts-expect-error A Select list never lays itself over its trigger.
-      { alignItemWithTrigger: true } satisfies ComponentProps<typeof SelectContent>,
-      // @ts-expect-error A submenu opens to the right of its item.
-      { side: "left" } satisfies ComponentProps<typeof DropdownMenuSubContent>,
-      // @ts-expect-error A tooltip opens above its trigger, or beside it in the collapsed sidebar.
-      { side: "bottom" } satisfies ComponentProps<typeof TooltipContent>,
-      { align: "end" } satisfies ComponentProps<typeof DropdownMenuContent>,
-      { side: "top" } satisfies ComponentProps<typeof DropdownMenuContent>,
-      { tip: true } satisfies ComponentProps<typeof PopoverContent>,
-      { beside: true } satisfies ComponentProps<typeof TooltipContent>,
-    ];
-  });
+// tsc does the checking: the lines exist for `satisfies`, and nothing reads them.
+void [
+  // @ts-expect-error A popup opens under its trigger or, at the bottom edge, above it.
+  { side: "left" } satisfies ComponentProps<typeof SelectContent>,
+  // @ts-expect-error A popup lines up with the start or the end of its trigger.
+  { align: "center" } satisfies ComponentProps<typeof DropdownMenuContent>,
+  // @ts-expect-error The offsets and the edge padding come from popup.ts.
+  { sideOffset: 12 } satisfies ComponentProps<typeof PopoverContent>,
+  // @ts-expect-error The offsets and the edge padding come from popup.ts.
+  { collisionPadding: 0 } satisfies ComponentProps<typeof ComboboxContent>,
+  // @ts-expect-error A Select list never lays itself over its trigger.
+  { alignItemWithTrigger: true } satisfies ComponentProps<typeof SelectContent>,
+  // @ts-expect-error A submenu opens to the right of its item.
+  { side: "left" } satisfies ComponentProps<typeof DropdownMenuSubContent>,
+  // @ts-expect-error A tooltip opens above its trigger, or beside it in the collapsed sidebar.
+  { side: "bottom" } satisfies ComponentProps<typeof TooltipContent>,
+  { align: "end" } satisfies ComponentProps<typeof DropdownMenuContent>,
+  { side: "top" } satisfies ComponentProps<typeof DropdownMenuContent>,
+  { tip: true } satisfies ComponentProps<typeof PopoverContent>,
+  { beside: true } satisfies ComponentProps<typeof TooltipContent>,
+];
 
+describe("popup placement", () => {
   it("every positioner in the UI kit takes its placement from popup.ts", () => {
     const findings: string[] = [];
     let positioners = 0;
@@ -67,6 +65,6 @@ describe("popup placement", () => {
       });
     }
     expect(positioners).toBeGreaterThan(0);
-    expect(findings).toEqual([]);
+    expect(findings, "Spread the placement from src/components/ui/popup.ts and set none here (Popups in DESIGN.md).").toEqual([]);
   });
 });

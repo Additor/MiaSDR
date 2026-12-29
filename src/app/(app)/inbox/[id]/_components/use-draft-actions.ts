@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { orThrow, runApiAction, type ActionResult } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
-import { newIdempotencyKey } from "@/app/(app)/crm/_components/deal-effects";
 import { sendKeyAfter } from "../_lib/reply-panel";
+import { randomId } from "@/app/_lib/random-id";
 
 /** What a reply card is doing, for the one label that says so. The card's actions share one busy key, since each changes its one open draft. */
 export type ReplyWork = "send" | "save" | "draft" | "regen" | "resolve";
@@ -22,7 +22,7 @@ export function useSendKey(draftState: string) {
     key.current = "";
   }, [draftState]);
   return {
-    take: () => (key.current ||= newIdempotencyKey()),
+    take: () => (key.current ||= randomId()),
     settle: (result: Parameters<typeof sendKeyAfter>[1]) => {
       key.current = sendKeyAfter(key.current, result);
       return key.current !== "";

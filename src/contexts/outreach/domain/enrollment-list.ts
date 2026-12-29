@@ -2,7 +2,7 @@
  * Status filters, page sizes and URL parameters of the campaign lead tables (email and LinkedIn). The filters use the lead
  * status vocabulary scoped to the campaign (`campaign-lead-status.ts`), plus All and Removed.
  */
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { campaignLeadState } from "./campaign-lead-status";
 import { LEAD_STATE_LABELS, type LeadState } from "./lead-status";
 import { STOPPED_ENROLLMENT_STATUSES, type EnrollmentStatus } from "./enrollment-status";
@@ -45,15 +45,6 @@ export const enrollmentTabOf = (value: string | undefined): EnrollmentTab | null
   value === undefined ? null : (ENROLLMENT_TABS.find((t) => t === value) ?? LEGACY_TABS[value] ?? null);
 
 const isStateTab = (tab: EnrollmentTab): tab is StateTab => tab !== "all" && tab !== "removed";
-
-/**
- * The filter an enrollment sits under in a campaign with this status, or null for a status the schema does not know.
- * Without a campaign status it answers by enrollment status alone (`pending` reads as Queued, `active` as In sequence).
- */
-export function tabOfStatus(status: string, campaignStatus = "active"): Exclude<EnrollmentTab, "all"> | null {
-  if (status === "removed") return "removed";
-  return campaignLeadState(status, campaignStatus) as StateTab | null;
-}
 
 /**
  * Statuses a filter selects. With the campaign status, a filter that cannot apply selects nothing (Paused in an active
@@ -114,15 +105,13 @@ export interface EnrollmentListQuery {
   pageSize: number;
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
 /** Reads `tab`, `q`, `size` and `page` from URL parameters. Older filter values map to their successor; anything unknown falls back to the default. */
 export function parseEnrollmentListQuery(params: Record<string, string | string[] | undefined>): EnrollmentListQuery {
-  const tab = enrollmentTabOf(first(params.tab)) ?? "all";
-  const size = Number(first(params.size));
+  const tab = enrollmentTabOf(firstParam(params.tab)) ?? "all";
+  const size = Number(firstParam(params.size));
   const pageSize = ENROLLMENT_PAGE_SIZES.find((s) => s === size) ?? DEFAULT_ENROLLMENT_PAGE_SIZE;
-  const page = parsePageParam(first(params.page));
-  const search = (first(params.q) ?? "").trim().slice(0, MAX_ENROLLMENT_SEARCH);
+  const page = parsePageParam(firstParam(params.page));
+  const search = (firstParam(params.q) ?? "").trim().slice(0, MAX_ENROLLMENT_SEARCH);
   return { tab, search, page, pageSize };
 }
 

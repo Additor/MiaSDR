@@ -284,9 +284,9 @@ describeDb("lead management", () => {
       await person(o, "a1@keep.com");
       for (let i = 0; i < 3; i += 1) await person(o, `x${i}@gone.com`);
       await expect(uc.deleteLeads(deps, actor, { filter: { query: "gone.com" }, confirmCount: 2 })).rejects.toBeInstanceOf(ConflictError);
-      expect(await uc.countLeads(deps, actor, { query: "gone.com" })).toBe(3);
+      expect(await deps.leads.count(actor.organizationId, { query: "gone.com" })).toBe(3);
       expect(await uc.deleteLeads(deps, actor, { filter: { query: "gone.com" }, confirmCount: 3 })).toEqual({ deleted: 3, blocked: [] });
-      expect(await uc.countLeads(deps, actor, {})).toBe(1);
+      expect(await deps.leads.count(actor.organizationId, {})).toBe(1);
     });
 
     it("rejects an empty selection and an oversized one", async () => {

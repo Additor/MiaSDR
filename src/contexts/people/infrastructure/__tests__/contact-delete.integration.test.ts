@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { ConflictError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import type { ContactDeleteDeps, ContactDeletePreview } from "../../application/contact-delete";
 import { describeDb, dropOrgs, insertFollowUpFlow, testSql, useTestEnv } from "@/test-support/db";
+import { purgeSwitchIsOn } from "@/test-support/purge-switch";
 
 /**
  * Contact delete ("Contacts and Companies CRUD" in docs/decisions.md): the use case over the composition root's real wiring of
@@ -17,7 +18,6 @@ describeDb("contact delete", () => {
   const sql = testSql({ max: 4 });
   let app: typeof import("../../application/contact-delete");
   let deps: ContactDeleteDeps;
-  let purgeSwitchIsOn: typeof import("@/contexts/conversations/infrastructure/person-purge").purgeSwitchIsOn;
   let deals: typeof import("@/contexts/deals/application/deals");
   let dealsDeps: typeof import("@/composition/deals").dealsDeps;
   const orgs: string[] = [];
@@ -26,7 +26,6 @@ describeDb("contact delete", () => {
   beforeAll(async () => {
     app = await import("../../application/contact-delete");
     deps = (await import("@/composition/person-lifecycle")).contactDeleteDeps;
-    purgeSwitchIsOn = (await import("@/contexts/conversations/infrastructure/person-purge")).purgeSwitchIsOn;
     deals = await import("@/contexts/deals/application/deals");
     dealsDeps = (await import("@/composition/deals")).dealsDeps;
   });

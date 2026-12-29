@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, type DbHandle } from "@/platform/db/client";
 import { drafts, linkedinAccounts, sendAttempts, sends } from "@/platform/db/schema";
+import { COUNTED_SEND_STATUSES } from "../../domain/counted-sends";
 import { SEND_COUNTED } from "../../domain/send-status";
 
 /*
@@ -32,8 +33,7 @@ export async function countMessagesToday(account: { id: string; providerAccountI
       and(
         eq(drafts.channel, "linkedin"),
         inArray(sendAttempts.accountRef, [account.providerAccountId, account.id]),
-        // ATTEMPT_COUNTED of conversations' send-attempt-status: outreach sits below conversations and cannot import it.
-        inArray(sendAttempts.status, ["sending", "sent", "delivery_uncertain", "reconciled"]),
+        inArray(sendAttempts.status, [...COUNTED_SEND_STATUSES]),
         sql`${sendAttempts.createdAt} >= ${dayStart}::timestamptz`,
       ),
     );

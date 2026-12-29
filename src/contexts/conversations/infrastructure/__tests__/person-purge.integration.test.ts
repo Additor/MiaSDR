@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Actor } from "@/shared/errors";
 import { describeDb, dropOrgs, insertFollowUpFlow, TEST_DATABASE_URL, testSql, uniqueKey, useTestEnv } from "@/test-support/db";
+import { purgeSwitchIsOn } from "@/test-support/purge-switch";
 
 /**
  * The conversations side of a contact delete ("Contacts and Companies CRUD" in docs/decisions.md): the delete locks,
@@ -192,7 +193,7 @@ describeDb("contact delete: conversations locks, counts, blockers and purge", ()
     const result = await db.transaction(async (tx) => {
       await handling.lockPersonForDelete(tx, o.org, target.person);
       const purged = await purge.purgePersonHandling(tx, o.org, target.person);
-      expect(await purge.purgeSwitchIsOn(tx)).toBe(false);
+      expect(await purgeSwitchIsOn(tx)).toBe(false);
       // People's step: the do not contact row, then the people row. Notes, tasks and ccs go with it; nothing of this context refuses it now.
       await tx.execute(dsql`delete from contact_policies where person_id = ${target.person}`);
       await tx.execute(dsql`delete from people where id = ${target.person}`);

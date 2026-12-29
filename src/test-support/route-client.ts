@@ -270,10 +270,10 @@ export async function createWorld(databaseUrl: string): Promise<World> {
 
 // ---- Generic row factory ----------------------------------------------------------------------------------------
 
-/** Column values the schema's CHECK constraints or business rules need. Keyed by table. Filled where a table cannot be seeded blind. */
 /** Why the last seed of a table failed. For diagnosing a table that needs an override. */
 export const seedErrors: Record<string, string> = {};
 
+/** Column values the schema's CHECK constraints or business rules need. Keyed by table. Filled where a table cannot be seeded blind. */
 export const SEED_OVERRIDES: Record<string, Record<string, unknown>> = {
   follow_up_steps: { position: 1, step_type: "reply", delay_minutes: 0 },
   ai_jobs: { kind: "classification", entity_type: "message" },
@@ -306,7 +306,7 @@ const ROW_HOOKS: Record<string, { before?: (sql: postgres.Sql, values: Record<st
       tx`insert into knowledge_document_versions (organization_id, document_id, version, content) values (${row.organization_id as string}, ${row.id as string}, ${row.latest_version as number}, 'seeded')`,
   },
   // The classification validator wants the message to belong to the classification's conversation. The foreign key walk
-  // seeds an unrelated conversation, so point conversation_id at the conversation of the seeded message's conversation.
+  // seeds an unrelated conversation, so point conversation_id at the conversation of the seeded message's thread.
   // Positions are unique per organization (checked at commit), so each seeded stage goes after the last one.
   deal_stages: {
     before: async (sql, values) => {

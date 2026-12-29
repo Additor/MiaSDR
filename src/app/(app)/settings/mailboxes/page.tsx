@@ -13,6 +13,7 @@ import { timeZoneOptions } from "../time-zone-options";
 import { MailboxList } from "./mailbox-list";
 import { SenderDnsFallback, SenderDnsSection } from "./sender-dns-section";
 import { SendingRulesForm } from "./sending-rules-form";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Mailboxes" };
 
@@ -38,7 +39,7 @@ async function Mailboxes() {
   const canManage = isOwnerOrAdmin(ctx.role);
   return (
     <MailboxList
-      mailboxes={JSON.parse(JSON.stringify(mailboxes))}
+      mailboxes={toJson(mailboxes)}
       canManage={canManage}
       takeoverAfterHours={rules.takeoverAfterHours}
       allowedDomains={policy.allowedDomains}

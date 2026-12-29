@@ -1,8 +1,9 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbHandle, type DbTx } from "@/platform/db/client";
 import { contactPolicies, people, suppressionList } from "@/platform/db/schema";
-import { rowsOf } from "@/platform/db/sql-values";
+import { rowsOf, sqlName, sqlValues } from "@/platform/db/sql-values";
 import { DELETED_WHILE_MARKED_NOTE, reachability, SUPPRESSION_REASONS, suppressionBlocks, suppressionKey, suppressionReasonsBlocking, type ReachChannel, type Reachability, type ReadReachability, type SuppressionReason } from "../domain/reachability";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /*
  * Reachability. The people context owns `contact_policies` and `suppression_list` and is their one writer. The contexts
@@ -10,33 +11,26 @@ import { DELETED_WHILE_MARKED_NOTE, reachability, SUPPRESSION_REASONS, suppressi
  * runs the follow-through: enrollments, runs and drafts.
  */
 
-const ALIAS = /^[a-z_][a-z0-9_]*$/;
-const aliasOf = (person: string): string => {
-  if (!ALIAS.test(person)) throw new Error(`Not a table alias: ${person}`);
-  return person;
-};
-
 /**
  * SQL that is true when the `people` row named `person` in the enclosing query (its alias, or `people`) is marked do not
  * contact. Every list, queue and run check that asks reads it here.
  */
 export const doNotContactSql = (person: string): SQL => {
-  const p = aliasOf(person);
-  return sql.raw(`exists (select 1 from contact_policies reach_cp where reach_cp.person_id = ${p}.id and reach_cp.organization_id = ${p}.organization_id and reach_cp.do_not_contact)`);
+  const p = sqlName(person);
+  return sql`exists (select 1 from contact_policies reach_cp where reach_cp.person_id = ${p}.id and reach_cp.organization_id = ${p}.organization_id and reach_cp.do_not_contact)`;
 };
 
 /** SQL that is true when the address of the `people` row named `person` sits on its organization's suppression list. */
 export const suppressedSql = (person: string): SQL => {
-  const p = aliasOf(person);
-  return sql.raw(`exists (select 1 from suppression_list reach_sl where reach_sl.organization_id = ${p}.organization_id and reach_sl.email = lower(${p}.email))`);
+  const p = sqlName(person);
+  return sql`exists (select 1 from suppression_list reach_sl where reach_sl.organization_id = ${p}.organization_id and reach_sl.email = lower(${p}.email))`;
 };
 
 /** `suppressedSql` for one channel: true when the address's suppression reason blocks that channel (`suppressionBlocks`). */
 export const suppressionBlocksSql = (person: string, channel: ReachChannel): SQL => {
   if (channel === "email") return suppressedSql(person);
-  const p = aliasOf(person);
-  const reasons = suppressionReasonsBlocking(channel).map((reason) => `'${reason}'`).join(", ");
-  return sql.raw(`exists (select 1 from suppression_list reach_sl where reach_sl.organization_id = ${p}.organization_id and reach_sl.email = lower(${p}.email) and reach_sl.reason in (${reasons}))`);
+  const p = sqlName(person);
+  return sql`exists (select 1 from suppression_list reach_sl where reach_sl.organization_id = ${p}.organization_id and reach_sl.email = lower(${p}.email) and reach_sl.reason in ${sqlValues(suppressionReasonsBlocking(channel))})`;
 };
 
 /** Whether the person is marked do not contact. The send guards ask it right before a provider call. */
@@ -95,7 +89,7 @@ export const readReachability: ReadReachability = async (organizationId, personI
  * by hand must also close LinkedIn. Returns the stored form of the address and whether this call added a row.
  */
 export async function suppressAddressTx(
-  tx: DbHandle,
+  tx: DbTx,
   input: { organizationId: string; email: string; reason: SuppressionReason; note?: string | null; addedInSettings?: boolean },
 ): Promise<{ email: string; added: boolean }> {
   const email = suppressionKey(input.email);
@@ -138,7 +132,7 @@ export async function isSuppressed(handle: DbHandle, organizationId: string, ema
  * later import of the same address stays unreachable. An existing suppression row stays as it is. The caller holds the
  * people's `contact_policies` rows or deletes them in the same transaction.
  */
-export async function suppressDoNotContactAddressesTx(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<void> {
+export async function suppressDoNotContactAddressesTx(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<void> {
   if (personIds.length === 0) return;
   const ids = sql.join(personIds.map((id) => sql`${id}::uuid`), sql`, `);
   await tx.execute(sql`
@@ -152,7 +146,7 @@ export async function suppressDoNotContactAddressesTx(tx: DbHandle, organization
 }
 
 /** A person's `contact_policies` row `FOR UPDATE`. A person without a row is not marked. */
-export async function lockDoNotContactTx(tx: DbHandle, organizationId: string, personId: string): Promise<{ doNotContact: boolean }> {
+export async function lockDoNotContactTx(tx: DbTx, organizationId: string, personId: string): Promise<{ doNotContact: boolean }> {
   const [row] = await tx
     .select({ doNotContact: contactPolicies.doNotContact })
     .from(contactPolicies)
@@ -166,10 +160,10 @@ export async function lockDoNotContactTx(tx: DbHandle, organizationId: string, p
  * person run one at a time, then writes the policy row. Returns the policy before the call and whether the call changed it.
  */
 export async function writeDoNotContactTx(
-  tx: DbHandle,
+  tx: DbTx,
   input: { organizationId: string; personId: string; enabled: boolean; reason: string | null; now: Date },
 ): Promise<{ changed: boolean; previous: { doNotContact: boolean; reason: string | null } | null }> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`dnc:${input.personId}`}, 0))`);
+  await advisoryLockTx(tx, lockKeys.doNotContact(input.personId));
   const [previous = null] = await tx
     .select({ doNotContact: contactPolicies.doNotContact, reason: contactPolicies.reason })
     .from(contactPolicies)
@@ -179,7 +173,7 @@ export async function writeDoNotContactTx(
     await tx
       .update(contactPolicies)
       .set({ doNotContact: false, clearedAt: input.now, reason: input.reason, updatedAt: input.now })
-      .where(eq(contactPolicies.personId, input.personId));
+      .where(and(eq(contactPolicies.organizationId, input.organizationId), eq(contactPolicies.personId, input.personId)));
     return { changed: true, previous };
   }
   await tx
@@ -190,7 +184,7 @@ export async function writeDoNotContactTx(
 }
 
 /** Deletes the people's `contact_policies` rows, before the people rows go. */
-export async function deleteDoNotContactTx(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<void> {
+export async function deleteDoNotContactTx(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<void> {
   if (personIds.length === 0) return;
   await tx.delete(contactPolicies).where(and(eq(contactPolicies.organizationId, organizationId), inArray(contactPolicies.personId, [...personIds])));
 }
@@ -199,7 +193,7 @@ export async function deleteDoNotContactTx(tx: DbHandle, organizationId: string,
  * The people among `ids` marked do not contact or on the suppression list. With `lock`, holds their do not contact rows
  * first and reads after: a mark on an existing row commits before this reads it, or waits for the caller to finish.
  */
-export async function peopleMarkedTx(tx: DbHandle, organizationId: string, ids: readonly string[], options: { lock: boolean }): Promise<string[]> {
+export async function peopleMarkedTx(tx: DbTx, organizationId: string, ids: readonly string[], options: { lock: boolean }): Promise<string[]> {
   if (ids.length === 0) return [];
   if (options.lock) {
     await tx.select({ id: contactPolicies.personId }).from(contactPolicies).where(and(eq(contactPolicies.organizationId, organizationId), inArray(contactPolicies.personId, [...ids]))).orderBy(contactPolicies.personId).for("update");

@@ -71,7 +71,7 @@ describe("route inventory", () => {
       }
       for (const p of params) if (!covered.has(p)) problems.push(`${key}: path param [${p}] has no id spec`);
     }
-    expect(problems).toEqual([]);
+    expect(problems, "Describe the route in route-matrix-spec.ts: its methods, who may call it and an id of each organization for every path parameter.").toEqual([]);
   });
 
   it("matches the exports the modules really have", async () => {
@@ -81,7 +81,7 @@ describe("route inventory", () => {
       const declared = [...declaredMethods(file)].sort();
       if (exported.join() !== declared.join()) problems.push(`${file}: source says ${declared.join()}, module exports ${exported.join()}`);
     }
-    expect(problems).toEqual([]);
+    expect(problems, "Export each handler as `export const GET = …` or `export async function GET`, so the scan of the source sees it.").toEqual([]);
   }, 60_000);
 });
 
@@ -268,7 +268,7 @@ describeDb("route matrix", () => {
       const foreign = await callRoute(file, "PATCH", { params: await idsOf(key, world.orgB.id), json: {}, as: world.admin });
       if (foreign.status !== 404) problems.push(`${key} other organization's row: ${describeStatus(foreign)}`);
     }
-    expect(problems).toEqual([]);
+    expect(problems, "A row of another organization answers 404. Filter the update by the organization id, and throw NotFoundError when no row changed.").toEqual([]);
   });
 
   it("file routes answer the file their callback returns, not that Response serialized as JSON", async () => {
@@ -287,7 +287,7 @@ describeDb("route matrix", () => {
         problems.push(`${method} ${file}: ${describeStatus(result)} content-type=${type}`);
       }
     }
-    expect(problems).toEqual([]);
+    expect(problems, "A CSV route answers 200 with `text/csv` and an attachment name ending in .csv.").toEqual([]);
   });
 
   it("list and read endpoints show nothing of the other organization", async () => {
@@ -302,7 +302,7 @@ describeDb("route matrix", () => {
       if (result.status >= 500) leaks.push(`GET ${key}: ${describeStatus(result)}`);
       for (const marker of markers) if (marker && result.text.includes(marker)) leaks.push(`GET ${key} shows ${marker}`);
     }
-    expect(leaks).toEqual([]);
+    expect(leaks, "The answer shows a row of another organization. Filter the read behind this route by `actor.organizationId`.").toEqual([]);
   });
 
   it("requests for the other organization's ids left its rows unchanged", async () => {
@@ -314,7 +314,7 @@ describeDb("route matrix", () => {
       if (!after) changed.push(`${table} ${String(before.id)} is gone`);
       else if (JSON.stringify(after) !== JSON.stringify(before)) changed.push(`${table} ${String(before.id)} was modified`);
     }
-    expect(changed).toEqual([]);
+    expect(changed, "A request changed a row of another organization. Filter the write behind the route by `actor.organizationId`.").toEqual([]);
   });
 
   it("linkedin/webhooks/setup is a POST: member 403, admin 200 with no-store and one audit row, GET answers 405 and audits nothing, every error carries no-store", async () => {
@@ -365,7 +365,7 @@ describeDb("route matrix", () => {
         if (answer.status !== 401 || answer.passedThrough) problems.push(`${label(method, key)}: ${answer.status}`);
       }
     }
-    expect(problems).toEqual([]);
+    expect(problems, "The proxy answers 401 without a session. A route that must be public goes in PUBLIC_PREFIXES of src/proxy.ts and in PUBLIC_ROUTES of route-matrix-spec.ts with its reason.").toEqual([]);
   });
 
   it("the proxy gate lets the public routes through without a cookie, except the dev helper", async () => {
@@ -375,7 +375,7 @@ describeDb("route matrix", () => {
       const expectOpen = key !== "dev/inbound";
       if (expectOpen !== answer.passedThrough) problems.push(`${key}: passedThrough=${answer.passedThrough}`);
     }
-    expect(problems).toEqual([]);
+    expect(problems, "PUBLIC_ROUTES of route-matrix-spec.ts and PUBLIC_PREFIXES of src/proxy.ts disagree on this route. Change the wrong one.").toEqual([]);
   });
 
   describe("public routes", () => {

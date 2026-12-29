@@ -23,7 +23,7 @@ export function startEmbeddedScheduler(
     await observe(report).catch(() => undefined);
     return { again: report.jobs.filter((job) => job.more && !job.error && job.processed > 0).map((job) => job.name) };
   });
-  const timer = setInterval(async () => {
+  async function tick() {
     if (running) return;
     running = true;
     try {
@@ -34,7 +34,8 @@ export function startEmbeddedScheduler(
     } finally {
       running = false;
     }
-  }, intervalMs);
+  }
+  const timer = setInterval(() => void tick(), intervalMs);
   timer.unref?.();
   return () => {
     clearInterval(timer);

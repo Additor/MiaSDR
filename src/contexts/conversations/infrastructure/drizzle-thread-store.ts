@@ -1,3 +1,4 @@
+import { must } from "@/shared/must";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type DbTx } from "@/platform/db/client";
 import { threads, leadCcs, mailboxes, messages, people, replyTypeSets, replyHandlingSettings, conversations, replyTypes } from "@/platform/db/schema";
@@ -11,6 +12,15 @@ import { recordInboundTx } from "./conversation-context";
 import { findOrCreateLeadByEmailTx } from "@/contexts/people/infrastructure/inbound-leads";
 
 export type Tx = DbTx;
+
+/** The stored thread of a provider's thread or chat, or undefined. */
+export async function storedThread(tx: Tx, channel: "email" | "linkedin", at: { organizationId: string; accountRef: string; providerThreadId: string }) {
+  const [thread] = await tx
+    .select({ id: threads.id, conversationId: threads.conversationId })
+    .from(threads)
+    .where(and(eq(threads.organizationId, at.organizationId), eq(threads.channel, channel), eq(threads.accountRef, at.accountRef), eq(threads.providerThreadId, at.providerThreadId)));
+  return thread as typeof thread | undefined;
+}
 
 /** The organization's default reply type set, created with its settings and starter reply types on first use. */
 export async function defaultReplyTypeSetId(tx: Tx, organizationId: string): Promise<string> {
@@ -54,7 +64,7 @@ export async function findOrCreateConversation(tx: Tx, organizationId: string, p
   const [row] = await tx
     .select({ id: conversations.id })
     .from(conversations)
-    .where(and(eq(conversations.personId, personId), eq(conversations.replyTypeSetId, replyTypeSetId)));
+    .where(and(eq(conversations.organizationId, organizationId), eq(conversations.personId, personId), eq(conversations.replyTypeSetId, replyTypeSetId)));
   return row.id;
 }
 
@@ -104,14 +114,7 @@ export const drizzleThreadStore: InboundThreadStore = {
         return { status: "duplicate" as const, threadId: stored.threadId, messageId: stored.id, personId: stored.personId, personCreated: false };
       }
 
-      const threadScope = and(
-        eq(threads.organizationId, input.organizationId),
-        eq(threads.channel, "email"),
-        eq(threads.accountRef, input.accountRef),
-        eq(threads.providerThreadId, input.providerThreadId),
-      );
-      const findThread = async () =>
-        (await tx.select({ id: threads.id, conversationId: threads.conversationId }).from(threads).where(threadScope))[0];
+      const findThread = () => storedThread(tx, "email", input);
 
       // A reply in a known thread joins that conversation, whoever sent it.
       let thread = await findThread();
@@ -128,7 +131,7 @@ export const drizzleThreadStore: InboundThreadStore = {
           .insert(threads)
           .values({ organizationId: input.organizationId, conversationId, channel: "email", accountRef: input.accountRef, providerThreadId: input.providerThreadId })
           .onConflictDoNothing();
-        thread = await findThread();
+        thread = must(await findThread(), "the thread this transaction stored");
       }
 
       const [message] = await tx

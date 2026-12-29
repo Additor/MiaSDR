@@ -11,9 +11,8 @@ import { FOLLOW_UP_RUN_STATUSES, FLOW_STATUSES, STEP_RUN_STATUSES, type RunStatu
  * started on. Follow-up drafts still go through the normal draft, human
  * approval and send_attempts path. Nothing here sends.
  *
- * No `draft_version_id` / `latest_published_version_id`
- * pointers on the flow (the "one draft" and "highest published" facts come
- * from the versions table), so no circular foreign keys.
+ * The flow holds no pointer to its draft or its newest published version: the
+ * versions table answers both, so there is no circular foreign key.
  *
  * A campaign owns at most one flow: its "Follow-ups after a reply" flow. Deleting a campaign deletes its flow with the
  * versions and steps; the RESTRICT keys from runs block that when any run exists.

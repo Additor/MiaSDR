@@ -110,7 +110,8 @@ describeDb("final status guard", () => {
       for (const status of SEND_FINAL) {
         const id = await insertSend(status);
         await sql`update sends set status = ${status}, error = 'again', body = 'b' where id = ${id}`;
-        await sql`update sends set error = 'later' where id = ${id}`;
+        const stored = await sql`update sends set error = 'later' where id = ${id} returning status, error, body`;
+        expect(stored).toEqual([{ status, error: "later", body: "b" }]);
       }
     });
 
@@ -150,7 +151,8 @@ describeDb("final status guard", () => {
       for (const status of ATTEMPT_FINAL) {
         const id = await insertAttempt(status);
         await sql`update send_attempts set status = ${status}, error = 'again', updated_at = now() where id = ${id}`;
-        await sql`update send_attempts set response = ${sql.json({ ok: true })} where id = ${id}`;
+        const stored = await sql`update send_attempts set response = ${sql.json({ ok: true })} where id = ${id} returning status, error, response`;
+        expect(stored).toEqual([{ status, error: "again", response: { ok: true } }]);
       }
     });
   });

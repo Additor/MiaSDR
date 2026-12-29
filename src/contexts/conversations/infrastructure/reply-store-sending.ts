@@ -4,7 +4,7 @@ import { threads, drafts, events, mailboxes, messages, people, conversations, se
 import { ConflictError, NotFoundError } from "@/shared/errors";
 import type { BeginSend, ReplyStore } from "../application/reply-ports";
 import { ATTEMPT_FROM } from "../domain/send-attempt-status";
-import { attemptOfAnotherDraft, failAttempt, listUnsettledAttempts, markAttemptUncertain, noteAttemptChecked, settleAttemptSentTx, toAttempt } from "./reply-attempt-ledger";
+import { attemptOfAnotherDraft, failAttempt, listUnsettledAttempts, markAttemptUncertain, noteAttemptChecked, settleAttemptSentTx, settleSent, toAttempt } from "./reply-attempt-ledger";
 import { type Snapshot, mailboxFor, sendContextFor, blockedAddressesFor, draftCanBecome, draftIn } from "./reply-store-shared";
 import { IN_FLIGHT_DRAFT_STATUSES } from "../domain/draft-status";
 import { isDoNotContact, isSuppressed } from "@/contexts/people/infrastructure/reachability";
@@ -159,9 +159,7 @@ export const replySendMethods: Pick<ReplyStore, "beginSend" | "checkBlockers" | 
     return null;
   },
 
-  async markSent(send, sent, now, note) {
-    await db.transaction((tx) => settleAttemptSentTx(tx, send.attempt.id, sent, now, note));
-  },
+  markSent: settleSent,
 
   async markFailed(send, error, draftStatus) {
     await failAttempt({ id: send.attempt.id, draftId: send.attempt.draftId }, error, draftStatus);

@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 
 /*
  * The audit rows of the leads use cases ("Contacts and Companies CRUD" in docs/decisions.md). `audit_log` is append-only and
@@ -19,5 +19,5 @@ export interface LeadsAuditEntry {
 }
 
 export interface LeadsAudit {
-  record(tx: DbHandle, entry: LeadsAuditEntry): Promise<void>;
+  record(tx: DbTx, entry: LeadsAuditEntry): Promise<void>;
 }

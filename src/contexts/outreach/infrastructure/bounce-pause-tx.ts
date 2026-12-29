@@ -20,18 +20,18 @@ export async function recordBounceTx(tx: DbTx, timeline: PersonTimeline, input: 
     .from(sends)
     .innerJoin(campaignEnrollments, eq(campaignEnrollments.id, sends.enrollmentId))
     .innerJoin(campaigns, eq(campaigns.id, campaignEnrollments.campaignId))
-    .where(eq(sends.id, sendId))
+    .where(and(eq(sends.organizationId, organizationId), eq(sends.id, sendId)))
     .for("no key update", { of: campaigns });
   if (!campaign || campaign.status !== "active" || campaign.channel !== "email") return null;
   const [count] = await tx
     .select({ sent: sql<number>`count(*)::int`, bounced: sql<number>`(count(*) filter (where ${sends.bouncedAt} is not null))::int` })
     .from(sends)
     .innerJoin(campaignEnrollments, eq(campaignEnrollments.id, sends.enrollmentId))
-    .where(and(eq(campaignEnrollments.campaignId, campaign.id), eq(sends.kind, "campaign"), eq(sends.channel, "email"), inArray(sends.status, SEND_COUNTED), gte(sends.claimedAt, campaign.countedFrom)));
+    .where(and(eq(sends.organizationId, organizationId), eq(campaignEnrollments.campaignId, campaign.id), eq(sends.kind, "campaign"), eq(sends.channel, "email"), inArray(sends.status, SEND_COUNTED), gte(sends.claimedAt, campaign.countedFrom)));
   if (!bouncesTripPause(count)) return null;
   const pause: BouncePause = { at: now.toISOString(), sent: count.sent, bounced: count.bounced };
   // `person_paused` holds it for a person, so the agent paths and Pause campaigns agents started treat it as they treat a person's pause.
-  await tx.update(campaigns).set({ status: "paused", personPaused: true, bouncePause: pause }).where(and(eq(campaigns.id, campaign.id), eq(campaigns.status, "active")));
+  await tx.update(campaigns).set({ status: "paused", personPaused: true, bouncePause: pause }).where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, campaign.id), eq(campaigns.status, "active")));
   await timeline.append(tx, {
     organizationId,
     personId: campaign.personId,

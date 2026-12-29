@@ -44,7 +44,7 @@ export function ModelCombobox(props: {
   const { id, ids, pinned, value, onValueChange, labelOf, disabled } = props;
   const groups = useMemo(() => groupModels(ids, pinned), [ids, pinned]);
   return (
-    <Combobox items={groups} value={value} onValueChange={(next) => onValueChange(next as string | null)} itemToStringLabel={(v: string) => labelOf(v)} autoHighlight disabled={disabled}>
+    <Combobox items={groups} value={value} onValueChange={(next) => onValueChange(next)} itemToStringLabel={(v: string) => labelOf(v)} autoHighlight disabled={disabled}>
       <ComboboxInput id={id} placeholder="Pick a model" disabled={disabled} className="w-full max-w-sm" />
       <ComboboxContent>
         <ComboboxEmpty>No listed model matches.</ComboboxEmpty>

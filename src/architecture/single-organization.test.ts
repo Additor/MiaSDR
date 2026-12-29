@@ -18,6 +18,6 @@ describe("creating an organization", () => {
       .map((file) => path.relative(ROOT, file).split(path.sep).join("/"))
       .filter((file) => !file.startsWith(TEST_SUPPORT))
       .filter((file) => /\.insert\(\s*organizations\s*\)|insert\s+into\s+organizations\b/i.test(readFileSync(path.join(ROOT, file), "utf8")));
-    expect(writers).toEqual([SETUP_STORE]);
+    expect(writers, "An installation has one organization, and setup creates it. Read it where you need it. A test makes its own with src/test-support.").toEqual([SETUP_STORE]);
   });
 });

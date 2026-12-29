@@ -1,6 +1,7 @@
 import { NotFoundError, type Actor } from "@/shared/errors";
 import { resolveDateRange, type InboxParams } from "../domain/inbox-filter";
 import type { InboxFilter, InboxStore } from "./ports";
+import { isUuid } from "@/shared/uuid";
 
 export interface InboxDeps {
   store: InboxStore;
@@ -10,8 +11,6 @@ export interface InboxDeps {
 }
 
 export const INBOX_PAGE_SIZE = 25;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function toFilter(deps: InboxDeps, organizationId: string, input: Partial<InboxParams>): Promise<InboxFilter> {
   // The zone is read only when a date filter needs it.
@@ -46,14 +45,14 @@ export function inboxFilterOptions(deps: InboxDeps, actor: Actor, leadIds: strin
 }
 
 export async function getThread(deps: InboxDeps, actor: Actor, threadId: string) {
-  if (!UUID.test(threadId)) throw new NotFoundError("Conversation not found");
+  if (!isUuid(threadId)) throw new NotFoundError("Conversation not found");
   const thread = await deps.store.thread(actor.organizationId, threadId);
   if (!thread) throw new NotFoundError("Conversation not found");
   return thread;
 }
 
 export async function markThreadRead(deps: InboxDeps, actor: Actor, threadId: string): Promise<{ changed: number }> {
-  if (!UUID.test(threadId)) throw new NotFoundError("Conversation not found");
+  if (!isUuid(threadId)) throw new NotFoundError("Conversation not found");
   const changed = await deps.store.markRead(actor.organizationId, threadId, deps.now());
   if (changed === null) throw new NotFoundError("Conversation not found");
   return { changed };

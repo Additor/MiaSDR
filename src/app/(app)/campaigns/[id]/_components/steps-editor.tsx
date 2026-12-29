@@ -5,7 +5,7 @@ import { useReportUnsaved } from "./unsaved-edits";
 import { useServerDraft } from "@/app/_lib/use-server-draft";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -14,9 +14,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
+import { useLoad } from "@/app/_lib/use-load";
+import { MAX_STEPS } from "@/contexts/outreach/domain/campaign";
 import { cn } from "@/components/ui/utils";
 import { CampaignSection } from "./campaign-section";
 import { MergeFieldPicker, UnresolvedList, useFieldInsert, useMergeFields, type UnresolvedToken } from "./merge-field-picker";
+import { patchAt } from "../_lib/patch-at";
 
 export interface EditableStep {
   stepNumber: number;
@@ -58,19 +61,22 @@ export function StepsEditor({ id, initial, editable }: { id: string; initial: Ed
   });
 
   // Preview what is typed, not what is saved, after a short pause.
-  useEffect(() => {
-    if (!current) return;
-    const handle = setTimeout(async () => {
+  const stepNumber = current?.stepNumber;
+  const readPreview = useCallback(
+    async () => {
       // A preview reads; it changes nothing, so it reloads nothing.
-      const result = await runApiAction(callApi<Preview>(`/api/campaigns/${id}/preview`, "POST", { step: current.stepNumber, steps }));
-      setPreview(result.ok ? result.data : null);
-      setPreviewError(result.ok ? null : result.error);
-    }, 400);
-    return () => clearTimeout(handle);
-  }, [id, steps, current]);
+      const result = await runApiAction(callApi<Preview>(`/api/campaigns/${id}/preview`, "POST", { step: stepNumber, steps }));
+      return () => {
+        setPreview(result.ok ? result.data : null);
+        setPreviewError(result.ok ? null : result.error);
+      };
+    },
+    [id, steps, stepNumber],
+  );
+  useLoad(readPreview, { active: stepNumber !== undefined, delayMs: 400 });
 
   function update(index: number, patch: Partial<EditableStep>) {
-    setSteps((all) => all.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+    setSteps((all) => patchAt(all, index, patch));
   }
 
   const save = () =>
@@ -157,7 +163,7 @@ export function StepsEditor({ id, initial, editable }: { id: string; initial: Ed
         )}
         {editable && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={steps.length >= 10} onClick={() => setSteps((all) => renumber([...all, { stepNumber: all.length + 1, kind: "email", subject: "", body: "", waitDays: 3 }]))}>
+            <Button variant="outline" disabled={steps.length >= MAX_STEPS} onClick={() => setSteps((all) => renumber([...all, { stepNumber: all.length + 1, kind: "email", subject: "", body: "", waitDays: 3 }]))}>
               <PlusIcon /> Add follow-up
             </Button>
             <Button onClick={() => void save()} disabled={!dirty || saving}>

@@ -4,7 +4,7 @@ import { createCampaign, FLOW_STEPS, recordSentEmail } from "../../after-reply/i
 import type { Actor } from "@/shared/errors";
 import type { Job } from "@/platform/jobs/types";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, waitForLockWaiters, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 /**
  * The callee-owned functions the lead-to-contact conversion calls (person-handling.ts), and the start-time check that

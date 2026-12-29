@@ -4,13 +4,14 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { aiJobs, replyTypePicks, threads, drafts, messages, replyHandlingSettings, conversations, replyTypes } from "@/platform/db/schema";
 import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
-import type { AiJobQueueStore, AiJobStore, ClassifyContext, DraftContext, FailedAiJob, JobKind, RequeueAudit, SkippedAiJob } from "../../application/reply-ports";
+import type { AiJobQueueStore, AiJobStore, ClassifyContext, FailedAiJob, JobKind, RequeueAudit, SkippedAiJob } from "../../application/reply-ports";
 import { AUTO_REQUEUE_BASE_SECONDS, AUTO_REQUEUE_CEILING, AUTO_REQUEUE_MAX_SECONDS, nextAutoRequeueAt, REQUEUEABLE_SKIP_REASONS, SWEEP_KINDS, type FailureKind } from "../domain/ai-job-requeue";
 import { buildDraftContext, knowledgeFor, renderInstructions, threadEntries } from "../../infrastructure/thread-context";
 import { ANSWERING_DRAFT_STATUSES } from "../../domain/draft-status";
 import { typeRulesOf } from "../../domain/reply-type";
 import { isDoNotContact, isSuppressed } from "@/contexts/people/infrastructure/reachability";
 import { DUE_NOW, drizzleAiJobWorkerStore } from "./drizzle-ai-job-worker-store";
+import { rowsOf } from "@/platform/db/sql-values";
 
 const skipReasons = sql.join(REQUEUEABLE_SKIP_REASONS.map((r) => sql`${r}`), sql`, `);
 const sweepKinds = sql.join(SWEEP_KINDS.map((k) => sql`${k}`), sql`, `);
@@ -34,7 +35,7 @@ async function requeue(organizationId: string, picked: ReturnType<typeof sql>, m
         ? sql`jsonb_build_object('autoRequeues', ${autoRequeueCount} + 1, 'requeueCeiling', coalesce(payload->'requeueCeiling', to_jsonb(${AUTO_REQUEUE_CEILING}::int)))`
         : // A person's decision gives the sweep a fresh ceiling.
           sql`jsonb_build_object('autoRequeues', 0, 'manualRequeues', coalesce((payload->>'manualRequeues')::int, 0) + 1, 'requeueCeiling', coalesce(payload->'requeueCeiling', to_jsonb(${AUTO_REQUEUE_CEILING}::int)))`;
-    const rows = (await tx.execute(sql`
+    const rows = rowsOf<{ id: string; kind: JobKind; entity_id: string }>(await tx.execute(sql`
       with picked as (
         select id from ai_jobs
         where organization_id = ${organizationId} and ${picked}
@@ -49,7 +50,7 @@ async function requeue(organizationId: string, picked: ReturnType<typeof sql>, m
       from picked
       where j.id = picked.id and j.status in ('failed', 'skipped')
       returning j.id, j.kind, j.entity_id
-    `)) as unknown as Array<{ id: string; kind: JobKind; entity_id: string }>;
+    `));
     const messageIds = rows.filter((r) => r.kind === "classification").map((r) => r.entity_id);
     if (messageIds.length > 0) {
       await tx.delete(replyTypePicks).where(and(eq(replyTypePicks.organizationId, organizationId), eq(replyTypePicks.status, "failed"), inArray(replyTypePicks.messageId, messageIds)));
@@ -69,7 +70,7 @@ const readPayload = (payload: Record<string, unknown>) => ({
 
 const queueStore: AiJobQueueStore = {
   async enqueueMissing() {
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<unknown>(await db.execute(sql`
       insert into ai_jobs (organization_id, kind, entity_type, entity_id, idempotency_key, run_after)
       select r.organization_id, 'classification', 'message', r.latest_inbound_message_id, 'classification:message:' || r.latest_inbound_message_id, ${DUE_NOW}
       from conversations r
@@ -79,7 +80,7 @@ const queueStore: AiJobQueueStore = {
         and not exists (select 1 from reply_type_picks c where c.message_id = r.latest_inbound_message_id and c.expected_context_version = r.context_version)
       on conflict do nothing
       returning id
-    `)) as unknown as unknown[];
+    `));
     return rows.length;
   },
 
@@ -122,7 +123,7 @@ const queueStore: AiJobQueueStore = {
   },
 
   async organizationsWithSweepable(now) {
-    const rows = (await db.execute(sql`select distinct organization_id from ai_jobs where ${sweepable(now)}`)) as unknown as Array<{ organization_id: string }>;
+    const rows = rowsOf<{ organization_id: string }>(await db.execute(sql`select distinct organization_id from ai_jobs where ${sweepable(now)}`));
     return rows.map((r) => r.organization_id);
   },
 
@@ -231,7 +232,7 @@ const queueStore: AiJobQueueStore = {
       if (!ctx.person.email?.trim()) return "no_recipient";
       return (await isDoNotContact(db, organizationId, rec.personId)) || (await isSuppressed(db, organizationId, ctx.person.email)) ? "blocked" : null;
     })();
-    return { ...(ctx as DraftContext), skip };
+    return { ...(ctx), skip };
   },
 };
 

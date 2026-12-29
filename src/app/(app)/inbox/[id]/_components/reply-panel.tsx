@@ -5,6 +5,7 @@ import { loadNextInQueue } from "../_lib/next-queue";
 import { draftState } from "../_lib/type-line";
 import { ReplyPanelClient } from "./reply-panel-client";
 import { conversationDetail } from "./thread-data";
+import { toJson } from "@/shared/json";
 
 /**
  * Server side of the draft slot: loads the AI state for the thread. Renders nothing for non-email threads. A thread opened from
@@ -17,7 +18,7 @@ export async function ReplyPanel({ threadId, actor, queue }: { threadId: string;
   const state = draftState(detail, panel.channel);
   return (
     <ReplyPanelClient
-      panel={JSON.parse(JSON.stringify(panel))}
+      panel={toJson(panel)}
       next={next ?? null}
       fromQueue={Boolean(queue) && next !== undefined}
       noDraft={state.noDraft}

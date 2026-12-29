@@ -1,5 +1,6 @@
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { ConflictError, ForbiddenError, NotFoundError, type Actor } from "@/shared/errors";
+import { isUuid } from "@/shared/uuid";
 
 export type InboundSource = "gmail" | "linkedin";
 
@@ -61,7 +62,6 @@ export interface InboundReviewDeps {
 }
 
 const MAX_PAGE = 100;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function requireAdmin(actor: Actor) {
   if (!isOwnerOrAdmin(actor.role)) throw new ForbiddenError("Only an owner or admin can review failed inbound events.");
@@ -78,7 +78,7 @@ export async function listInboundEvents(deps: InboundReviewDeps, actor: Actor, q
 /** Queues a dead or dismissed event for another attempt. Asking twice is fine. An event of another organization answers 404. */
 export async function retryInboundEvent(deps: InboundReviewDeps, actor: Actor, id: string): Promise<{ state: "queued" }> {
   requireAdmin(actor);
-  const state = UUID.test(id) ? await deps.store.getState(actor.organizationId, id) : null;
+  const state = isUuid(id) ? await deps.store.getState(actor.organizationId, id) : null;
   if (state === null) throw new NotFoundError("Inbound event not found.");
   if (state === "queued") return { state };
   if (state === "retrying") throw new ConflictError("This event is still being retried automatically.");
@@ -94,7 +94,7 @@ export async function retryInboundEvent(deps: InboundReviewDeps, actor: Actor, i
 /** Marks an event ignored. Dismissing twice is fine. An event of another organization answers 404. */
 export async function dismissInboundEvent(deps: InboundReviewDeps, actor: Actor, id: string): Promise<{ state: "dismissed" }> {
   requireAdmin(actor);
-  const state = UUID.test(id) ? await deps.store.getState(actor.organizationId, id) : null;
+  const state = isUuid(id) ? await deps.store.getState(actor.organizationId, id) : null;
   if (state === null) throw new NotFoundError("Inbound event not found.");
   if (state === "dismissed") return { state };
   if (state === "closed") throw new ConflictError("This event was already processed.");

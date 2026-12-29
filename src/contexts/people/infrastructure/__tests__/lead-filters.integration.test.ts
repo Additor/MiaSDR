@@ -182,7 +182,7 @@ describeDb("lead list filters, sort and companies", () => {
     it("counts what it lists", async () => {
       const s = await seed();
       const filter: LeadFilter = { hasEmail: true, campaign: "none" };
-      expect(await uc.countLeads(deps, s.actor, filter)).toBe((await ids(s.id, filter)).length);
+      expect(await deps.leads.count(s.actor.organizationId, filter)).toBe((await ids(s.id, filter)).length);
     });
   });
 
@@ -262,18 +262,18 @@ describeDb("lead list filters, sort and companies", () => {
   describe("bulk actions", () => {
     it("refuses delete-all-matching with an empty filter and deletes nothing", async () => {
       const s = await seed();
-      const total = await uc.countLeads(deps, s.actor, {});
+      const total = await deps.leads.count(s.actor.organizationId, {});
       await expect(uc.deleteLeads(deps, s.actor, { filter: {}, confirmCount: total })).rejects.toBeInstanceOf(ValidationError);
       // A blank search and an id list are not filters for this action.
       await expect(uc.deleteLeads(deps, s.actor, { filter: { query: "   " }, confirmCount: total })).rejects.toBeInstanceOf(ValidationError);
       await expect(uc.deleteLeads(deps, s.actor, { filter: { ids: [s.alice] }, confirmCount: 1 })).rejects.toBeInstanceOf(ValidationError);
-      expect(await uc.countLeads(deps, s.actor, {})).toBe(total);
+      expect(await deps.leads.count(s.actor.organizationId, {})).toBe(total);
     });
 
     it("deletes only the filtered set", async () => {
       const s = await seed();
       const filter: LeadFilter = { campaign: "none", hasEmail: true };
-      const matching = await uc.countLeads(deps, s.actor, filter);
+      const matching = await deps.leads.count(s.actor.organizationId, filter);
       expect(matching).toBe(2);
       const result = await uc.deleteLeads(deps, s.actor, { filter, confirmCount: matching });
       // Bob has a conversation, so he stays and comes back as blocked.
@@ -309,12 +309,12 @@ describeDb("lead list filters, sort and companies", () => {
       // B's list filtered by A's campaign id matches nothing.
       expect(await ids(b.id, { campaign: a.c1 })).toEqual([]);
       expect(await ids(b.id, { ids: a.all })).toEqual([]);
-      expect(await uc.countLeads(deps, b.actor, { query: "acme" })).toBe(3);
+      expect(await deps.leads.count(b.actor.organizationId, { query: "acme" })).toBe(3);
       const exported = await csvOf(b.actor, { ids: a.all });
       expect(exported.split("\n").filter((line) => line.includes("@")).length).toBe(0);
       const result = await uc.deleteLeads(deps, b.actor, { filter: { query: "acme" }, confirmCount: 3 });
       expect(result.deleted).toBe(3);
-      expect(await uc.countLeads(deps, a.actor, {})).toBe(6);
+      expect(await deps.leads.count(a.actor.organizationId, {})).toBe(6);
     });
   });
 
@@ -354,7 +354,7 @@ describeDb("lead list filters, sort and companies", () => {
       const w = await seedLifecycle();
       for (const filter of [{}, { query: "zed" }, { lifecycle: "lead" as const }]) {
         expect(await ids(w.id, filter), JSON.stringify(filter)).toEqual(w.leads);
-        expect(await uc.countLeads(deps, w.actor, filter), JSON.stringify(filter)).toBe(2);
+        expect(await deps.leads.count(w.actor.organizationId, filter), JSON.stringify(filter)).toBe(2);
         const matching = await uc.listMatchingLeadIds(deps, w.actor, filter, 100);
         expect(sorted(...matching.ids), JSON.stringify(filter)).toEqual(w.leads);
         const csv = await csvOf(w.actor, filter);
@@ -377,7 +377,7 @@ describeDb("lead list filters, sort and companies", () => {
       const w = await seedLifecycle();
       expect(await ids(w.id, { lifecycle: "all" })).toEqual(sorted(w.lead1, w.lead2, w.contact1, w.contact2));
       expect(await ids(w.id, { lifecycle: "contact" })).toEqual(w.contacts);
-      expect(await uc.countLeads(deps, w.actor, { lifecycle: "all" })).toBe(4);
+      expect(await deps.leads.count(w.actor.organizationId, { lifecycle: "all" })).toBe(4);
       const rows = (await q.listLeads({ organizationId: w.id }, { filter: { lifecycle: "all" }, pageSize: 200 })).rows;
       const byId = new Map(rows.map((r) => [r.id, r]));
       expect(byId.get(w.lead1)).toMatchObject({ lifecycle: "lead", convertedAt: null });
@@ -616,7 +616,7 @@ describeDb("lead list filters, sort and companies", () => {
         const label = JSON.stringify(filter);
         const list = (await q.listLeads({ organizationId: o.id }, { filter, pageSize: 200 })).rows.map((r) => r.id);
         expect(list.length, label).toBeGreaterThan(0);
-        expect(await uc.countLeads(deps, o.actor, filter), label).toBe(list.length);
+        expect(await deps.leads.count(o.actor.organizationId, filter), label).toBe(list.length);
         expect(sorted(...(await uc.listMatchingLeadIds(deps, o.actor, filter, 100)).ids), label).toEqual(sorted(...list));
         expect(sorted(...(await deps.people.idsMatching(o.id, filter))), label).toEqual(sorted(...list));
         const exported: string[] = [];

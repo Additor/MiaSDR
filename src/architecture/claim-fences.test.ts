@@ -1,29 +1,29 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { sourceFiles } from "./context-layers";
-import { claimMethodsWithoutFence, fencedTableWritesWithoutFence, leaseWritesWithoutToken, sourceOf } from "./claim-fences";
+import { tableCatalog } from "./db-statements";
+import { claimMethodsWithoutFence, FENCED_TABLES, fencedTableWritesWithoutFence, leaseWritesWithoutToken, sourceOf } from "./claim-fences";
 
 /**
  * Lease queues follow one rule: a worker that lost its claim changes neither the row a later claim holds nor that
  * claim's result. A claim writes a fresh `claim_token`, and every statement that ends or uses the claim filters with
- * `heldBy` (src/platform/db/claim.ts). Three scans hold the rule:
+ * `heldBy`, or `heldSince` in a queue without an attempt counter (src/platform/db/claim.ts). Three scans hold the rule:
  * (a) a statement that writes a lease status (`running`, `drafting`, `processing`) also writes `claim_token`;
- * (b) a store method that takes a claim (a type with `claimToken`, or one that holds such a type) calls `heldBy`;
- * (c) a statement that updates, deletes or upserts a fenced table (`ai_jobs`, `inbound_events`, `follow_up_step_runs`) calls `heldBy`, or
+ * (b) a store method that takes a claim (a type with `claimToken`, or one that holds such a type) calls one of
+ *     them, or sits in CLAIM_NOT_CHECKED with the reason;
+ * (c) a statement that updates, deletes or upserts a fenced table (`FENCED_TABLES`) calls one of them, or
  *     its method sits in FENCE_EXEMPT with the reason it may write without a claim.
  */
 
 const ROOT = path.resolve(__dirname, "../..");
 const sources = [...sourceFiles(path.join(ROOT, "src/contexts")), ...sourceFiles(path.join(ROOT, "src/platform"))].map((file) => sourceOf(path.relative(ROOT, file)));
 
-/**
- * Queues that still claim without a token. Shrink-only: a queue leaves this list when its claim writes `claim_token` and
- * its settles filter with `heldBy`.
- */
-const NOT_YET_FENCED: Record<string, string> = {
-  "src/contexts/grid/enrichment/infrastructure/enrichment-worker-store.ts#claim": "Grid enrichment jobs.",
-  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-store.ts#claimPage": "LinkedIn searches.",
-  "src/platform/jobs/slots.ts#claimSlot": "Scheduler job runs (`job_runs`).",
+/** Store methods that take a claim and never check it, and why that is right. */
+const CLAIM_NOT_CHECKED: Record<string, string> = {
+  "src/contexts/grid/enrichment/infrastructure/enrichment-worker-store.ts#loadCell": "Reads the cell the job is for. It writes nothing.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-store.ts#markSubmitted":
+    "Records an action the vendor already runs on the account. It blocks the account until it settles, whoever holds the search by then.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-store.ts#returnAllowance": "Gives rows back to the account's daily allowance. It does not touch the search.",
 };
 
 /** Methods that update, delete or upsert a fenced table without holding a claim, and why that is right. */
@@ -77,18 +77,55 @@ const FENCE_EXEMPT: Record<string, string> = {
     "Admin retry from the inbound review. It moves dead and dismissed rows only, which no claim holds, and clears the token.",
   "src/contexts/outreach/infrastructure/drizzle-inbound-review-store.ts#dismiss":
     "Admin dismiss from the inbound review. It moves dead, retrying and queued rows only (status failed or pending), which no claim holds.",
+  "src/contexts/grid/enrichment/infrastructure/enrichment-run-store.ts#cancel":
+    "A person stops a table's runs. It deletes queued and waiting jobs only, which no claim holds.",
+  "src/contexts/grid/enrichment/infrastructure/enrichment-run-store.ts#retryFailed":
+    "A person's retry. It moves failed jobs only, which no claim holds, and clears the token.",
+  "src/contexts/grid/enrichment/infrastructure/enrichment-store-shared.ts#enqueueIn":
+    "Queues cells. It leaves a running job alone and clears the token of the ones it queues again.",
+  "src/contexts/grid/enrichment/infrastructure/enrichment-worker-store.ts#claim":
+    "Takes the claim: it writes the fresh token. Its first statement is the expiry sweep, which fails jobs whose lease ran out on the last attempt and clears their token.",
+  "src/contexts/grid/infrastructure/drizzle-column-store.ts#remove":
+    "A person deletes a column, and its jobs go with it, a running one included. The worker's late settle finds no job and changes nothing.",
+  "src/contexts/grid/infrastructure/drizzle-column-store.ts#update":
+    "A column that no longer runs drops its jobs, a running one included. The worker's late settle finds no job and changes nothing.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-batch-store.ts#removeQueries":
+    "A person removes searches. It refuses while one of them runs, under the row locks.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-batch-store.ts#rerunFailed":
+    "A person's rerun. It moves failed searches only, which no claim holds, and clears the token.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-batch-store.ts#runNow":
+    "A person's Run now. It moves paused and queued searches and clears the token, except while the vendor still runs a read: that read settles with the token it started under.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-store.ts#apply":
+    "A person pauses, cancels or resumes a search. A pause or cancel changes the status alone, and the holder's settle reads it. A resume clears the token, except while the vendor still runs a read: that read settles with the token it started under.",
+  "src/contexts/outreach/linkedin/infrastructure/drizzle-linkedin-search-store.ts#claimPage":
+    "Takes the claim: it writes the fresh token. Before that it notes on a due search, under the row lock, why no account can read it.",
+  "src/platform/jobs/failure-log.ts#clearTickFailures":
+    "Rows of the tick failure log, which share the table. No claim ever takes them.",
+  "src/platform/jobs/failure-log.ts#recordTickFailure":
+    "Rows of the tick failure log, which share the table. No claim ever takes them.",
+  "src/platform/jobs/heartbeat.ts#write":
+    "The scheduler's heartbeat row, which shares the table. No claim ever takes it.",
+  "src/platform/jobs/slots.ts#claimSlot":
+    "Takes the claim: it writes the fresh token.",
   "src/platform/jobs/prune.ts#deleteBatches":
-    "Retention prune. Its table comes from `sql.raw`, and it deletes finished rows only: done, skipped and failed inbound events, succeeded AI jobs.",
+    "Retention prune. Its table comes from `sqlName`, and it deletes finished rows only: done, skipped and failed inbound events, succeeded AI jobs.",
 };
 
 describe("claim fences", () => {
-  it("every statement that writes a lease status writes claim_token, except the queues not fenced yet", () => {
-    expect(leaseWritesWithoutToken(sources)).toEqual(Object.keys(NOT_YET_FENCED).sort());
+  it("cover every table that declares a claim_token", () => {
+    const { names, claimed } = tableCatalog();
+    const declared = [...names].filter(([, drizzle]) => claimed.has(drizzle)).map(([raw, drizzle]) => ({ drizzle, raw }));
+    const byName = (a: { raw: string }, b: { raw: string }) => a.raw.localeCompare(b.raw);
+    expect([...FENCED_TABLES].sort(byName), "Add the new queue to FENCED_TABLES in src/architecture/claim-fences.ts, so the scans below read its writes.").toEqual(declared.sort(byName));
   });
 
-  it("every store method that takes a claim calls heldBy", () => {
+  it("every statement that writes a lease status writes claim_token", () => {
+    expect(leaseWritesWithoutToken(sources), "Set `claimToken: randomUUID()` in the same statement that takes the lease, and return it with the claim.").toEqual([]);
+  });
+
+  it("every store method that takes a claim calls heldBy or heldSince, or has a reason", () => {
     const { unfenced, checked } = claimMethodsWithoutFence(sources);
-    expect(unfenced).toEqual([]);
+    expect(unfenced, "Filter the write with `heldBy(<table>, claim)` from @/platform/db, so a worker whose lease ran out changes nothing. A listed method that is fenced now leaves CLAIM_NOT_CHECKED.").toEqual(Object.keys(CLAIM_NOT_CHECKED).sort());
     // The scan found the ports it guards. A rename that hides them from it fails here.
     expect(checked).toEqual(
       expect.arrayContaining([
@@ -104,12 +141,16 @@ describe("claim fences", () => {
         "FollowUpEngineStore.release",
         "FollowUpEngineStore.failAttempt",
         "FollowUpEngineStore.linkDraft",
+        "GridWorkerStore.succeed",
+        "GridWorkerStore.fail",
+        "LinkedInSearchEngineStore.recordPage",
+        "LinkedInSearchEngineStore.release",
       ]),
     );
   });
 
   it("every update or delete of a fenced table calls heldBy, or has a reason", () => {
-    expect(fencedTableWritesWithoutFence(sources)).toEqual(Object.keys(FENCE_EXEMPT).sort());
+    expect(fencedTableWritesWithoutFence(sources), "Put `heldBy(<table>, claim)` in the WHERE clause of this statement. A writer that holds no claim (a person's cancel, a sweep) needs an entry in FENCE_EXEMPT with its reason.").toEqual(Object.keys(FENCE_EXEMPT).sort());
   });
 });
 
@@ -178,6 +219,7 @@ describe("claim fence scans catch a missing fence", () => {
       `const p = inboundEvents;
        export const store = {
          async alias(id: string) { await db.update(p).set({ attempts: 0 }).where(eq(p.id, id)); },
+         async namespace(id: string) { await db.update(schema.aiJobs).set({ attempts: 0 }).where(eq(schema.aiJobs.id, id)); },
          async quoted() { await db.execute(sql\`update "ai_jobs" j set attempts = 0\`); },
          async qualified() { await db.execute(sql\`delete from public.inbound_events where id = \${id}\`); },
          async interpolated() { await db.execute(sql\`update \${aiJobs} set attempts = 0\`); },
@@ -192,7 +234,7 @@ describe("claim fence scans catch a missing fence", () => {
        };`,
     );
     expect(fencedTableWritesWithoutFence([store])).toEqual(
-      ["alias", "drizzleUpsert", "dynamic", "interpolated", "mixed", "qualified", "quoted", "rawUpsert"].map((m) => `fixture/store.ts#${m}`),
+      ["alias", "drizzleUpsert", "dynamic", "interpolated", "mixed", "namespace", "qualified", "quoted", "rawUpsert"].map((m) => `fixture/store.ts#${m}`),
     );
   });
 });

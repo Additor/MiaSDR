@@ -8,14 +8,15 @@ test.describe("import keeps source data", () => {
     await signInAdmin(page);
 
     await page.goto("/leads/import");
-    await page.waitForLoadState("networkidle");
-    await page.getByLabel("Choose a CSV or XLSX file").setInputFiles(
-      csvFile(`${tag}.csv`, [
-        ["email", "first_name", "linkedin", "Region", "Company Size"],
-        [email, "Ada", "https://www.linkedin.com/in/Ada-Lov-17/?trk=x", region, "120"],
-      ]),
-    );
-    await expect(page.getByText("1 row found.")).toBeVisible();
+    const file = csvFile(`${tag}.csv`, [
+      ["email", "first_name", "linkedin", "Region", "Company Size"],
+      [email, "Ada", "https://www.linkedin.com/in/Ada-Lov-17/?trk=x", region, "120"],
+    ]);
+    // A file picked before the page is interactive reaches nobody, so pick it until the page reads it.
+    await expect(async () => {
+      await page.getByLabel("Choose a CSV or XLSX file").setInputFiles(file);
+      await expect(page.getByText("1 row found.")).toBeVisible({ timeout: 2_000 });
+    }).toPass();
     // T4: unrecognized columns default to merge fields and show the key they produce.
     await expect(page.getByLabel("Import Region as")).toContainText("Custom field");
     await expect(page.getByText("{{region}}")).toBeVisible();

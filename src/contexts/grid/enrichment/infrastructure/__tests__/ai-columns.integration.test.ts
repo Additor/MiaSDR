@@ -11,7 +11,6 @@ const aiOff = {
 };
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. Stubbed AI answerer and the fake provider, no network. */
-
 describeDb("AI columns: output types, editing and placement", () => {
   const sql = testSql({ max: 4 });
   const orgs: TestOrg[] = [];

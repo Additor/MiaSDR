@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,10 +12,14 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { runApiAction } from "@/app/_lib/api-action";
 import { apiMessage, callApi } from "@/app/_lib/api-client";
 import { CompanyDomainField, CompanyJoinLine, companyName, useCompanyDomainLookup } from "@/app/(app)/_components/person/company-domain-field";
-import { defaultTitle, newIdempotencyKey, permanenceText, singleEffectsText, type ConvertPreview } from "./deal-effects";
+import { defaultTitle, permanenceText, singleEffectsText, type ConvertPreview } from "./deal-effects";
 import { DealFields, useDealStages } from "./deal-fields";
 import { dealFieldsReady, dealRequestFields, firstOpenChoice, initialDealFields, type DealFieldValues, type DealMemberOption, type DealStageList } from "./deal-form";
 import { contactLabel } from "./labels";
+import { useLoad } from "@/app/_lib/use-load";
+import { randomId } from "@/app/_lib/random-id";
+import { convertPreview } from "./convert-preview";
+import { upperFirst } from "@/shared/text";
 
 /**
  * Add contact: a person who starts as a contact, with a deal when "Also create a deal" is checked. One idempotency key
@@ -63,7 +67,6 @@ export interface AddContactDialogProps {
   initialDomain?: string;
 }
 
-const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const blankToNull = (text: string) => text.trim() || null;
 
 function readMatch(details: Record<string, unknown> | null): Match | null {
@@ -119,7 +122,7 @@ export function AddContactDialog({ open, onOpenChange, members, currentUserId, s
   /** A contact holds the typed email or LinkedIn profile; `typed` is the form as it was sent. */
   const [contact, setContact] = useState<{ match: Match; typed: string } | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
-  const [key, setKey] = useState(newIdempotencyKey);
+  const [key, setKey] = useState(randomId);
   const lookup = useCompanyDomainLookup(fields.companyDomain);
   const { stages, error: stagesError } = useDealStages(open && withDeal, givenStages);
 
@@ -135,25 +138,18 @@ export function AddContactDialog({ open, onOpenChange, members, currentUserId, s
       setPreview(null);
       setPreviewError(null);
       setContact(null);
-      setKey(newIdempotencyKey());
+      setKey(randomId());
     }
   }
 
   // The lead step states what the conversion stops, from the same preview the Create deal dialog reads.
   const leadId = lead?.personId ?? null;
-  useEffect(() => {
-    if (!leadId) return;
-    let live = true;
-    // A read sent as POST: nothing changes, so nothing reloads.
-    void runApiAction(callApi<ConvertPreview>("/api/leads/convert/preview", "POST", { ids: [leadId] }), { expectData: true }).then((result) => {
-      if (!live) return;
-      if (result.ok) setPreview(result.data);
-      else setPreviewError(result.error);
-    });
-    return () => {
-      live = false;
-    };
+  const readPreview = useCallback(async () => {
+    if (!leadId) return null;
+    const result = await convertPreview([leadId]);
+    return () => (result.ok ? setPreview(result.data) : setPreviewError(result.error));
   }, [leadId]);
+  useLoad(readPreview, { active: leadId !== null });
 
   const typedName = [fields.firstName, fields.lastName].map((part) => part.trim()).filter(Boolean).join(" ");
   const name = contactLabel({ fullName: typedName, email: fields.email });

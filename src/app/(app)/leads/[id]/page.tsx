@@ -36,6 +36,9 @@ import { ReachLinks } from "@/app/(app)/_components/person/reach-links";
 import { RecordBody, RecordHeader, RecordPage } from "@/app/(app)/_components/record/record-header";
 import { CreateDealButton } from "../../crm/_components/create-deal-dialog";
 import { dealDialogData } from "../../crm/_components/deal-dialog-data";
+import { isUuid } from "@/shared/uuid";
+import { must } from "@/shared/must";
+import { rawEntries } from "@/app/(app)/_components/serialize";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -66,7 +69,7 @@ async function Lead({ params, searchParams }: { params: PageProps<"/leads/[id]">
   let nearby: LeadNeighbors | null = null;
   try {
     // A malformed id cannot exist; the database would reject it with a cast error, so check first.
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new NotFoundError();
+    if (!isUuid(id)) throw new NotFoundError();
     const neighbors: Promise<LeadNeighbors | null> = context ? readLeadNeighbors(actor.organizationId, id, context) : Promise.resolve(null);
     [lead, nearby] = await Promise.all([getLead(leadDeps(), actor, id), neighbors]);
   } catch (error) {
@@ -82,12 +85,10 @@ async function Lead({ params, searchParams }: { params: PageProps<"/leads/[id]">
     dealDialogData(actor),
   ]);
   // `readLeadActivity` returns an entry for each id it was given.
-  const activity = activities.get(person.id)!;
+  const activity = must(activities.get(person.id), "the lead's activity");
   // Accounts that already invited this person: they do not invite them again from any campaign.
   const invitedFrom = (await crossCampaignNotices.leadContext(actor.organizationId, NO_CAMPAIGN, [person.id])).get(person.id)?.excludedAccounts ?? [];
   const { values, customFields } = personDetailsFields({ person, customColumns });
-  const toEntries = (raw: Record<string, unknown> | null) =>
-    Object.entries(raw ?? {}).map(([key, value]) => ({ key, value: typeof value === "string" ? value : JSON.stringify(value) }));
   const title = person.fullName ?? person.email ?? "Lead";
   const doNotContact = policy?.doNotContact ?? false;
   const qualification = await checkLeadDelete(leadDeleteDeps, actor, person.id);
@@ -141,7 +142,7 @@ async function Lead({ params, searchParams }: { params: PageProps<"/leads/[id]">
               <Suspense fallback={<ListSkeleton rows={3} toolbar={false} label="Loading activity" />}>
                 <PersonActivity actor={actor} personId={person.id} />
               </Suspense>
-              <SourceDataCard person={toEntries(person.raw)} company={toEntries(person.companyRaw)} companyName={person.companyName} />
+              <SourceDataCard person={rawEntries(person.raw)} company={rawEntries(person.companyRaw)} companyName={person.companyName} />
             </>
           }
           aside={

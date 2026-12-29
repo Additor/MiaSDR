@@ -1,11 +1,11 @@
 import { sqlState } from "@/platform/db/errors";
 import { organizationTimeZone } from "@/contexts/tenancy/infrastructure/drizzle-organization-store";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql, type SQL } from "drizzle-orm";
-import { db, inTransaction, type DbHandle } from "@/platform/db/client";
+import { db, inTransaction, type DbTx } from "@/platform/db/client";
 import { ConflictError } from "@/shared/errors";
 import { campaignEnrollments, campaigns, companies, entityColumns, mailboxes, people, sends } from "@/platform/db/schema";
-import { STEPS_EDITABLE, type ArchiveFilter, type CampaignStatus, type CampaignStatusChange, type StepInput } from "../domain/campaign";
-import { defaultWorkingHours, startOfLocalDay, type WorkingHours } from "../domain/working-hours";
+import { STEPS_EDITABLE, type ArchiveFilter, type CampaignStatusChange, type StepInput } from "../domain/campaign";
+import { defaultWorkingHours, startOfLocalDay } from "../domain/working-hours";
 import { buildVariables } from "../domain/variables";
 import { REMOVED_STATUS, STOPPED_ENROLLMENT_STATUSES } from "../domain/enrollment-status";
 import { enrollmentVariableColumns, personVariableColumns } from "./enrollment-variables";
@@ -16,8 +16,8 @@ import { filteredScope, sentCount, tabCounts } from "./enrollment-list-sql";
 import { inboxThreadsOfPeople } from "./inbox-thread-lookup";
 import { resolveUnknownEmailSend } from "../email/infrastructure/drizzle-outreach-store";
 import type { CampaignStore, EnrollResult, MailboxRecord, MailboxStore } from "../application/management-ports";
-import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
 import { SEND_COUNTED } from "../domain/send-status";
+import { deleteDraftCampaign, furthestStepOf, setCampaignArchived, setCampaignStatus } from "./campaign-rows";
 
 /** SQL condition for an archive filter on `campaigns`. */
 export const archiveCondition = (filter: ArchiveFilter): SQL | undefined =>
@@ -116,7 +116,7 @@ export const drizzleCampaignStore: CampaignStore = {
       .groupBy(campaignEnrollments.campaignId);
     const unconfirmedBy = new Map(unconfirmed.map((r) => [r.campaignId, r.n]));
 
-    return rows.map((r) => ({ ...r, status: r.status as CampaignStatus, sent: sentBy.get(r.id) ?? 0, unconfirmed: unconfirmedBy.get(r.id) ?? 0 }));
+    return rows.map((r) => ({ ...r, status: r.status, sent: sentBy.get(r.id) ?? 0, unconfirmed: unconfirmedBy.get(r.id) ?? 0 }));
   },
 
   unconfirmedSends: (organizationId, id, olderThan, limit) => unconfirmedSendsOf("email", organizationId, id, olderThan, limit),
@@ -126,7 +126,7 @@ export const drizzleCampaignStore: CampaignStore = {
       .select({ id: campaigns.id, name: campaigns.name, status: campaigns.status, steps: campaigns.steps, archivedAt: campaigns.archivedAt, createdAt: campaigns.createdAt, bouncePause: campaigns.bouncePause })
       .from(campaigns)
       .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), eq(campaigns.channel, "email")));
-    return row ? { ...row, status: row.status as CampaignStatus, steps: row.steps as StepInput[] } : null;
+    return row ? { ...row, status: row.status, steps: row.steps as StepInput[] } : null;
   },
 
   async create(organizationId, input, tx) {
@@ -137,13 +137,7 @@ export const drizzleCampaignStore: CampaignStore = {
     return row.id;
   },
 
-  async furthestStep(organizationId, id, tx) {
-    const [row] = await (tx ?? db)
-      .select({ furthest: sql<number>`coalesce(max(${campaignEnrollments.currentStep}), 0)::int` })
-      .from(campaignEnrollments)
-      .where(and(eq(campaignEnrollments.organizationId, organizationId), eq(campaignEnrollments.campaignId, id)));
-    return row.furthest;
-  },
+  furthestStep: furthestStepOf,
 
   async update(organizationId, id, patch, tx) {
     const set = { ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.steps !== undefined ? { steps: patch.steps } : {}) };
@@ -157,28 +151,11 @@ export const drizzleCampaignStore: CampaignStore = {
     return rows.length > 0;
   },
 
-  async setStatus(organizationId, id, change, handle = db) {
-    const rows = await handle.update(campaigns).set({ status: change.to, ...statusMarks(change) }).where(checkedStatusChange(organizationId, id, change)).returning({ id: campaigns.id });
-    return rows.length > 0;
-  },
+  setStatus: setCampaignStatus,
 
-  async delete(organizationId, id, audit) {
-    return db.transaction(async (tx) => {
-      const rows = await tx.delete(campaigns).where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), eq(campaigns.status, "draft"))).returning({ id: campaigns.id });
-      if (rows.length > 0) await recordAudit(tx, audit);
-      return rows.length > 0;
-    });
-  },
+  delete: deleteDraftCampaign,
 
-  async setArchived(organizationId, id, archived) {
-    // Archive only a completed campaign, in the same statement, so a status change cannot slip in between the check and the write.
-    const rows = await db
-      .update(campaigns)
-      .set({ archivedAt: archived ? new Date() : null })
-      .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), archived ? eq(campaigns.status, "completed") : undefined))
-      .returning({ id: campaigns.id });
-    return rows.length > 0;
-  },
+  setArchived: (organizationId, id, archived) => setCampaignArchived("email", organizationId, id, archived),
 
   enroll(organizationId, id, filter, handle): Promise<EnrollResult> {
     return inTransaction(handle, async (tx) => {
@@ -275,7 +252,7 @@ export const drizzleCampaignStore: CampaignStore = {
   },
 };
 
-async function columnLabels(organizationId: string, tx?: DbHandle) {
+async function columnLabels(organizationId: string, tx?: DbTx) {
   const columns = await (tx ?? db)
     .select({ key: entityColumns.key, name: entityColumns.name })
     .from(entityColumns)
@@ -309,7 +286,7 @@ export const drizzleMailboxStore: MailboxStore = {
     const orgZone = await organizationTimeZone(organizationId);
     return Promise.all(
       rows.map(async (row): Promise<MailboxRecord> => {
-        const hours = (row.workingHours as WorkingHours | null) ?? defaultWorkingHours(orgZone);
+        const hours = (row.workingHours) ?? defaultWorkingHours(orgZone);
         const zone = hours.timeZone;
         const [{ sentToday }] = await db
           .select({ sentToday: sql<number>`count(*)::int` })
@@ -330,7 +307,7 @@ export const drizzleMailboxStore: MailboxStore = {
     const [row] = await db.select(mailboxColumns).from(mailboxes).where(and(eq(mailboxes.organizationId, organizationId), eq(mailboxes.id, id)));
     if (!row) return null;
     const waitingLeads = await drizzleMailboxStore.activeEnrollmentCount(organizationId, id);
-    return { ...row, workingHours: row.workingHours as WorkingHours | null, ownHours: row.workingHours !== null, sentToday: 0, waitingLeads };
+    return { ...row, workingHours: row.workingHours, ownHours: row.workingHours !== null, sentToday: 0, waitingLeads };
   },
 
   async insert(organizationId, input) {

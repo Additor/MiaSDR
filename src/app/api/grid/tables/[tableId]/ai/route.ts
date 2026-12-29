@@ -10,7 +10,7 @@ const post = z.object({
   name: z.string().optional(),
   prompt: z.string().min(1).max(8000),
   outputs: z.array(output).min(1).max(12),
-  afterColumnId: z.string().uuid().optional(),
+  afterColumnId: z.uuid().optional(),
   autoRun: z.boolean().optional(),
   delaySeconds: z.number().int().min(0).max(MAX_DELAY_SECONDS).optional(),
 });
@@ -25,7 +25,7 @@ export const POST = async (request: Request, { params }: RouteContext<"/api/grid
 };
 
 const patch = z.object({
-  columnId: z.string().uuid(),
+  columnId: z.uuid(),
   prompt: z.string().min(1).max(8000).optional(),
   autoRun: z.boolean().optional(),
   delaySeconds: z.number().int().min(0).max(MAX_DELAY_SECONDS).optional(),

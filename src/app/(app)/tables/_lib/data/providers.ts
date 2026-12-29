@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLoad } from "@/app/_lib/use-load";
 import { lookupCents } from "@/contexts/grid/enrichment/domain/enrichment-pricing";
+import { credits } from "./run-request";
 import { gridRequest } from "./client";
-import { formatCount } from "@/shared/format-number";
+import { countOf } from "@/shared/format-number";
 
 export interface ActionInput {
   key: string;
@@ -79,7 +81,7 @@ export function lookupPrice(providerCents: number, action: Pick<ActionSpec, "def
   const cents = lookupCents(providerCents, action);
   if (cents > 0) return `$${(cents / 100).toFixed(cents % 1 === 0 ? 2 : 3)} a lookup`;
   const credits = action?.creditsPerCall ?? 0;
-  return credits > 0 ? `${credits} ${credits === 1 ? "credit" : "credits"} a lookup` : "No price set";
+  return credits > 0 ? `${countOf(credits, "credit")} a lookup` : "No price set";
 }
 
 /** What turning a provider off or disconnecting it touches, as `/api/grid/providers/<id>/impact` returns it. */
@@ -96,8 +98,8 @@ export function impactText(kind: "off" | "disconnect", impact: ProviderImpact | 
       : "MiaSDR could not check which columns use it. The saved key is deleted, and any column that uses it fails until you connect it again.";
   }
   const n = impact.columns.length;
-  const cols = `${n} ${n === 1 ? "column uses" : "columns use"} it`;
-  const waiting = impact.pendingCells > 0 ? ` ${formatCount(impact.pendingCells)} ${impact.pendingCells === 1 ? "cell is" : "cells are"} waiting to run.` : "";
+  const cols = `${countOf(n, "column uses", "columns use")} it`;
+  const waiting = impact.pendingCells > 0 ? ` ${countOf(impact.pendingCells, "cell is", "cells are")} waiting to run.` : "";
   if (kind === "off") {
     if (n === 0) return "No column uses it. You can turn it back on at any time.";
     return `${cols}.${waiting} Their cells wait until you turn it back on, without using an attempt; a column that tries several providers asks the next one meanwhile.`;
@@ -120,11 +122,11 @@ export interface ProviderUsage {
 
 /** "Last 30 days: 120 calls, 84% found, 3 errors, 12 reused, 60 credits, 420 ms typical". */
 export function usageLine(u: ProviderUsage & { days: number }): string {
-  const parts = [`${u.calls} ${u.calls === 1 ? "call" : "calls"}`];
+  const parts = [countOf(u.calls, "call")];
   if (u.calls > 0) parts.push(`${Math.round((u.hits / u.calls) * 100)}% found`);
-  if (u.errors > 0) parts.push(`${u.errors} ${u.errors === 1 ? "error" : "errors"}`);
+  if (u.errors > 0) parts.push(countOf(u.errors, "error"));
   if (u.reused > 0) parts.push(`${u.reused} reused`);
-  if (u.credits > 0) parts.push(`${Number(u.credits.toFixed(2))} ${u.credits === 1 ? "credit" : "credits"}`);
+  if (u.credits > 0) parts.push(credits(u.credits));
   if (u.p50LatencyMs !== null) parts.push(`${u.p50LatencyMs} ms typical`);
   return `Last ${u.days} days: ${parts.join(", ")}`;
 }
@@ -134,34 +136,27 @@ export function useProviders() {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Loads can overlap (a retry, the refresh after a save). Only the latest one writes, so a slow failure never covers a
-  // list that loaded after it.
-  const latest = useRef(0);
 
-  const refresh = useCallback(async () => {
-    const call = ++latest.current;
+  const read = useCallback(async () => {
     const res = await gridRequest<{ catalog: CatalogEntry[]; providers: ProviderView[] }>("/api/grid/providers", "GET");
-    if (call !== latest.current) return;
-    if (res.ok && res.data) {
-      setCatalog(res.data.catalog);
-      setProviders(res.data.providers);
-      setError(null);
-    } else {
-      setError(res.error);
-    }
-    setLoading(false);
+    return () => {
+      if (res.ok && res.data) {
+        setCatalog(res.data.catalog);
+        setProviders(res.data.providers);
+        setError(null);
+      } else {
+        setError(res.error);
+      }
+      setLoading(false);
+    };
   }, []);
+  const refresh = useLoad(read);
 
   /** Loads again behind the skeleton, so a retry shows its work and a second failure shows again. */
   const retry = useCallback(() => {
     setLoading(true);
     setError(null);
     return refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    const handle = setTimeout(() => void refresh(), 0);
-    return () => clearTimeout(handle);
   }, [refresh]);
 
   return { catalog, providers, loading, error, refresh, retry };

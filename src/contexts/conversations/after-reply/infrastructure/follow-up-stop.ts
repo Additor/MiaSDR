@@ -90,7 +90,7 @@ export async function endRunCountingTx(tx: Tx, input: EndRunInput): Promise<{ dr
             tx
               .select({ id: followUpStepRuns.draftId })
               .from(followUpStepRuns)
-              .where(and(eq(followUpStepRuns.followUpRunId, input.runId), isNotNull(followUpStepRuns.draftId), inArray(followUpStepRuns.status, [...OPEN_STEP_STATUSES]))),
+              .where(and(eq(followUpStepRuns.organizationId, input.organizationId), eq(followUpStepRuns.followUpRunId, input.runId), isNotNull(followUpStepRuns.draftId), inArray(followUpStepRuns.status, [...OPEN_STEP_STATUSES]))),
           ),
           sql`${drafts.request}->>'followUpRunId' = ${input.runId}`,
         ),
@@ -101,7 +101,7 @@ export async function endRunCountingTx(tx: Tx, input: EndRunInput): Promise<{ dr
     .update(followUpStepRuns)
     .set({ status: "cancelled", claimToken: null, updatedAt: input.now })
     .where(and(eq(followUpStepRuns.followUpRunId, input.runId), eq(followUpStepRuns.organizationId, input.organizationId), stepMayBecome("cancelled")));
-  await tx.update(followUpRuns).set({ status: input.final, updatedAt: input.now }).where(and(eq(followUpRuns.id, input.runId), runMayBecome(input.final)));
+  await tx.update(followUpRuns).set({ status: input.final, updatedAt: input.now }).where(and(eq(followUpRuns.organizationId, input.organizationId), eq(followUpRuns.id, input.runId), runMayBecome(input.final)));
   await tx.execute(sql`update conversations set next_action_at = null where id = ${run.conversationId} and organization_id = ${input.organizationId} and workflow_state = 'waiting'`);
   await recordEvent(tx, {
     organizationId: input.organizationId,

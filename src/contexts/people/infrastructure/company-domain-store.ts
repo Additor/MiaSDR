@@ -1,12 +1,14 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { TRY_AGAIN, violatedConstraint } from "@/platform/db/errors";
 import { companies, companyDomainAliases } from "@/platform/db/schema";
 import { ConflictError, ValidationError } from "@/shared/errors";
 import { checkCompanyDomain } from "../domain/company-domain";
+import { likeContains } from "@/shared/like";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /*
- * Company domains and their other domains (`company_domain_aliases`), plan 4.3 and 4.5 of
+ * Company domains and their other domains (`company_domain_aliases`), see
  * "Contacts and Companies CRUD" in docs/decisions.md. Every writer of one domain takes `leads-company-domain:{org}:{domain}` before
  * it reads the aliases (the import holds `leads-import:{org}` instead, which every alias writer takes first), so a person save
  * and a merge of that domain run one after the other. Two guard triggers back the rule up.
@@ -16,8 +18,8 @@ import { checkCompanyDomain } from "../domain/company-domain";
 export const DOMAIN_GUARD_CONSTRAINTS: ReadonlySet<string> = new Set(["company_domain_is_alias", "alias_is_company_domain"]);
 
 /** Holds the domain until commit, hashed as the other leads locks are. */
-export async function lockCompanyDomain(tx: DbHandle, organizationId: string, domain: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`leads-company-domain:${organizationId}:${domain}`}, 0))`);
+export async function lockCompanyDomain(tx: DbTx, organizationId: string, domain: string): Promise<void> {
+  await advisoryLockTx(tx, lockKeys.companyDomain(organizationId, domain));
 }
 
 export interface ResolvedCompany {
@@ -35,7 +37,7 @@ export interface ResolvedCompany {
  * row `FOR KEY SHARE`, else an insert. The conflict arm covers a company an import inserted under `leads-import` and not the
  * domain lock. `domain` is normalized. The caller compares `name` with what it was sent.
  */
-export async function resolveCompanyDomain(tx: DbHandle, organizationId: string, domain: string, input: { name: string | null }): Promise<ResolvedCompany> {
+export async function resolveCompanyDomain(tx: DbTx, organizationId: string, domain: string, input: { name: string | null }): Promise<ResolvedCompany> {
   await lockCompanyDomain(tx, organizationId, domain);
   const [alias] = await tx
     .select({ companyId: companyDomainAliases.companyId })
@@ -77,7 +79,7 @@ export async function resolveCompanyDomain(tx: DbHandle, organizationId: string,
  * A company whose last contact moved away or went stays in Companies. Stamps `crm_listed_at` on each of these companies that
  * has no stamp and no contact left. Run after the people writes, in the same transaction.
  */
-export async function stampCompaniesLeftByContacts(tx: DbHandle, organizationId: string, companyIds: readonly string[]): Promise<void> {
+export async function stampCompaniesLeftByContacts(tx: DbTx, organizationId: string, companyIds: readonly string[]): Promise<void> {
   const ids = [...new Set(companyIds)];
   if (ids.length === 0) return;
   await tx
@@ -94,7 +96,7 @@ export async function stampCompaniesLeftByContacts(tx: DbHandle, organizationId:
 }
 
 /** Domain to the kept company's domain, for the import: the aliases among these domains. */
-export async function aliasTargets(tx: DbHandle, organizationId: string, domains: readonly string[]): Promise<Map<string, string>> {
+export async function aliasTargets(tx: DbTx, organizationId: string, domains: readonly string[]): Promise<Map<string, string>> {
   const result = new Map<string, string>();
   const unique = [...new Set(domains)];
   for (let i = 0; i < unique.length; i += 5000) {
@@ -158,15 +160,13 @@ export interface CompanySearchRow {
   listed: boolean;
 }
 
-const likeEscape = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
-
 /**
  * Companies whose name, domain or other domain contains `q`, at most 20, by name. `all` includes companies that are not listed
  * in Companies (leads only), for the merge picker.
  */
 export async function searchCompanies(organizationId: string, q: string, options: { all?: boolean } = {}): Promise<CompanySearchRow[]> {
   const text = q.trim().toLowerCase().slice(0, 200);
-  const pattern = `%${likeEscape(text)}%`;
+  const pattern = likeContains(text);
   const match = text
     ? sql`(lower(coalesce(companies.name, '')) like ${pattern} or companies.domain like ${pattern} or exists (select 1 from company_domain_aliases a where a.organization_id = companies.organization_id and a.company_id = companies.id and a.domain like ${pattern}))`
     : undefined;

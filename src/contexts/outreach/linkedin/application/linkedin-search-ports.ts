@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { SearchAction, SearchStatus } from "../domain/linkedin-search";
 import type { LinkedInCampaignStore } from "./linkedin-campaigns";
 import type { LinkedInGatewayProvider, SearchItem } from "./linkedin-ports";
@@ -71,7 +71,8 @@ export interface SearchPageClaim {
   quotaLeft: number;
   gapSeconds: [number, number];
   account: { id: string; providerAccountId: string };
-  /** Identifies this claim. A write from an expired claim finds a different value and changes nothing. */
+  /** Identify this claim together. A write from an expired claim finds different values and changes nothing. */
+  claimToken: string | null;
   leaseUntil: Date;
 }
 
@@ -106,7 +107,7 @@ export interface LinkedInSearchEngineStore {
      * `reserved`: what the account's allowance already holds for this read. `note`: stays on the finished search for a person.
      * `openOperation`: the action this read came from. It closes in this transaction, so a failure leaves it to be read again, and a repeat writes nothing.
      */
-    page: { results: (tx: DbHandle) => Promise<FoundResult[]>; received: number; reserved?: number; note?: string | null; openOperation?: string; nextCursor: string | null; totalEstimate: number | null; done: boolean },
+    page: { results: (tx: DbTx) => Promise<FoundResult[]>; received: number; reserved?: number; note?: string | null; openOperation?: string; nextCursor: string | null; totalEstimate: number | null; done: boolean },
     now: Date,
     gapSeconds: number,
   ): Promise<RecordedPage | null>;
@@ -129,7 +130,7 @@ export interface SearchLeadSinkInput {
   campaignId: string | null;
   people: Array<{ key: string; profile: string; name: string | null; headline: string | null; memberId?: string | null; url?: string | null }>;
   /** The page transaction: leads and enrollments commit with the stored page, or not at all. */
-  tx?: DbHandle;
+  tx?: DbTx;
 }
 
 /** Narrow port to the people context: create or match leads for found people, and enroll them when a campaign is set. */

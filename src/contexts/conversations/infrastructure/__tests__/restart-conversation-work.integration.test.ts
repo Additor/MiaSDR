@@ -5,7 +5,7 @@ import type { FakeMailboxProvider } from "@/contexts/outreach/email/infrastructu
 import { ConflictError, NotFoundError, type Actor } from "@/shared/errors";
 import type { Job } from "@/platform/jobs/types";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 /** Set `fault.createRun` to make the next run write fail inside the restart transaction, after its row went in. */
 const fault = vi.hoisted(() => ({ createRun: null as Error | null }));
@@ -64,7 +64,7 @@ describeDb("restart conversation work: type change, correction, stale drafts", (
     const replyDeps = { store: stores.replies, ai: resolver, mailer: createReplyMailer(() => mailbox), now: clock, newToken: () => `tok-${Math.random().toString(36).slice(2)}` };
     const followUpDeps = { runs: stores.runs, now: clock };
     const arDeps = { flows: stores.flows, now: clock };
-    const replyHandlingDeps = { store: stores.crm, inbox: (await import("../drizzle-inbox-store")).drizzleInboxStore, now: clock, replay: { email: composition.ingestInbound, linkedin: composition.ingestInboundLinkedInMessage } };
+    const replyHandlingDeps = { store: stores.crm, now: clock, replay: { email: composition.ingestInbound, linkedin: composition.ingestInboundLinkedInMessage } };
     return {
       org,
       user,

@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useCallback, useRef, useState, type SyntheticEvent } from "react";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { callApi } from "@/app/_lib/api-client";
+import { useAfterRender } from "@/app/_lib/use-after-render";
+import { useLoad } from "@/app/_lib/use-load";
 
 export interface MergeFieldItem {
   token: string;
@@ -24,15 +26,12 @@ const GROUPS: Array<[MergeFieldItem["group"], string]> = [
 /** Loads the field list once. A failed load leaves the picker empty and the editor usable. */
 export function useMergeFields(): MergeFieldItem[] {
   const [fields, setFields] = useState<MergeFieldItem[]>([]);
-  useEffect(() => {
-    let live = true;
-    void callApi<{ fields: MergeFieldItem[] }>("/api/merge-fields", "GET").then((result) => {
-      if (live && result.ok && result.data) setFields(result.data.fields);
-    });
-    return () => {
-      live = false;
-    };
+  const readFields = useCallback(async () => {
+    const result = await callApi<{ fields: MergeFieldItem[] }>("/api/merge-fields", "GET");
+    const loaded = result.data?.fields;
+    return loaded ? () => setFields(loaded) : null;
   }, []);
+  useLoad(readFields);
   return fields;
 }
 
@@ -49,10 +48,7 @@ export function useFieldInsert(opts: {
   fallback: () => { index: number; field: string };
 }) {
   const spot = useRef<Spot | null>(null);
-  const optsRef = useRef(opts);
-  useEffect(() => {
-    optsRef.current = opts;
-  });
+  const afterRender = useAfterRender();
 
   const track = useCallback(
     (index: number, field: string) => (event: SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -62,8 +58,8 @@ export function useFieldInsert(opts: {
     [],
   );
 
-  const insert = useCallback((token: string) => {
-    const o = optsRef.current;
+  const insert = (token: string) => {
+    const o = opts;
     const target = spot.current ?? { ...o.fallback(), start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER };
     const text = o.getText(target.index, target.field);
     const start = Math.min(target.start, text.length);
@@ -72,12 +68,12 @@ export function useFieldInsert(opts: {
     o.setText(target.index, target.field, text.slice(0, start) + piece + text.slice(end));
     const caret = start + piece.length;
     spot.current = { index: target.index, field: target.field, start: caret, end: caret };
-    requestAnimationFrame(() => {
+    afterRender(() => {
       const el = document.getElementById(o.idFor(target.index, target.field)) as HTMLInputElement | HTMLTextAreaElement | null;
       el?.focus();
       el?.setSelectionRange(caret, caret);
     });
-  }, []);
+  };
 
   return { track, insert };
 }

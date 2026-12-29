@@ -1,5 +1,6 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { planCompanyEdit, type CompanyEditInput, type CompanyEditPlan } from "../domain/company-edit";
+import { isUuid } from "@/shared/uuid";
 
 /*
  * Leads owns the `companies` row: imports and the lead form create it by domain, and this use case edits its name,
@@ -19,10 +20,8 @@ export interface CompanyDeps {
   companies: CompanyStore;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export async function updateCompany(deps: CompanyDeps, actor: Actor, companyId: string, input: CompanyEditInput): Promise<void> {
-  if (!UUID.test(companyId)) throw new NotFoundError("Company not found");
+  if (!isUuid(companyId)) throw new NotFoundError("Company not found");
   const plan = planCompanyEdit(input);
   if (plan.issues.length > 0) throw new ValidationError(plan.issues[0], plan.issues.map((message) => ({ message })));
   if (!(await deps.companies.update(actor.organizationId, companyId, plan))) throw new NotFoundError("Company not found");

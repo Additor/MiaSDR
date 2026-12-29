@@ -42,6 +42,7 @@ import { SendingRules } from "./_components/sending-rules";
 import { StartBlockers } from "./_components/start-blockers";
 import { StepsEditor } from "./_components/steps-editor";
 import { UnconfirmedSends } from "./_components/unconfirmed-sends";
+import { isUuid } from "@/shared/uuid";
 
 export const metadata: Metadata = { title: "Campaign" };
 
@@ -63,7 +64,7 @@ async function Campaign({ params, searchParams }: { params: PageProps<"/campaign
   await connection();
   const { id } = await params;
   // A path that is not a UUID cannot match a row, and Postgres would reject it as a server error.
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const rawParams = await searchParams;
   const query = parseLeadsQuery(rawParams);
   const tab = parseCampaignTab(rawParams.tab);

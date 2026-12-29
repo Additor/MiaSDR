@@ -250,11 +250,11 @@ describeDb("one enrollment rule", () => {
       const p = await person(tag());
       await suppress(p, "bounced");
       const [{ email: address }] = await sql<{ email: string }[]>`select email from people where id = ${p}`;
-      expect(await suppressAddressTx(db, { organizationId: org.organizationId, email: address, reason: "unsubscribed" })).toEqual({ email: address, added: false });
+      expect(await db.transaction((tx) => suppressAddressTx(tx, { organizationId: org.organizationId, email: address, reason: "unsubscribed" }))).toEqual({ email: address, added: false });
       const [{ reason }] = await sql<{ reason: string }[]>`select reason from suppression_list where organization_id = ${org.organizationId} and email = ${address}`;
       expect(reason).toBe("unsubscribed");
       // A later bounce changes nothing: the request to be left alone still holds.
-      await suppressAddressTx(db, { organizationId: org.organizationId, email: address, reason: "bounced" });
+      await db.transaction((tx) => suppressAddressTx(tx, { organizationId: org.organizationId, email: address, reason: "bounced" }));
       expect((await sql<{ reason: string }[]>`select reason from suppression_list where organization_id = ${org.organizationId} and email = ${address}`)[0].reason).toBe("unsubscribed");
     });
   });

@@ -45,6 +45,8 @@ describeDb("knowledge_documents_latest_version_fk", () => {
       const [doc] = await tx`insert into knowledge_documents (organization_id, title, kind, latest_version) values (${w.org}, 'late version', 'unsorted', 3) returning id`;
       await tx`insert into knowledge_document_versions (organization_id, document_id, version, content) values (${w.org}, ${doc.id}, 3, 'c')`;
     });
+    const stored = await sql`select title, latest_version from knowledge_documents where organization_id = ${w.org} and title in ('doc first', 'late version') order by title`;
+    expect(stored).toEqual([{ title: "doc first", latest_version: 1 }, { title: "late version", latest_version: 3 }]);
   });
 
   it("accepts latest_version raised before its row exists when the row follows in the same transaction", async () => {

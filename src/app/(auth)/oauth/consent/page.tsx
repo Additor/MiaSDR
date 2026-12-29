@@ -12,6 +12,7 @@ import { consentChoices, consentExtras } from "@/contexts/agent-access/applicati
 import { mcpTokenDeps } from "@/contexts/agent-access/infrastructure/mcp-composition";
 import { env } from "@/shared/env";
 import { ConsentForm } from "./consent-form";
+import { firstParam } from "@/shared/page-param";
 
 export const metadata: Metadata = { title: "Connect an app" };
 
@@ -22,8 +23,6 @@ export default function ConsentPage({ searchParams }: { searchParams: Promise<Re
     </Suspense>
   );
 }
-
-const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 function hostOf(url: string): string | null {
   try {
@@ -40,12 +39,12 @@ async function Consent({ searchParams }: { searchParams: Promise<Record<string, 
   const ctx = await requireOrgContext();
   const actor = toActor(ctx);
   const params = await searchParams;
-  const clientId = one(params.client_id);
+  const clientId = firstParam(params.client_id) ?? "";
   const client = await oauthClientFor(clientId, await headers());
   const deps = mcpTokenDeps();
   const settings = await deps.store.settings(actor.organizationId);
-  const choices = consentChoices(settings, actor.role, MCP_SEND_ENABLED, one(params.scope));
-  const extras = consentExtras(settings, actor.role, { spend: MCP_SPEND_ENABLED, irreversible: MCP_IRREVERSIBLE_ENABLED }, one(params.scope));
+  const choices = consentChoices(settings, actor.role, MCP_SEND_ENABLED, firstParam(params.scope) ?? "");
+  const extras = consentExtras(settings, actor.role, { spend: MCP_SPEND_ENABLED, irreversible: MCP_IRREVERSIBLE_ENABLED }, firstParam(params.scope) ?? "");
   // A metadata document proves the app controls its address. A self-registered app wrote its own name.
   const verifiedHost = clientId.startsWith("https://") ? hostOf(clientId) : null;
   return (
@@ -53,7 +52,7 @@ async function Consent({ searchParams }: { searchParams: Promise<Record<string, 
       clientName={client?.client_name ?? "An app"}
       found={client !== null}
       verifiedHost={verifiedHost}
-      redirectHost={hostOf(one(params.redirect_uri))}
+      redirectHost={hostOf(firstParam(params.redirect_uri) ?? "")}
       mcpOn={settings.enabled}
       choices={choices}
       extras={extras}

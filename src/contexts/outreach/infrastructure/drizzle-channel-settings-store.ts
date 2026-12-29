@@ -1,13 +1,13 @@
 import { and, eq } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { channelSettings } from "@/platform/db/schema";
 import { mergeChannelSettings } from "@/contexts/tenancy/infrastructure/channel-settings";
 import type { ChannelSettingsStore } from "../email/application/email-rules";
 import { senderPostalAddress } from "../domain/send-policy";
 
 /** The address a campaign's footer carries. With `tx`, an agent's launch reads it inside the transaction that holds the campaign. */
-export async function readSenderPostalAddress(organizationId: string, tx: DbHandle = db): Promise<string | null> {
-  const [row] = await tx
+export async function readSenderPostalAddress(organizationId: string, tx?: DbTx): Promise<string | null> {
+  const [row] = await (tx ?? db)
     .select({ values: channelSettings.values })
     .from(channelSettings)
     .where(and(eq(channelSettings.organizationId, organizationId), eq(channelSettings.channel, "email")));

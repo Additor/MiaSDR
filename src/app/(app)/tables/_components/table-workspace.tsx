@@ -9,9 +9,9 @@ import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { EmptyState } from "@/components/shell/empty-state";
 import { ErrorState } from "@/components/shell/error-state";
 import { PageSkeleton } from "@/components/shell/page-skeleton";
-import { countOf, formatCount } from "@/shared/format-number";
+import { countOf, formatCount, nounFor } from "@/shared/format-number";
 import { gridUrl } from "../_lib/data/client";
-import { CellRequestContext, RESOLVE_CONFLICT_FIRST } from "../_lib/data/cell-request";
+import { CellRequestContext } from "../_lib/data/cell-request";
 import { deleteRowsReport, deleteRowsTitle } from "../_lib/edit/delete-rows";
 import { emptySelection, pruneSelection, type RowSelection } from "../_lib/view/selection";
 import { useGridTable } from "../_lib/data/use-grid-table";
@@ -20,6 +20,7 @@ import { withGridFocus } from "../_lib/edit/history-focus";
 import { layoutPins, pinPhoneNotice, withPin } from "../_lib/view/pin-layout";
 import { filtersNarrow, keepsTableOrder, setSort, toggleHidden, withRunFailures } from "../_lib/view/view";
 import { useIsMobile } from "@/components/hooks/use-mobile";
+import { useAfterRender } from "@/app/_lib/use-after-render";
 import { effectiveColumnType, RUNNABLE_TYPES } from "@/contexts/grid/domain/column-types";
 import { pasteSummary, type BlockPasteRequest } from "../_lib/edit/paste";
 import type { GridColumn } from "../_lib/data/types";
@@ -39,6 +40,8 @@ import { PushCampaignDialog } from "./push-campaign-dialog";
 import { RunDialog } from "./run-controls";
 import { TableToolbar } from "./table-toolbar";
 import { ViewBar } from "./view-bar";
+import { downloadFile } from "@/app/_lib/download-file";
+import { useLeaveGuard } from "@/components/shell/use-leave-guard";
 
 type Open =
   | { kind: "import" }
@@ -54,13 +57,15 @@ type Open =
 interface Props {
   tableId: string;
   /** Hands the workbook the open table's `settle`, for a request about this table sent from outside it (duplicate). */
-  onSettle?: (settle: (() => Promise<boolean>) | null) => void;
+  onSettle?: (settle: (() => Promise<string | null>) | null) => void;
 }
 
 /** One table: toolbar, the grid and every dialog that acts on it. Remount with a new key per table. */
 export function TableWorkspace({ tableId, onSettle }: Props) {
   const grid = useGridTable(tableId);
   const { settle } = grid;
+  // Edits a failed save left behind go out on the next poll; closing the page before that would lose them.
+  useLeaveGuard(grid.unsaved);
   useEffect(() => {
     onSettle?.(settle);
     return () => onSettle?.(null);
@@ -68,6 +73,7 @@ export function TableWorkspace({ tableId, onSettle }: Props) {
   const [selection, setSelection] = useState<RowSelection>(emptySelection);
   const [dialog, setDialog] = useState<Open | null>(null);
   const [focusToken, setFocusToken] = useState(0);
+  const afterRender = useAfterRender();
   const [reveal, setReveal] = useState<{ key: string; token: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -163,8 +169,8 @@ export function TableWorkspace({ tableId, onSettle }: Props) {
     if (!res.ok) return res.error ?? "Could not add the rows.";
     for (let i = 0, pages = pagesToReachEnd(grid.total + count, 200, 200); i < pages; i += 1) await grid.loadMore();
     toast.success(`Added ${countOf(count, "row")}.`);
-    // The grid is the one scroll container with role "grid". Wait a frame so the new rows are laid out.
-    requestAnimationFrame(() => {
+    // The grid is the one scroll container with role "grid". It is as tall as its rows once they are on screen.
+    afterRender(() => {
       const scroller = document.querySelector<HTMLElement>('[role="grid"]');
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
     });
@@ -217,29 +223,12 @@ export function TableWorkspace({ tableId, onSettle }: Props) {
     setBusy(true);
     try {
       // The file holds stored cells, so queued edits land first.
-      if (!(await grid.settle())) return void toast.message(RESOLVE_CONFLICT_FIRST, { id: "grid-history" });
-      const response = await fetch(gridUrl.sub(tableId, "export"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        // The server resolves the member's own view, so a filter, a sort and a personal view all carry over without the client sending them.
-        body: JSON.stringify({ ...(onlySelected ? { rowIds: selectedIds } : { useView: true, search: grid.search.trim() }), columnKeys: visible.map((c) => c.key) }),
-      });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        return void toast.error(body?.error ?? "Could not export.");
-      }
-      const blob = await response.blob();
-      const match = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = match?.[1] ?? `${grid.table?.name ?? "table"}.csv`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      toast.error("Could not reach the server.");
+      const waits = await grid.settle();
+      if (waits) return void toast.message(waits, { id: "grid-history" });
+      // The server resolves the member's own view, so a filter, a sort and a personal view all carry over without the client sending them.
+      const body = { ...(onlySelected ? { rowIds: selectedIds } : { useView: true, search: grid.search.trim() }), columnKeys: visible.map((c) => c.key) };
+      const problem = await downloadFile(gridUrl.sub(tableId, "export"), body, `${grid.table?.name ?? "table"}.csv`);
+      if (problem) toast.error(problem);
     } finally {
       setBusy(false);
     }
@@ -469,8 +458,8 @@ export function TableWorkspace({ tableId, onSettle }: Props) {
           onOpenChange={(open) => !open && closeDialog()}
           title={deleteRowsTitle(dialog.count, grid.table.name)}
           description="The rows and their run history are removed from this table. This cannot be undone."
-          confirmLabel={dialog.count === 1 ? "Delete row" : "Delete rows"}
-          cancelLabel={dialog.count === 1 ? "Keep row" : "Keep rows"}
+          confirmLabel={`Delete ${nounFor(dialog.count, "row")}`}
+          cancelLabel={`Keep ${nounFor(dialog.count, "row")}`}
           pendingLabel="Deleting…"
           destructive
           onConfirm={deleteSelected}

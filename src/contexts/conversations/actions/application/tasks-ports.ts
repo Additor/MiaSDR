@@ -73,7 +73,6 @@ export interface TaskStore {
   }): Promise<boolean>;
   setCompleted(input: { organizationId: string; taskId: string; actorUserId: string; completed: boolean; now: Date }): Promise<boolean>;
   delete(organizationId: string, taskId: string): Promise<boolean>;
-  /** True when the user belongs to the organization. */
 
   getNote(organizationId: string, scope: NoteScope, noteId: string): Promise<NoteRow | null>;
   updateNote(input: { organizationId: string; scope: NoteScope; noteId: string; title: string | null; body: string }): Promise<boolean>;

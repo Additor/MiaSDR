@@ -3,6 +3,7 @@ import { linkedinSlug } from "../../../domain/linkedin";
 import { gatewayErrorFrom, IDENTITY_GONE } from "./edges-errors";
 import { EdgesClient, EdgesRequestError, type EdgesClientOptions } from "./edges-http";
 import { acoaaOf, edgesTime, listOf, normalizedText, obj, ownProfileFrom, profileFrom, publicProfileUrl, recipientUrl, rows, searchItemFrom, str, lookupUrl } from "./edges-people";
+import { DAY_MS } from "@/shared/utc-day";
 
 const MAX_NOTE = 300;
 const MAX_MESSAGE = 8000;
@@ -12,7 +13,6 @@ const MAX_PAGES = 10;
 /** An invitation made this long before the claim is an earlier one. */
 const SEND_SLACK_MS = 10 * 60_000;
 const CLOCK_SLACK_MS = 60_000;
-const DAY_MS = 86_400_000;
 /** Edges limits management calls to 2 a second on its lower plans. */
 const LIST_PACE_MS = 600;
 

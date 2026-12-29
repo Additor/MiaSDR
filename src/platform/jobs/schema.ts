@@ -19,6 +19,8 @@ export const jobRuns = pgTable(
     slot: text("slot").notNull(),
     status: text("status").notNull().default("running"),
     leaseUntil: tstz("lease_until"),
+    /** Written by each claim. Statements that end the claim filter with `heldSince`. */
+    claimToken: uuid("claim_token"),
     startedAt: tstz("started_at").defaultNow().notNull(),
     finishedAt: tstz("finished_at"),
     error: text("error"),

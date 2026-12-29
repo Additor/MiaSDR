@@ -1,4 +1,5 @@
 import { env } from "@/shared/env";
+import { escapeHtml } from "@/shared/text";
 
 interface AuthEmail {
   to: string;
@@ -6,9 +7,6 @@ interface AuthEmail {
   text: string;
   html: string;
 }
-
-const escapeHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function authEmail(input: { to: string; subject: string; intro: string; action: string; url: string; outro?: string }): AuthEmail {
   const text = [input.intro, "", `${input.action}: ${input.url}`, ...(input.outro ? ["", input.outro] : [])].join("\n");

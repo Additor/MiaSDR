@@ -4,10 +4,11 @@ import { violatedConstraint } from "@/platform/db/errors";
 import { knowledgeDocuments, knowledgeDocumentVersions } from "@/platform/db/schema";
 import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
 import { ConflictError } from "@/shared/errors";
-import type { BrainItemDetail, BrainItemRow, BrainListFilter, BrainStore } from "../application/brain-items";
+import type { BrainItemRow, BrainListFilter, BrainStore } from "../application/brain-items";
 import type { BrainItemChange } from "../domain/brain-item";
 import type { BrainKind } from "../domain/brain-kinds";
 import { SINGLE_ITEM_KIND } from "../domain/brain-kinds";
+import { likeContains } from "@/shared/like";
 
 const COMPANY_PROFILE_INDEX = "knowledge_company_profile_uq";
 
@@ -27,8 +28,6 @@ const rowColumns = {
 
 const latestVersion = and(eq(knowledgeDocumentVersions.documentId, knowledgeDocuments.id), eq(knowledgeDocumentVersions.version, knowledgeDocuments.latestVersion));
 
-/** A pattern that matches `q` literally: `%` and `_` in what a person typed mean themselves. */
-const contains = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** The one active company profile a unique index allows, said as the conflict a person can act on. */
 function asConflict(error: unknown): unknown {
@@ -55,7 +54,7 @@ function filterOf(organizationId: string, filter: BrainListFilter) {
     eq(knowledgeDocuments.active, filter.active),
     filter.kinds ? inArray(knowledgeDocuments.kind, [...filter.kinds]) : undefined,
     filter.legacyOnly ? isNull(knowledgeDocumentVersions.structuredData) : undefined,
-    filter.q ? ilike(knowledgeDocuments.title, contains(filter.q)) : undefined,
+    filter.q ? ilike(knowledgeDocuments.title, likeContains(filter.q)) : undefined,
   );
 }
 
@@ -111,7 +110,7 @@ export const brainStoreIn = (handle: DbHandle): BrainStore => ({
       .from(knowledgeDocuments)
       .innerJoin(knowledgeDocumentVersions, latestVersion)
       .where(and(eq(knowledgeDocuments.id, id), eq(knowledgeDocuments.organizationId, organizationId)));
-    return (row as BrainItemDetail | undefined) ?? null;
+    return (row) ?? null;
   },
 
   async create(organizationId, actorUserId, item) {
@@ -171,7 +170,7 @@ export const brainStoreIn = (handle: DbHandle): BrainStore => ({
             latestVersion: version,
             revision: doc.revision + 1,
           })
-          .where(eq(knowledgeDocuments.id, id));
+          .where(and(eq(knowledgeDocuments.organizationId, organizationId), eq(knowledgeDocuments.id, id)));
 
         const archivedNow = change.active === false && doc.active;
         const restoredNow = change.active === true && !doc.active;

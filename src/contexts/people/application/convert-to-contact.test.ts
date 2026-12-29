@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import {
   convertToContact,
@@ -101,8 +101,8 @@ function fakeWorld() {
     },
   };
 
-  const tx = {} as DbHandle;
-  async function transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T> {
+  const tx = {} as DbTx;
+  async function transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
     const snapshot = structuredClone({ people: [...world.people], enrollments: world.enrollments, runs: world.runs, events: world.events });
     try {
       return await fn(tx);

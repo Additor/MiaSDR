@@ -7,7 +7,6 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/headers", async () => (await import("@/test-support/route-client")).nextHeadersStandIn());
 vi.mock("next/server", async (original) => (await import("@/test-support/route-client")).nextServerStandIn(await original()));
 
-/** Needs TEST_DATABASE_URL pointing at a migrated Postgres. */
 /** No running campaign reads any field. */
 const noUse = { runningCampaignsLosing: async () => [] };
 

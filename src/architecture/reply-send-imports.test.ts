@@ -53,18 +53,18 @@ describe("reply send imports", () => {
     const importers = sourceFiles(path.join(ROOT, "src"))
       .map(posix)
       .filter((file) => file !== SEND_COMPOSITION && specifiersOf(file, disk).some((specifier) => resolveSource(file, specifier, disk) === SEND_COMPOSITION));
-    expect(importers.sort()).toEqual([...SEND_IMPORTERS].sort());
+    expect(importers.sort(), "Only a person's Send and an allowed agent's Send reach these deps. Take the reply deps that cannot send from the composition file.").toEqual([...SEND_IMPORTERS].sort());
   });
 
   it("builds the sending adapters in the send deps module only", () => {
     const builders = sourceFiles(path.join(ROOT, "src"))
       .map(posix)
       .filter((file) => !SENDING.includes(file) && specifiersOf(file, disk).some((specifier) => SENDING.slice(1).includes(resolveSource(file, specifier, disk) ?? "")));
-    expect(builders).toEqual([]);
+    expect(builders, "Take the reply deps from the composition file: its mailer looks in a mailbox and cannot send.").toEqual([]);
   });
 
   it.each(NO_SEND_ENTRIES)("keeps %s from reaching a port that sends except through %s", (entry, allowed) => {
-    expect(sendingReach(entry, allowed)).toEqual([]);
+    expect(sendingReach(entry, allowed), "This path of imports reaches a port that sends. Import the use case or the type you need from a module that does not.").toEqual([]);
   });
 
   it("reaches the send deps from the MCP endpoint through send_reply", () => {

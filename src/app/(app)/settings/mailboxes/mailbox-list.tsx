@@ -3,7 +3,7 @@
 import { useServerDraft } from "@/app/_lib/use-server-draft";
 import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type SubmitEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -19,7 +19,7 @@ import { orThrow, runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow, toastResult, useApiAction } from "@/app/_lib/use-api-action";
 import type { TestSendResult } from "@/contexts/outreach/email/application/send-test-email";
-import { formatCount } from "@/shared/format-number";
+import { countOf, formatCount } from "@/shared/format-number";
 import { cn } from "@/components/ui/utils";
 import { AdminNotice } from "../admin-notice";
 import { RULED_LIST, RULED_ROW, SettingsSection } from "../settings-section";
@@ -42,7 +42,7 @@ interface Mailbox {
 
 /** What happens to leads waiting on a mailbox that stops sending. */
 function waitingWarning(count: number, hours: number) {
-  return `${formatCount(count)} lead${count === 1 ? " waits" : "s wait"} for follow-ups on this mailbox; after ${hours} hour${hours === 1 ? "" : "s"} another mailbox takes over and the thread breaks.`;
+  return `${countOf(count, "lead waits", "leads wait")} for follow-ups on this mailbox; after ${countOf(hours, "hour")} another mailbox takes over and the thread breaks.`;
 }
 
 /** Mirrors the send-time domain policy: a connected mailbox outside the list does not send. */
@@ -79,7 +79,7 @@ export function MailboxList({
   const pending = isBusy("connect");
   const refresh = () => router.refresh();
 
-  function connect(event: FormEvent<HTMLFormElement>) {
+  function connect(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);

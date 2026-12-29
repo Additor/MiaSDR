@@ -1,6 +1,6 @@
 import { sql as dsql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { ConflictError } from "@/shared/errors";
 import { bootDealsKit, holdLocks, sqlState, waitForLockWaiters, type DealsKit, type DealsOrg } from "@/test-support/deals-test-kit";
 import type { ContactDeleteDeps, ContactDeletePreview } from "../../application/contact-delete";
@@ -384,7 +384,7 @@ describeDb("person delete races", () => {
         leadDeps.transaction((tx) => {
           statements.push(0);
           const index = statements.length - 1;
-          return fn(counted(tx as DbHandle & object, () => (statements[index] += 1)));
+          return fn(counted(tx as DbTx & object, () => (statements[index] += 1)));
         }),
     };
     const outcome = await leads.deleteLeads(deps, f.owner, { filter: { query: tag }, confirmCount: 10000 });

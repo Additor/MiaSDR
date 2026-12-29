@@ -68,7 +68,8 @@ describeDb("messages_reject_immutable_update column coverage", () => {
       await sql`update messages set important = true where id = ${w.message}`;
       await sql`update messages set opened_at = now() where id = ${w.message}`;
       await sql`update messages set important = false, opened_at = null where id = ${w.message}`;
-      await sql`update messages set body_text = body_text, subject = subject, raw = raw where id = ${w.message}`;
+      const stored = await sql`update messages set body_text = body_text, subject = subject, raw = raw where id = ${w.message} returning important, opened_at`;
+      expect(stored).toEqual([{ important: false, opened_at: null }]);
     });
 
     it.each([

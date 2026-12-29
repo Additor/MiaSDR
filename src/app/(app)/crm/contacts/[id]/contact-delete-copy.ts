@@ -1,3 +1,6 @@
+import { countOf } from "@/shared/format-number";
+import { upperFirst } from "@/shared/text";
+
 /**
  * Wording of the contact delete row and dialog ("Contacts and Companies CRUD" in docs/decisions.md). Pure, so the
  * page, the dialog and `contact-delete-copy.test.ts` read the same lines. `name` is `contactLabel`: the full name, else the
@@ -29,8 +32,6 @@ export interface DeletePreview {
   linkedinOnlyBlock: boolean;
 }
 
-export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const CANNOT_DELETE = "This contact cannot be deleted.";
 export const COUNTS_INTRO = "It also deletes:";
 
@@ -39,7 +40,7 @@ export function blockerText(blocker: DeleteBlocker, name: string, time: (iso: st
   const Name = upperFirst(name);
   switch (blocker.reason) {
     case "open_deals":
-      return `${Name} has ${count(blocker.deals.length, "open deal", "open deals")}. Close or delete them first.`;
+      return `${Name} has ${countOf(blocker.deals.length, "open deal", "open deals")}. Close or delete them first.`;
     case "send_in_flight":
       return `A message to ${name} is still sending. Try again in a few minutes.`;
     case "recent_send":
@@ -56,15 +57,15 @@ export function countLines(counts: DeleteCounts): string[] {
   const lines: string[] = [];
   const { won, lost, wonTitles } = counts.deals;
   if (won + lost > 0) {
-    const parts = [won > 0 ? count(won, "won deal", "won deals") : null, lost > 0 ? count(lost, "lost deal", "lost deals") : null].filter(Boolean);
+    const parts = [won > 0 ? countOf(won, "won deal", "won deals") : null, lost > 0 ? countOf(lost, "lost deal", "lost deals") : null].filter(Boolean);
     const titles = won > 0 && wonTitles.length > 0 ? ` Won: ${wonTitles.join(", ")}.` : "";
     lines.push(`${parts.join(" and ")}. They leave the Pipeline and its totals.${titles}`);
   }
-  if (counts.notes > 0) lines.push(count(counts.notes, "note", "notes"));
-  if (counts.tasks > 0) lines.push(count(counts.tasks, "task", "tasks"));
-  if (counts.events > 0) lines.push(count(counts.events, "history line", "history lines"));
-  if (counts.threads > 0) lines.push(`${count(counts.threads, "conversation", "threads")} with ${count(counts.messages, "message", "messages")}`);
-  if (counts.sends > 0) lines.push(`${count(counts.sends, "campaign send", "campaign sends")} in ${count(counts.campaigns, "campaign", "campaigns")}. Campaign reports drop them.`);
+  if (counts.notes > 0) lines.push(countOf(counts.notes, "note", "notes"));
+  if (counts.tasks > 0) lines.push(countOf(counts.tasks, "task", "tasks"));
+  if (counts.events > 0) lines.push(countOf(counts.events, "history line", "history lines"));
+  if (counts.threads > 0) lines.push(`${countOf(counts.threads, "conversation", "threads")} with ${countOf(counts.messages, "message", "messages")}`);
+  if (counts.sends > 0) lines.push(`${countOf(counts.sends, "campaign send", "campaign sends")} in ${countOf(counts.campaigns, "campaign", "campaigns")}. Campaign reports drop them.`);
   return lines;
 }
 

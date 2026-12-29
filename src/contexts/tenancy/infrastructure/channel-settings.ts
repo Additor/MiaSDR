@@ -3,7 +3,8 @@ import type { DbHandle } from "@/platform/db/client";
 import { channelSettings } from "@/platform/db/schema";
 
 /**
- * The one writer of `channel_settings`, the organization's settings rows per channel (`general`, `email`, `linkedin`).
+ * Writes `channel_settings`, the organization's settings rows per channel (`general`, `email`, `linkedin`). The setup guide keeps its
+ * own row in `drizzle-onboarding-store.ts`.
  * Tenancy declares the table; the screens of each context save their own keys through this merge, so keys another screen
  * owns survive.
  */
@@ -23,4 +24,13 @@ export async function setChannelSettingTo(handle: DbHandle, organizationId: stri
     .update(channelSettings)
     .set({ values: sql`jsonb_set(${channelSettings.values}, ${`{${key}}`}::text[], ${value})` })
     .where(and(eq(channelSettings.organizationId, organizationId), eq(channelSettings.channel, channel)));
+}
+
+/** One channel's stored settings, or null when nothing was saved yet. */
+export async function channelValues(handle: DbHandle, organizationId: string, channel: string): Promise<Record<string, unknown> | null> {
+  const [row] = await handle
+    .select({ values: channelSettings.values })
+    .from(channelSettings)
+    .where(and(eq(channelSettings.organizationId, organizationId), eq(channelSettings.channel, channel)));
+  return row?.values ?? null;
 }

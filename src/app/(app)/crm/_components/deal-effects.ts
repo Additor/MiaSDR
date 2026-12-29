@@ -7,6 +7,7 @@ import type { BulkCreateResult, BulkSkipReason } from "@/contexts/deals/applicat
 import { MAX_BULK_CONVERT_IDS } from "@/contexts/deals/application/deal-limits";
 import type { ConvertPreview } from "@/contexts/people/application/convert-to-contact";
 import { MAX_CONVERT_PREVIEW_IDS } from "@/contexts/people/application/conversion-terms";
+import { countOf } from "@/shared/format-number";
 
 export type { ConvertPreview, BulkSkipReason };
 export type BulkReport = BulkCreateResult;
@@ -45,15 +46,13 @@ export function applyRetry(report: BulkReport, retry: BulkReport): BulkReport {
   return { created: [...report.created, ...retry.created], skipped: [...report.skipped.filter((s) => !retried.has(s.personId)), ...retry.skipped] };
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** The stop lines shared by the single and the bulk dialog. */
 function stopLines(p: ConvertPreview): string[] {
   const lines: string[] = [];
-  if (p.enrollments > 0) lines.push(`Stops ${count(p.enrollments, "campaign enrollment", "campaign enrollments")}.`);
-  if (p.runs > 0) lines.push(`Ends ${count(p.runs, "follow-up", "follow-ups")} in progress.`);
+  if (p.enrollments > 0) lines.push(`Stops ${countOf(p.enrollments, "campaign enrollment", "campaign enrollments")}.`);
+  if (p.runs > 0) lines.push(`Ends ${countOf(p.runs, "follow-up", "follow-ups")} in progress.`);
   if (p.followUpDraftsToRetire > 0) {
-    lines.push(`Discards ${count(p.followUpDraftsToRetire, "follow-up draft that waits", "follow-up drafts that wait")} for approval.`);
+    lines.push(`Discards ${countOf(p.followUpDraftsToRetire, "follow-up draft that waits", "follow-up drafts that wait")} for approval.`);
   }
   return lines;
 }
@@ -78,7 +77,7 @@ export function permanenceText(name: string, { withDeal }: { withDeal: boolean }
  */
 export function contactDealText(name: string, openDeals: number): string {
   const line = `Adds a deal for ${name}.`;
-  return openDeals > 0 ? `${line} ${name} already has ${count(openDeals, "open deal", "open deals")}.` : line;
+  return openDeals > 0 ? `${line} ${name} already has ${countOf(openDeals, "open deal", "open deals")}.` : line;
 }
 
 /** The bulk permanence line, counted over the leads the preview converts: "These 430 people cannot go back to Leads ...". */
@@ -104,8 +103,8 @@ export function secondConfirmText(people: number): { question: string; lines: st
 
 /** "Moves 430 leads to Contacts. Stops 12 campaign enrollments. Skips 20 that are already contacts." */
 export function bulkEffectsText(p: ConvertPreview): string {
-  const lines = p.people > 0 ? [`Moves ${count(p.people, "lead", "leads")} to Contacts.`, ...stopLines(p)] : ["No lead here can get a deal."];
-  if (p.alreadyContacts > 0) lines.push(`Skips ${count(p.alreadyContacts, "person who is already a contact", "people who are already contacts")}.`);
+  const lines = p.people > 0 ? [`Moves ${countOf(p.people, "lead", "leads")} to Contacts.`, ...stopLines(p)] : ["No lead here can get a deal."];
+  if (p.alreadyContacts > 0) lines.push(`Skips ${countOf(p.alreadyContacts, "person who is already a contact", "people who are already contacts")}.`);
   if (p.people > 0) lines.push(bulkPermanenceText(p.people));
   return lines.join(" ");
 }
@@ -119,7 +118,7 @@ const SKIP_LABELS: Record<BulkSkipReason, [string, string]> = {
 
 /** "Created 430 deals. Skipped 20: 15 were already contacts, 5 were not found." */
 export function bulkReportText(report: BulkReport): string {
-  const created = `Created ${count(report.created.length, "deal", "deals")}.`;
+  const created = `Created ${countOf(report.created.length, "deal", "deals")}.`;
   if (report.skipped.length === 0) return created;
   const byReason = new Map<BulkSkipReason, number>();
   for (const s of report.skipped) byReason.set(s.reason, (byReason.get(s.reason) ?? 0) + 1);
@@ -132,9 +131,4 @@ export function defaultTitle(name: string | null, companyName: string | null): s
   const n = name?.trim() || null;
   const c = companyName?.trim() || null;
   return c && n ? `${c}, ${n}` : (n ?? c ?? "New deal");
-}
-
-/** One key per dialog open. `crypto.randomUUID` is missing outside secure contexts, so a random string backs it. */
-export function newIdempotencyKey(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }

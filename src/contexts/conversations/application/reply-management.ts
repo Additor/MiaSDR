@@ -7,13 +7,17 @@ import { aiIsOn, aiOffMessage } from "@/contexts/integrations/domain/ai-status";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import type { ReplyAiResolver } from "../ai/application/ai-ports";
 import { produceDraft } from "../ai/application/ai-jobs";
-import { ReplySendError, type AttemptRow, type PanelData, type ReplyMailer, type ReplyStore, type SendBlocker, type SendContext, type SentFinder } from "./reply-ports";
+import { ReplySendError, type PanelData, type ReplyMailer, type ReplyStore, type SendBlocker, type SendContext, type SentFinder } from "./reply-ports";
 import { IN_FLIGHT_DRAFT_STATUSES, UNSENT_DRAFT_STATUSES } from "../domain/draft-status";
 import { checkNoneInFlight, checkConversationOpen, checkReplyText, replyRefusal, type ReplyChannel } from "../domain/reply-send";
+import { errorText } from "@/shared/error-text";
+import { must } from "@/shared/must";
+import { requireId } from "@/shared/require-id";
+import { replayedAttempt } from "./replayed-attempt";
 
 /**
  * Human actions on drafts. Permissions: any member of the organization may edit, regenerate, discard,
- * approve and send, override a classification and suppress a sender (decisions.md, "AI replies").
+ * approve and send, override a classification and suppress a sender (docs/decisions.md, "Roles and members").
  * Cross-organization ids answer 404 because every store call carries the actor's organization.
  *
  * `approveAndSendDraft` is the only function in the product that sends an email reply, and the only one that takes
@@ -36,11 +40,7 @@ export interface ReplySendDeps extends ReplyDeps {
   mailer: ReplyMailer;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const assertId = (id: string, what: string) => {
-  if (!UUID.test(id)) throw new NotFoundError(`${what} not found`);
-};
-const text = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+const text = (error: unknown) => errorText(error).slice(0, 1000);
 
 /**
  * `aiOff` says what stops AI and how to turn it on, worded for the reader's role. Null when AI is on. `canManageAi`:
@@ -51,7 +51,7 @@ export type ReplyPanel = PanelData & { aiConfigured: boolean; aiOff: string | nu
 const readerOf = (actor: Actor) => (isOwnerOrAdmin(actor.role) ? "admin" : "member");
 
 export async function getReplyPanel(deps: ReplyDeps, actor: Actor, threadId: string): Promise<ReplyPanel | null> {
-  assertId(threadId, "Conversation");
+  requireId(threadId, "Conversation");
   const panel = await deps.store.panel(actor.organizationId, threadId);
   if (!panel) throw new NotFoundError("Conversation not found");
   if (panel.channel !== "email") return null;
@@ -68,7 +68,7 @@ async function requireProvider(deps: ReplyDeps, actor: Actor) {
 
 /** Generates a draft on request, for threads where the job made none (or AI was off when the reply arrived). */
 export async function requestDraft(deps: ReplyDeps, actor: Actor, threadId: string): Promise<{ draftId: string }> {
-  assertId(threadId, "Conversation");
+  requireId(threadId, "Conversation");
   const provider = await requireProvider(deps, actor);
   const ctx = await deps.store.draftContext(actor.organizationId, threadId);
   if (!ctx) throw new NotFoundError("Conversation not found");
@@ -123,7 +123,7 @@ const draftChanged = () => new ConflictError("The draft changed since you opened
 
 /** With `expectedRevision`, a draft edited since the caller read it, or while the model wrote the new one, answers 409 and stays. */
 export async function regenerateDraft(deps: ReplyDeps, actor: Actor, draftId: string, input: { note?: string; expectedRevision?: number }): Promise<{ draftId: string }> {
-  assertId(draftId, "Draft");
+  requireId(draftId, "Draft");
   const provider = await requireProvider(deps, actor);
   const ctx = await deps.store.draftContextForDraft(actor.organizationId, draftId);
   if (!ctx) throw new NotFoundError("Draft not found");
@@ -205,7 +205,7 @@ export async function createManualDraft(
   threadId: string,
   input: { subject: string | null | undefined; bodyText: string; cc?: string[]; channel?: ReplyChannel; expectedOpenRevision?: number | null; expectedOpenDraftId?: string },
 ): Promise<{ draftId: string; revision: number }> {
-  assertId(threadId, "Conversation");
+  requireId(threadId, "Conversation");
   const channel = input.channel ?? "email";
   let subject: string | null = null;
   let bodyText: string;
@@ -235,7 +235,7 @@ export async function createManualDraft(
 }
 
 export async function editDraft(deps: ReplyDeps, actor: Actor, draftId: string, input: { revision: number; subject?: string | null; bodyText: string; cc?: string[] }) {
-  assertId(draftId, "Draft");
+  requireId(draftId, "Draft");
   // The store applies the send's text rule (`checkReplyText`) on both channels.
   const bodyText = input.bodyText;
   const subject = input.subject === undefined || input.subject === null ? null : normalizeSubject(input.subject, MANUAL_SUBJECT_MAX + 1);
@@ -253,7 +253,7 @@ export async function editDraft(deps: ReplyDeps, actor: Actor, draftId: string, 
 
 /** With `expectedRevision`, a draft edited since the caller read it answers 409 and stays. */
 export async function discardDraft(deps: ReplyDeps, actor: Actor, draftId: string, input: { expectedRevision?: number } = {}): Promise<void> {
-  assertId(draftId, "Draft");
+  requireId(draftId, "Draft");
   await deps.store.discardDraft(actor.organizationId, draftId, actor.userId, input.expectedRevision, actor.via);
 }
 
@@ -271,20 +271,6 @@ const BLOCK_TEXT = {
   cc_blocked: "A CC address is suppressed or marked do not contact. Remove it from the CC list and send again. The reply was not sent.",
 } as const;
 
-function replay(attempt: AttemptRow): SendResult {
-  switch (attempt.status) {
-    case "sent":
-    case "reconciled":
-      return { status: "sent", attemptId: attempt.id, replayed: true };
-    case "delivery_uncertain":
-      return { status: "delivery_uncertain", attemptId: attempt.id, replayed: true, error: attempt.error };
-    case "failed":
-      return { status: "failed", attemptId: attempt.id, replayed: true, error: attempt.error ?? "The send failed." };
-    default:
-      return { status: "in_progress", attemptId: attempt.id, replayed: true };
-  }
-}
-
 /**
  * The send gate. A person, or an agent the organization allows, sends one revision of one draft. The ledger row exists before the
  * provider is called, so a crash can never lose track of an attempt, and an unknown outcome is never
@@ -296,7 +282,7 @@ export async function approveAndSendDraft(
   draftId: string,
   input: { revision: number; idempotencyKey: string },
 ): Promise<SendResult> {
-  assertId(draftId, "Draft");
+  requireId(draftId, "Draft");
   const key = input.idempotencyKey.trim();
   if (key.length < 8 || key.length > 200) throw new ValidationError("An idempotency key of 8 to 200 characters is required.");
 
@@ -310,7 +296,7 @@ export async function approveAndSendDraft(
     now: deps.now(),
     via: actor.via,
   });
-  if (begun.kind === "replay") return replay(begun.attempt);
+  if (begun.kind === "replay") return replayedAttempt(begun.attempt);
   const send = begun.send;
 
   // Checked after the ledger row exists and right before the provider call.
@@ -321,8 +307,10 @@ export async function approveAndSendDraft(
   }
 
   try {
+    // `checkBlockers` refuses a send without a mailbox.
+    const mailbox = must(send.mailbox, "the mailbox of the send");
     const sent = await deps.mailer.send({
-      mailbox: { emailAddress: send.mailbox!.emailAddress, displayName: send.mailbox!.displayName, signatureHtml: send.mailbox!.signatureHtml },
+      mailbox: { emailAddress: mailbox.emailAddress, displayName: mailbox.displayName, signatureHtml: mailbox.signatureHtml },
       to: send.recipient,
       cc: send.cc,
       subject: send.subject,
@@ -353,7 +341,7 @@ export async function resolveUncertainSend(
   draftId: string,
   input: { outcome: "delivered" | "not_delivered"; note: string },
 ): Promise<void> {
-  assertId(draftId, "Draft");
+  requireId(draftId, "Draft");
   const note = input.note.trim();
   if (note === "") throw new ValidationError("Add a note about how you checked.");
   await deps.store.resolveUncertain({ organizationId: actor.organizationId, draftId, outcome: input.outcome, note: note.slice(0, 1000), actorUserId: actor.userId, now: deps.now() });
@@ -428,7 +416,7 @@ export async function setReplyType(
   threadId: string,
   input: { replyTypeKey: string | null; expectedContextVersion: number },
 ) {
-  assertId(threadId, "Conversation");
+  requireId(threadId, "Conversation");
   if (!Number.isInteger(input.expectedContextVersion) || input.expectedContextVersion < 0) throw new ValidationError("The reply handling version is missing. Reload and try again.");
   return deps.store.applyHumanReplyTypePick({
     organizationId: actor.organizationId,
@@ -442,7 +430,7 @@ export async function setReplyType(
 
 /** One click: puts the sender's address on the suppression list and stops their follow-ups. Never done by the AI. */
 export async function suppressSender(deps: ReplyDeps, actor: Actor, threadId: string): Promise<{ email: string }> {
-  assertId(threadId, "Conversation");
+  requireId(threadId, "Conversation");
   return deps.store.suppressSender({ organizationId: actor.organizationId, threadId, actorUserId: actor.userId });
 }
 

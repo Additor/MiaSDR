@@ -4,9 +4,11 @@ import { identityExceptions } from "@/platform/db/schema";
 import type { ActionQueue, ActionQueueCounts, ActionQueueExtras, QueueGroupPage, QueueItem, QueuePosition, WorkQueueStore } from "../application/work-queue-ports";
 import { NO_TYPE_FILTER, QUEUE_GROUPS, QUEUE_SCOPES, encodeQueueCursor, type PickReviewKind, type QueueFilter, type QueueGroup, type QueueProblemKind, type QueueScope, type WaitingBasis } from "../domain/action-queue";
 import { rowsOf, sqlValues } from "@/platform/db/sql-values";
+import { recordOf } from "@/shared/record-of";
 import { ANSWERING_DRAFT_STATUSES } from "../../domain/draft-status";
 import { holdReasonOf } from "../../domain/reply-type";
 import { doNotContactSql, suppressedSql } from "@/contexts/people/infrastructure/reachability";
+import { must } from "@/shared/must";
 import { stopReviewOpenSql } from "../../stopping/infrastructure/stop-review-sql";
 
 /*
@@ -159,17 +161,17 @@ async function queueTotals(organizationId: string, actorUserId: string, filter: 
  * The start of the latest inbound message of each thread, on one line. The thread of a row is the one it opens, so the
  * caller passes `QueueItem.threadId`.
  */
-async function snippetsOf(threadIds: string[]): Promise<Map<string, string>> {
+async function snippetsOf(organizationId: string, threadIds: string[]): Promise<Map<string, string>> {
   if (threadIds.length === 0) return new Map();
   const rows = rowsOf<{ thread_id: string; snippet: string | null }>(
     await db.execute(sql`
       select distinct on (m.thread_id) m.thread_id,
              left(btrim(regexp_replace(m.body_text, '[[:space:]]+', ' ', 'g')), 140) as snippet
       from messages m
-      where m.thread_id in (${sql.join(threadIds.map((id) => sql`${id}::uuid`), sql`, `)}) and m.direction = 'inbound'
+      where m.organization_id = ${organizationId} and m.thread_id in (${sql.join(threadIds.map((id) => sql`${id}::uuid`), sql`, `)}) and m.direction = 'inbound'
       order by m.thread_id, m.sent_at desc, m.id desc`),
   );
-  return new Map(rows.filter((r) => r.snippet).map((r) => [r.thread_id, r.snippet as string]));
+  return new Map(rows.flatMap((r) => (r.snippet ? [[r.thread_id, r.snippet] as const] : [])));
 }
 
 /** The start of the current text of each draft (the edited text when a person changed it), on one line, for the rows of a page. */
@@ -181,45 +183,96 @@ async function draftPreviewsOf(organizationId: string, draftIds: string[]): Prom
       from drafts d
       where d.organization_id = ${organizationId} and d.id in (${sql.join(draftIds.map((id) => sql`${id}::uuid`), sql`, `)})`),
   );
-  return new Map(rows.filter((r) => r.preview).map((r) => [r.id, r.preview as string]));
+  return new Map(rows.flatMap((r) => (r.preview ? [[r.id, r.preview] as const] : [])));
 }
 
-function toQueueItem(r: Record<string, unknown>): QueueItem {
-  const group = r.grp as QueueGroup;
+/** A row of `queueRowsSql`: the problem draft in `pd_`, the draft to review in `rd_`, the failed job in `fj_`, the AI pick in `k_`. */
+interface QueueRowSql {
+  conversation_id: string;
+  person_id: string;
+  group_key: string | null;
+  workflow_state: string;
+  active_channel: string | null;
+  next_action_at: unknown;
+  assigned_to: string | null;
+  assignee_name: string | null;
+  full_name: string | null;
+  first_name: string | null;
+  email: string | null;
+  lifecycle: "lead" | "contact";
+  sub_name: string | null;
+  pd_id: string | null;
+  pd_status: string | null;
+  pd_error: string | null;
+  pd_conv: string | null;
+  pd_subject: string | null;
+  pd_updated: string | Date | null;
+  pd_agent: string | null;
+  rd_id: string | null;
+  rd_conv: string | null;
+  rd_subject: string | null;
+  rd_updated: string | Date | null;
+  fj_error: string | null;
+  k_id: string | null;
+  k_kind: PickReviewKind | null;
+  k_confidence: string | number | null;
+  k_ctx: string | number | null;
+  k_cat: string | null;
+  k_sub: string | null;
+  k_hold: string | null;
+  conv_id: string | null;
+  grp: QueueGroup;
+  waiting_at: string | Date;
+  wait_basis: WaitingBasis;
+}
+
+function toQueueItem(r: QueueRowSql): QueueItem {
+  const group = r.grp;
   const problemKind: QueueProblemKind | null =
     group !== "problem" ? null : r.pd_id ? (r.pd_status === "delivery_uncertain" ? "delivery_uncertain" : "draft_failed") : "job_failed";
   const problemMessage: Record<QueueProblemKind, string> = {
-    draft_failed: (r.pd_error as string | null) ?? "The draft cannot be sent as written.",
-    delivery_uncertain: `${r.pd_agent ? `An agent sent this with ${r.pd_agent as string}. ` : ""}${(r.pd_error as string | null) ?? "The provider never confirmed delivery."}`,
-    job_failed: (r.fj_error as string | null) ?? "The AI job failed.",
+    draft_failed: r.pd_error ?? "The draft cannot be sent as written.",
+    delivery_uncertain: `${r.pd_agent ? `An agent sent this with ${r.pd_agent}. ` : ""}${r.pd_error ?? "The provider never confirmed delivery."}`,
+    job_failed: r.fj_error ?? "The AI job failed.",
   };
-  const draftId = (r.pd_id ?? r.rd_id) as string | null;
+  const draftId = (r.pd_id ?? r.rd_id);
   const usesProblemDraft = problemKind === "draft_failed" || problemKind === "delivery_uncertain";
   return {
-    conversationId: r.conversation_id as string,
-    personId: r.person_id as string,
+    conversationId: r.conversation_id,
+    personId: r.person_id,
     group,
-    personName: (r.full_name as string | null) ?? (r.first_name as string | null) ?? (r.email as string | null),
-    personLifecycle: r.lifecycle as "lead" | "contact",
-    threadId: ((usesProblemDraft ? r.pd_conv : r.rd_conv) ?? r.conv_id ?? null) as string | null,
-    groupKey: r.group_key as string | null,
-    replyTypeName: r.sub_name as string | null,
-    channel: r.active_channel as string | null,
-    workflowState: r.workflow_state as string,
-    assignee: r.assigned_to ? { id: r.assigned_to as string, name: (r.assignee_name as string | null) ?? null } : null,
+    personName: r.full_name ?? r.first_name ?? r.email,
+    personLifecycle: r.lifecycle,
+    threadId: ((usesProblemDraft ? r.pd_conv : r.rd_conv) ?? r.conv_id ?? null),
+    groupKey: r.group_key,
+    replyTypeName: r.sub_name,
+    channel: r.active_channel,
+    workflowState: r.workflow_state,
+    assignee: r.assigned_to ? { id: r.assigned_to, name: r.assignee_name } : null,
     nextActionAt: date(r.next_action_at),
     snippet: null,
-    waitingSince: { at: new Date(r.waiting_at as string), basis: r.wait_basis as WaitingBasis },
+    waitingSince: { at: new Date(r.waiting_at), basis: r.wait_basis },
     draft: draftId
       ? usesProblemDraft || group === "reply"
-        ? { draftId: (usesProblemDraft ? r.pd_id : r.rd_id) as string, status: usesProblemDraft ? (r.pd_status as string) : "awaiting_review", subject: (usesProblemDraft ? r.pd_subject : r.rd_subject) as string | null, updatedAt: new Date((usesProblemDraft ? r.pd_updated : r.rd_updated) as string), preview: null }
+        ? { draftId: (usesProblemDraft ? r.pd_id : r.rd_id) as string, status: usesProblemDraft ? must(r.pd_status, "the status of the draft that needs a fix") : "awaiting_review", subject: (usesProblemDraft ? r.pd_subject : r.rd_subject), updatedAt: new Date((usesProblemDraft ? r.pd_updated : r.rd_updated) as string), preview: null }
         : null
       : null,
     aiPick: r.k_kind
-      ? { replyTypePickId: r.k_id as string | null, kind: r.k_kind as PickReviewKind, groupKey: r.k_cat as string | null, name: r.k_sub as string | null, confidence: r.k_confidence === null ? null : Number(r.k_confidence), contextVersion: Number(r.k_ctx ?? 0), unlocksCustomer: holdReasonOf(r.k_hold) === "protected_customer" }
+      ? { replyTypePickId: r.k_id, kind: r.k_kind, groupKey: r.k_cat, name: r.k_sub, confidence: r.k_confidence === null ? null : Number(r.k_confidence), contextVersion: Number(r.k_ctx ?? 0), unlocksCustomer: holdReasonOf(r.k_hold) === "protected_customer" }
       : null,
     problem: problemKind ? { kind: problemKind, message: problemMessage[problemKind] } : null,
   };
+}
+
+interface GroupCountSql {
+  grp: QueueGroup;
+  n: number;
+  mine: number;
+  unassigned: number;
+  others: number;
+  oldest_mine: string | Date | null;
+  oldest_unassigned: string | Date | null;
+  oldest_others: string | Date | null;
 }
 
 export const drizzleWorkQueueStore: WorkQueueStore = {
@@ -229,7 +282,7 @@ export const drizzleWorkQueueStore: WorkQueueStore = {
     const pages = await Promise.all(
       wanted.map(async (group): Promise<[QueueGroup, QueueGroupPage]> => {
         const after = cursor ? sql`and (q.waiting_at, q.conversation_id) > (${cursor.sortKey}::timestamptz, ${cursor.conversationId}::uuid)` : sql``;
-        const rows = rowsOf<Record<string, unknown>>(
+        const rows = rowsOf<QueueRowSql & { sort_key: string }>(
           await db.execute(sql`
             select q.*, q.waiting_at::text as sort_key from (${queueRowsSql(organizationId)}) q
             where q.grp = ${group} and ${queueConditions(filter, actorUserId)} ${after}
@@ -237,13 +290,13 @@ export const drizzleWorkQueueStore: WorkQueueStore = {
         );
         const page = rows.slice(0, limit);
         const last = page[page.length - 1];
-        const nextCursor = rows.length > limit && last ? encodeQueueCursor({ sortKey: last.sort_key as string, conversationId: last.conversation_id as string }) : null;
+        const nextCursor = rows.length > limit && last ? encodeQueueCursor({ sortKey: last.sort_key, conversationId: last.conversation_id }) : null;
         return [group, { total: totals[group], items: page.map(toQueueItem), nextCursor }];
       }),
     );
-    const groups = Object.fromEntries(QUEUE_GROUPS.map((g) => [g, { total: totals[g], items: [], nextCursor: null } satisfies QueueGroupPage])) as unknown as Record<QueueGroup, QueueGroupPage>;
+    const groups = recordOf(QUEUE_GROUPS, (g): QueueGroupPage => ({ total: totals[g], items: [], nextCursor: null }));
     for (const [group, page] of pages) groups[group] = page;
-    const snippets = await snippetsOf([...new Set(pages.flatMap(([, page]) => page.items.map((i) => i.threadId).filter((id): id is string => id !== null)))]);
+    const snippets = await snippetsOf(organizationId, [...new Set(pages.flatMap(([, page]) => page.items.map((i) => i.threadId).filter((id): id is string => id !== null)))]);
     for (const [, page] of pages) for (const item of page.items) item.snippet = (item.threadId && snippets.get(item.threadId)) || null;
     const previews = await draftPreviewsOf(organizationId, [...new Set(pages.flatMap(([, page]) => page.items.flatMap((i) => (i.draft ? [i.draft.draftId] : []))))]);
     for (const [, page] of pages) for (const item of page.items) if (item.draft) item.draft.preview = previews.get(item.draft.draftId) ?? null;
@@ -272,16 +325,16 @@ export const drizzleWorkQueueStore: WorkQueueStore = {
         from tasks t
         where t.organization_id = ${organizationId} and not t.is_completed`),
     ]);
-    const groupRows = rowsOf<Record<string, unknown>>(conversations);
+    const groupRows = rowsOf<GroupCountSql>(conversations);
     const byGroup = emptyCounts();
     const byScope = Object.fromEntries(QUEUE_SCOPES.map((scope) => [scope, 0])) as Record<QueueScope, number>;
     const oldestWaiting = Object.fromEntries(QUEUE_SCOPES.map((scope) => [scope, null])) as Record<QueueScope, Date | null>;
     for (const row of groupRows) {
-      byGroup[row.grp as QueueGroup] = Number(row.n);
+      byGroup[row.grp] = Number(row.n);
       for (const scope of QUEUE_SCOPES) {
         byScope[scope] += Number(row[scope] ?? 0);
         const oldest = date(row[`oldest_${scope}`]);
-        if (oldest && (!oldestWaiting[scope] || oldest < (oldestWaiting[scope] as Date))) oldestWaiting[scope] = oldest;
+        if (oldest && (!oldestWaiting[scope] || oldest < (oldestWaiting[scope]))) oldestWaiting[scope] = oldest;
       }
     }
     const [taskRow] = rowsOf<Record<QueueScope, number>>(tasks);
@@ -320,13 +373,13 @@ export const drizzleWorkQueueStore: WorkQueueStore = {
       db.select({ n: count() }).from(identityExceptions).where(and(eq(identityExceptions.organizationId, organizationId), eq(identityExceptions.status, "open"))),
     ]);
     return {
-      uncertainCampaignSends: rowsOf<Record<string, unknown>>(campaignSends).map((r) => ({
-        sendId: r.send_id as string,
-        campaignId: r.campaign_id as string,
-        campaignName: r.campaign_name as string,
-        channel: r.channel as string,
-        personName: (r.full_name as string | null) ?? (r.first_name as string | null) ?? (r.email as string | null),
-        claimedAt: new Date(r.claimed_at as string),
+      uncertainCampaignSends: rowsOf<{ send_id: string; campaign_id: string; campaign_name: string; channel: string; full_name: string | null; first_name: string | null; email: string | null; claimed_at: string | Date }>(campaignSends).map((r) => ({
+        sendId: r.send_id,
+        campaignId: r.campaign_id,
+        campaignName: r.campaign_name,
+        channel: r.channel,
+        personName: r.full_name ?? r.first_name ?? r.email,
+        claimedAt: new Date(r.claimed_at),
       })),
       openIdentityExceptions: exceptions[0]?.n ?? 0,
     };

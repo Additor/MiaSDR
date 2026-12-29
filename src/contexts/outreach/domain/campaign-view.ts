@@ -4,10 +4,10 @@ import type { CampaignStatus } from "./campaign";
 import { enrollmentListHref, enrollmentTabOf, parseEnrollmentListQuery, type EnrollmentListQuery, type TabCounts } from "./enrollment-list";
 import { ALREADY_CONTACTED_BY_ACCOUNT } from "./cross-campaign-notice";
 import { heldByCampaign } from "./lead-status";
+import { countOf, formatCount } from "@/shared/format-number";
+import { firstParam } from "@/shared/page-param";
 
 export type OutreachChannelName = "email" | "linkedin";
-
-const num = (n: number) => n.toLocaleString("en-US");
 
 export const CHANNEL_LABELS: Record<OutreachChannelName, string> = { email: "Email", linkedin: "LinkedIn" };
 
@@ -93,22 +93,22 @@ export const leadsInProgress = (counts: TabCounts): number => Math.max(0, counts
 export function campaignSummary(input: { channel: OutreachChannelName; counts: TabCounts; sent: number }): SummaryEntry[] {
   const { channel, counts, sent } = input;
   return [
-    { label: "Leads", value: num(counts.all), hint: "Leads in this campaign, not counting removed ones." },
-    { label: "Sent", value: num(sent), hint: channel === "linkedin" ? "Invitations and messages sent." : "Emails sent." },
-    { label: "In progress", value: num(leadsInProgress(counts)), hint: "Queued, in sequence or paused." },
-    { label: "Replied", value: num(counts.replied) },
-    { label: "Finished", value: num(counts.finished), hint: "Every step went out." },
-    { label: "Stopped", value: num(counts.stopped), hint: "Bounced, unsubscribed, do not contact, failed or cancelled." },
+    { label: "Leads", value: formatCount(counts.all), hint: "Leads in this campaign, not counting removed ones." },
+    { label: "Sent", value: formatCount(sent), hint: channel === "linkedin" ? "Invitations and messages sent." : "Emails sent." },
+    { label: "In progress", value: formatCount(leadsInProgress(counts)), hint: "Queued, in sequence or paused." },
+    { label: "Replied", value: formatCount(counts.replied) },
+    { label: "Finished", value: formatCount(counts.finished), hint: "Every step went out." },
+    { label: "Stopped", value: formatCount(counts.stopped), hint: "Bounced, unsubscribed, do not contact, failed or cancelled." },
   ];
 }
 
 /** Progress text of a campaign row. Its words count what the same words count on the campaign's page. */
 export function emailProgressText(c: { sent: number; replied: number; completed: number; stopped: number }): string {
-  return `${num(c.sent)} sent, ${num(c.replied)} replied, ${num(c.completed)} finished, ${num(c.stopped)} stopped`;
+  return `${formatCount(c.sent)} sent, ${formatCount(c.replied)} replied, ${formatCount(c.completed)} finished, ${formatCount(c.stopped)} stopped`;
 }
 
 export function linkedinProgressText(c: { invited: number; connected: number; replied: number }): string {
-  return `${num(c.invited)} invited, ${num(c.connected)} connected, ${num(c.replied)} replied`;
+  return `${formatCount(c.invited)} invited, ${formatCount(c.connected)} connected, ${formatCount(c.replied)} replied`;
 }
 
 export interface StartBlocker {
@@ -154,11 +154,9 @@ export const CAMPAIGN_TAB_LABELS: Record<CampaignTab, string> = { leads: "Leads"
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-const firstOf = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
 /** Reads `?tab=` of the campaign page. Anything unknown, including the lead status values older links carried, opens Leads. */
 export function parseCampaignTab(value: string | string[] | undefined): CampaignTab {
-  const tab = firstOf(value);
+  const tab = firstParam(value);
   return CAMPAIGN_TABS.find((t) => t === tab) ?? "leads";
 }
 
@@ -171,8 +169,8 @@ export const campaignTabHref = (base: string, tab: CampaignTab): string => (tab 
  * status vocabulary (`pending`, `completed`, `bounced`) open Queued, Finished and Stopped.
  */
 export function parseLeadsQuery(params: SearchParams): EnrollmentListQuery {
-  const legacy = firstOf(params.tab);
-  const status = firstOf(params.status) ?? (enrollmentTabOf(legacy) ? legacy : undefined);
+  const legacy = firstParam(params.tab);
+  const status = firstParam(params.status) ?? (enrollmentTabOf(legacy) ? legacy : undefined);
   return parseEnrollmentListQuery({ ...params, tab: status });
 }
 
@@ -213,7 +211,7 @@ export function sendingRulesLine(input: {
     return `Each mailbox sends inside its working hours and under its daily limit, ${lo === hi ? `${lo} minutes` : `${lo} to ${hi} minutes`} apart.`;
   }
   if (!input.inviteLimits || input.inviteLimits.length === 0) return null;
-  const range = (values: number[]) => (Math.min(...values) === Math.max(...values) ? num(values[0]) : `${num(Math.min(...values))} to ${num(Math.max(...values))}`);
+  const range = (values: number[]) => (Math.min(...values) === Math.max(...values) ? formatCount(values[0]) : `${formatCount(Math.min(...values))} to ${formatCount(Math.max(...values))}`);
   return `Each account sends ${range(input.inviteLimits.map((l) => l.daily))} invitations a day and ${range(input.inviteLimits.map((l) => l.weekly))} a week, inside its working hours.`;
 }
 
@@ -226,7 +224,7 @@ export function startSummaryLines(input: {
   inviteLimits?: Array<{ daily: number; weekly: number }>;
 }): string[] {
   const noun = input.channel === "linkedin" ? "account" : "mailbox";
-  const lines = [`${num(input.leads)} ${input.leads === 1 ? "lead is" : "leads are"} in this campaign.`];
+  const lines = [`${countOf(input.leads, "lead is", "leads are")} in this campaign.`];
   lines.push(input.senders.length > 0 ? `Sending from ${input.senders.join(", ")}.` : `Sending from every connected ${noun}.`);
   const rules = sendingRulesLine(input);
   if (rules) lines.push(rules);

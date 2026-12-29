@@ -1,7 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { gridRows } from "@/platform/db/schema";
-import { escapeLike, isFilterGroup, isNumericComparison, isNumericFilterType, parseFilterNumber, type FilterCondition, type FilterGroup, type GridQuery, type SortSpec } from "../domain/view-query";
+import { isFilterGroup, isNumericComparison, isNumericFilterType, parseFilterNumber, type FilterCondition, type FilterGroup, type GridQuery, type SortSpec } from "../domain/view-query";
 import type { ColumnRef } from "../application/ports";
+import { likeContains } from "@/shared/like";
 
 /*
  * Filtering and sorting over the jsonb value plane. Column keys and user values are bound
@@ -22,8 +23,6 @@ function valueExpr(key: string, type: string): SQL {
   const raw = sql`${gridRows.cells} ->> ${key}`;
   return isNumericFilterType(type) ? sql`(case when ${raw} ~ ${NUMERIC_TEXT} then (${raw})::numeric end)` : raw;
 }
-
-const likePattern = (value: string) => `%${escapeLike(value)}%`;
 
 function conditionSql(c: FilterCondition, types: Map<string, string>): SQL | null {
   const type = types.get(c.columnKey);
@@ -61,9 +60,9 @@ function conditionSql(c: FilterCondition, types: Map<string, string>): SQL | nul
     case "lte":
       return sql`${left} <= ${bound}`;
     case "contains":
-      return sql`${raw} ilike ${likePattern(value)} escape '\\'`;
+      return sql`${raw} ilike ${likeContains(value)} escape '\\'`;
     case "notContains":
-      return sql`(${raw} is null or ${raw} not ilike ${likePattern(value)} escape '\\')`;
+      return sql`(${raw} is null or ${raw} not ilike ${likeContains(value)} escape '\\')`;
     default:
       return null;
   }
@@ -90,7 +89,7 @@ export function buildWhere(query: GridQuery | undefined, columns: readonly Colum
   }
   const term = query.search?.trim();
   if (term && columns.length > 0) {
-    const pattern = likePattern(term);
+    const pattern = likeContains(term);
     parts.push(sql`(${sql.join(columns.map((c) => sql`${gridRows.cells} ->> ${c.key} ilike ${pattern} escape '\\'`), sql` or `)})`);
   }
   if (parts.length === 0) return null;

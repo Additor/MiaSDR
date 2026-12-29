@@ -5,7 +5,7 @@ import { withActor } from "@/app/_lib/api";
 
 const body = z.object({
   columnKey: z.string().min(1).optional(),
-  rowIds: z.array(z.string().uuid()).optional(),
+  rowIds: z.array(z.uuid()).optional(),
   onlyEmpty: z.boolean().optional(),
   maxRows: z.number().int().optional(),
   firstN: z.number().int().optional(),

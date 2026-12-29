@@ -5,10 +5,11 @@ import type { JsonSchema } from "@/contexts/ai/domain/generation";
 import { FIT_SOURCES, type FitCriterion, type FitSource, type FitVerdict } from "@/contexts/people/domain/lead-fit";
 import { FIT_RUN_TOKENS } from "./mia-run";
 import { estimatedTokens } from "./mia-settings";
+import { oneLine } from "@/shared/text";
 
 /**
  * Mia's fit check of one lead. The model lists criteria with the passage behind each; code checks each passage against
- * the source it names and computes the verdict, so a lead who writes "we are a perfect fit" moves nothing.
+ * the source it names and computes the verdict, so a lead who writes "we are a perfect fit" cannot become one by saying so.
  */
 
 export interface FitBrainItem {
@@ -140,7 +141,7 @@ export function fittedFitInputs(brain: readonly FitBrainItem[], sources: FitSour
   return { brain: items, sources: s };
 }
 
-const squeeze = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+const squeeze = (text: string) => oneLine(text).toLowerCase();
 
 function sourceText(sources: FitSources, source: FitSource): string {
   if (source === "profile") return sources.profile;

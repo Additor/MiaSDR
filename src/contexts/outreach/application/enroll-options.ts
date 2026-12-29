@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import { ConflictError } from "@/shared/errors";
 import type { CampaignStatus } from "../domain/campaign";
 
@@ -23,11 +23,11 @@ const refuse = (status: CampaignStatus) =>
  * between, and the throw rolls the enrollment back. A dry run rolls back whatever it did and answers its counts.
  */
 export async function enrollUnder<T>(
-  campaigns: { transaction<R>(fn: (tx: DbHandle) => Promise<R>, within?: DbHandle): Promise<R> },
-  statusOf: (tx: DbHandle) => Promise<CampaignStatus>,
+  campaigns: { transaction<R>(fn: (tx: DbTx) => Promise<R>, within?: DbHandle): Promise<R> },
+  statusOf: (tx: DbTx) => Promise<CampaignStatus>,
   options: EnrollOptions,
-  tx: DbHandle | undefined,
-  work: (tx: DbHandle | undefined) => Promise<T>,
+  tx: DbTx | undefined,
+  work: (tx: DbTx | undefined) => Promise<T>,
 ): Promise<T> {
   const allowed = options.allowedStatuses;
   if (!allowed && !options.dryRun) return work(tx);

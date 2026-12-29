@@ -1,10 +1,11 @@
 import { normalizePublicSlug } from "../../../domain/linkedin-identity";
 import { linkedinSlug, profileUrlFor } from "../../../domain/linkedin";
 import type { LinkedInRecipient } from "../../../application/linkedin-ports";
+import { textOrNull } from "@/shared/text";
+import { asRecord } from "@/shared/record-of";
 
 export type Row = Record<string, unknown>;
-export const obj = (value: unknown): Row => (value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {});
-export const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+export { asRecord as obj, textOrNull as str };
 
 const HASHED = /linkedin\.com\/in\/([^/?#]+)/i;
 const MEMBER = /^ACoAA[A-Za-z0-9_-]+$/;
@@ -12,7 +13,7 @@ const MEMBER = /^ACoAA[A-Za-z0-9_-]+$/;
 const ANY_HASH = /^AC[A-Za-z0-9_-]{20,}$/;
 
 const lastPart = (url: unknown): string | null => {
-  const match = str(url)?.match(HASHED)?.[1];
+  const match = textOrNull(url)?.match(HASHED)?.[1];
   return match ? decodeURIComponent(match) : null;
 };
 
@@ -47,7 +48,7 @@ export function threadOf(to: LinkedInRecipient): string | null {
 }
 
 export function splitName(full: unknown) {
-  const [first, ...rest] = (str(full) ?? "").split(/\s+/);
+  const [first, ...rest] = (textOrNull(full) ?? "").split(/\s+/);
   return { firstName: first || null, lastName: rest.join(" ") || null };
 }
 

@@ -4,11 +4,11 @@
 
 The `email.inbox-sync` job polls each connected mailbox through Gmail's history API, at most once per minute per mailbox. It checks each new message in this order:
 
-1. **Bounce.** A hard bounce adds the recipient to the suppression list (reason `bounced`) and ends that address's pending and active enrollments. A soft bounce is counted and changes nothing.
+1. **Bounce.** A hard bounce adds the recipient to the suppression list (reason `bounced`) and ends that address's pending and active email enrollments. LinkedIn goes on, because a bounce says only that the address is dead. A soft bounce is counted and changes nothing.
 2. **Own message.** Mail the mailbox sent itself is skipped.
 3. **Auto-reply** (out-of-office, `Auto-Submitted`, bulk or auto-reply headers). Counted, and the campaign's sequence continues.
 4. **Reply.** A message from a lead in an active sequence sets the enrollment to `replied` and clears its next send. Follow-ups stop. The inbox job runs before the send job in each tick, so a reply stops follow-ups before they are claimed.
-5. A message from an unknown sender is counted as `ignored_unknown_sender`.
+5. A message from an unknown sender is counted as `unmatched_message`.
 
 Replies and unknown senders are stored in the Inbox (`/inbox`). A message whose sender cannot be tied to any person (an unusable address, or a LinkedIn sender with no profile and no known lead) is parked under Unmatched senders (`/inbox/unmatched`, linked from the Inbox header with the open count) instead of being dropped. Someone files it under a person there, or ignores it. The app stores an unknown sender it can identify as a new lead.
 
@@ -36,7 +36,7 @@ To pause, set `PAUSE_OUTBOUND=true` in `.env` and recreate the app: `docker comp
 
 While it is set:
 
-- **Stopped.** The email send job and the LinkedIn run job (messages, invitations and profile lookups) claim nothing and send nothing. The tick report shows `detail.paused: 1` for `email.send` and `linkedin.run`. Both send engines also check the switch before every claim, so a call outside the tick stops as well. The mailbox test send is refused with 409 "Sending is paused (PAUSE_OUTBOUND)" before it reaches the provider.
+- **Stopped.** The email send job and the LinkedIn run job (messages, invitations and profile lookups) claim nothing and send nothing. The tick report shows `detail.paused: 1` for `email.send` and `linkedin.run`. Both send engines also check the switch before every claim, so a call outside the tick stops as well. The mailbox test send is refused with 409 "Sending is paused, so no test email was sent." before it reaches the provider.
 - **Still running.** Inbox sync, bounce and reply handling, LinkedIn webhooks, inbox reads and account sync, LinkedIn search, reconcile jobs (they only look up sends already made), follow-up draft writing and AI jobs. A reply still stops its sequence while sending is paused.
 - **Not covered.** A reply you approve on an Inbox thread still sends, because a person decides each one. Disable the mailbox or the LinkedIn account to block those too. An agent's reply over MCP is refused while the switch is set.
 - **Banner.** Every page of the app shows "Sending is paused." and "Campaign emails and LinkedIn actions wait until the pause ends. Replies you approve still send. The server administrator ends the pause, see docs/operations.md." while the switch is set.
@@ -60,10 +60,10 @@ Pausing a single campaign or disabling a single mailbox stays available for a na
 | --- | --- |
 | `startedAt` | ISO time the tick began. |
 | `durationMs` | Total time of the tick. |
-| `jobs[].name` | `email.inbox-sync`, `email.reconcile`, `email.send`, the LinkedIn jobs, the AI jobs, `threads.follow-ups`, `grid.run`, `mia.run`, `platform.daily-rollover` and `platform.history-prune`. |
+| `jobs[].name` | `email.inbox-sync`, `email.reconcile`, `email.send`, the LinkedIn jobs, the AI jobs, `conversations.follow-ups`, `grid.run`, `mia.run`, `platform.daily-rollover` and `platform.history-prune`. |
 | `jobs[].processed` | Items handled: mailboxes synced, uncertain sends settled, emails sent. |
 | `jobs[].more` | `true` when work remains or the job did not run because the 50 second budget ran out. A caller can tick again soon. |
-| `jobs[].detail` | Counts for `email.inbox-sync`: `hard_bounce`, `soft_bounce`, `reply`, `auto_reply`, `own_message`, `ignored_unknown_sender`, and `mailboxes_failed`. |
+| `jobs[].detail` | Counts for `email.inbox-sync`: `hard_bounce`, `soft_bounce`, `reply`, `auto_reply`, `own_message`, `unverified_bounce`, `unmatched_message`, and `mailboxes_failed`. |
 | `jobs[].durationMs` | Time the job took in this tick. |
 | `jobs[].error` | Message from a job that threw. Other jobs still run. |
 
@@ -71,7 +71,7 @@ An empty `jobs` array means no jobs are registered. Without a mailbox provider t
 
 ## Follow-ups after a reply job
 
-`threads.follow-ups` runs the follow-ups of the campaign setting Follow-ups after a reply on every tick. It first stops runs whose person replied, asked not to be contacted, unsubscribed, bounced, was suppressed or became a contact (reason `converted`), and runs whose reply handling a person closed or whose reply moved to a reply type set to stop follow-ups (`reply_types.follow_ups = 'stop'`). It then starts runs for replies whose applied pick keeps follow-ups going, and writes the draft for each due step. Any applied pick counts: one the AI applied, one a person accepted and a person's own pick. The start reads the rules the pick stored for that reply's run. A run on a type set to Don't write a reply draft starts at step 2. A run starts from the campaign that most recently emailed the person, and only when that campaign is an email campaign in "AI drafts, you approve" mode with a published flow. A paused campaign starts no new runs and holds draft writing for runs in progress. Switching the campaign back to "Off, hand to the Inbox" interrupts its runs in progress with the reason `after_reply_off`. A contact starts no run; creating a deal ends the person's runs in the same transaction. The job never sends: a person approves each draft on the Inbox thread, or an agent sends it with `send_reply` where the organization allows agent sending. One step is claimed at a time with a row lock, and a step stuck in `drafting` for longer than the lease is taken over, so overlapping ticks do not write two drafts. Whole-day delays follow the organization's time zone (Settings, Organization, UTC when unset). Retention: runs, step runs and their drafts are kept. No pruning step touches them.
+`conversations.follow-ups` runs the follow-ups of the campaign setting Follow-ups after a reply on every tick. It first stops runs whose person replied, asked not to be contacted, unsubscribed, bounced, was suppressed or became a contact (reason `converted`), and runs whose reply handling a person closed or whose reply moved to a reply type set to stop follow-ups (`reply_types.follow_ups = 'stop'`). It then starts runs for replies whose applied pick keeps follow-ups going, and writes the draft for each due step. Any applied pick counts: one the AI applied, one a person accepted and a person's own pick. The start reads the rules the pick stored for that reply's run. A run on a type set to Don't write a reply draft starts at step 2. A run starts from the campaign that most recently emailed the person, and only when that campaign is an email campaign in "AI drafts, you approve" mode with a published flow. A paused campaign starts no new runs and holds draft writing for runs in progress. Switching the campaign back to "Off, hand to the Inbox" interrupts its runs in progress with the reason `after_reply_off`. A contact starts no run; creating a deal ends the person's runs in the same transaction. The job never sends: a person approves each draft on the Inbox thread, or an agent sends it with `send_reply` where the organization allows agent sending. One step is claimed at a time with a row lock, and a step stuck in `drafting` for longer than the lease is taken over, so overlapping ticks do not write two drafts. Whole-day delays follow the organization's time zone (Settings, Organization, UTC when unset). Retention: runs, step runs and their drafts are kept. No pruning step touches them.
 
 ## Upgrades and table locks
 
@@ -109,7 +109,7 @@ Back up the database before the first `--apply`. Keep the old key until step 6 s
 
 ## History retention
 
-`platform.history-prune` deletes only logs and old agent usage counts (`mcp_agent_usage`, after 7 days). Defaults in days: `RETENTION_JOB_RUNS_DAYS` 30, `RETENTION_INBOUND_EVENTS_DAYS` 30 (finished events), `RETENTION_INBOUND_FAILED_DAYS` 90 (dead-lettered events), `RETENTION_AI_JOBS_DAYS` 30 (succeeded AI jobs), `RETENTION_MCP_TOOL_CALLS_DAYS` 90 (MCP agent activity). Sends, messages, enrollments, suppression, follow-up runs and grid data are never pruned.
+`platform.history-prune` deletes logs, old Mia chats and Mia runs, and old usage counts (`mcp_agent_usage` and `mia_usage_daily`, after 7 days). Defaults in days: `RETENTION_JOB_RUNS_DAYS` 30, `RETENTION_INBOUND_EVENTS_DAYS` 30 (finished events), `RETENTION_INBOUND_FAILED_DAYS` 90 (dead-lettered events), `RETENTION_AI_JOBS_DAYS` 30 (succeeded AI jobs), `RETENTION_MCP_TOOL_CALLS_DAYS` 90 (MCP agent activity), `RETENTION_MIA_RUNS_DAYS` 30 (finished Mia runs and decided suggestions), `RETENTION_MIA_MESSAGES_DAYS` 90 (Mia chat messages, and a chat once it has none left). Sends, messages, enrollments, suppression, follow-up runs and grid data are never pruned.
 
 ## Logs
 
@@ -139,12 +139,12 @@ Mailbox errors show in the Mailboxes page as the mailbox's last error.
 | Job | What it runs |
 |-----|--------------|
 | `typecheck` | `pnpm typecheck` |
-| `lint` | `pnpm lint` |
-| `test` | `pnpm db:migrate` (the script the production image runs) against a `postgres:17` service, then `pnpm test` with `TEST_DATABASE_URL` set. Require the check named `test` in branch protection. |
+| `lint` | `pnpm lint` (a warning fails it) |
+| `test` | `pnpm db:migrate` (the script the production image runs) against a `postgres:17` service, then `pnpm test` with `TEST_DATABASE_URL` set, then `scripts/schema-drift.mjs`: the schema files say nothing the migrations do not. Require the check named `test` in branch protection. |
 | `build` | `pnpm build`, then `scripts/client-bundle-check.sh`: no browser chunk in `.next/static/chunks` holds drizzle-orm or postgres code |
 | `e2e` | `pnpm exec playwright install --with-deps chromium`, then `pnpm e2e` against a `postgres:17` service. A failed run uploads the Playwright results and the server logs from `e2e/.run/` as artifacts. |
 | `docker` | `scripts/docker-image-check.sh`: builds the Dockerfile without pushing, starts the image, waits for `/api/health` and asserts that `/api/dev/inbound` and `/api/webhooks/dev-fakes` answer 404 with every helper variable on |
 
 Node 22 and the pnpm version in `package.json` (`packageManager`) are used. Actions are pinned by commit SHA; refresh one with `git ls-remote --tags <repo>`.
 
-Run the same steps locally with `scripts/ci-local.sh`. It starts a throwaway Postgres container (`postgres:17`) on a free port, runs install, typecheck, lint, migrate, vitest, build, the client bundle check, e2e and the Docker image check in that order, stops at the first failure and removes the container on exit. Set `SKIP_DOCKER_IMAGE=1` to skip the image check. It needs Docker and Playwright's Chromium (`pnpm exec playwright install chromium`).
+`pnpm verify` runs the first three jobs on your machine at once and needs only Docker. Run every step with `scripts/ci-local.sh`. It starts a throwaway Postgres container (`postgres:17`) on a free port, runs install, typecheck, lint, migrate, vitest, the schema drift check, build, the client bundle check, e2e and the Docker image check in that order, stops at the first failure and removes the container on exit. Set `SKIP_DOCKER_IMAGE=1` to skip the image check. It needs Docker and Playwright's Chromium (`pnpm exec playwright install chromium`).

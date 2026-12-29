@@ -123,7 +123,7 @@ export interface RunEstimate {
 }
 
 export const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-export const credits = (n: number) => `${formatCount(Number(n.toFixed(2)))} ${n === 1 ? "credit" : "credits"}`;
+export const credits = (n: number) => countOf(Number(n.toFixed(2)), "credit");
 
 /**
  * "4 rows · up to 8 calls · 4 AI calls · up to 6 credits · up to $0.08". Credits lead, because vendors bill in credits;
@@ -133,7 +133,7 @@ export function estimateHeadline(e: RunEstimate): string {
   const calls = e.providers.reduce((sum, p) => sum + p.calls, 0);
   const parts = [count(e.rows, "row", "rows")];
   if (calls > 0) parts.push(`up to ${count(calls, "call", "calls")}`);
-  if ((e.aiCells ?? 0) > 0) parts.push(count(e.aiCells!, "AI call", "AI calls"));
+  if (e.aiCells) parts.push(count(e.aiCells, "AI call", "AI calls"));
   if (e.worstCaseCredits > 0) parts.push(`up to ${credits(e.worstCaseCredits)}`);
   if (e.worstCaseCostCents > 0) parts.push(`up to ${dollars(e.worstCaseCostCents)}`);
   return parts.join(" · ");

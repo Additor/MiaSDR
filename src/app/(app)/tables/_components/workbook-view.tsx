@@ -15,11 +15,14 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/components/ui/utils";
+import { useLoad } from "@/app/_lib/use-load";
+import { useAfterRender } from "@/app/_lib/use-after-render";
+import { orderedSaves } from "@/app/_lib/ordered-saves";
 import { gridRequest, gridUrl } from "../_lib/data/client";
-import { RESOLVE_CONFLICT_FIRST } from "../_lib/data/cell-request";
 import { MoveDialog, type FolderNode } from "./move-dialog";
 import { DescriptionDialog, MoveTableDialog } from "./table-dialogs";
 import { TableWorkspace } from "./table-workspace";
+import { must } from "@/shared/must";
 
 interface TableTab {
   id: string;
@@ -58,32 +61,33 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [editingTab, setEditingTab] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const afterRender = useAfterRender();
+  const [orders] = useState(orderedSaves);
   // Set once the workbook is deleted: the grid unmounts so it stops asking for tables that are gone.
   const [deleted, setDeleted] = useState(false);
   // Rename from a tab's menu: the menu must not take focus back from the field it opened.
   const renaming = useRef(false);
   /** The open table's `settle`, so a duplicate copies the edits still in its queue. */
-  const settleOpen = useRef<(() => Promise<boolean>) | null>(null);
-  const onSettle = useCallback((settle: (() => Promise<boolean>) | null) => {
+  const settleOpen = useRef<(() => Promise<string | null>) | null>(null);
+  const onSettle = useCallback((settle: (() => Promise<string | null>) | null) => {
     settleOpen.current = settle;
   }, []);
 
-  const load = useCallback(async () => {
+  const readWorkbook = useCallback(async () => {
     const res = await gridRequest<{ workbook: Workbook; tables: TableTab[] }>(`${gridUrl.workbooks}/${workbookId}`, "GET");
-    if (!res.ok || !res.data) {
-      setError(res.error);
-      setStatus("error");
-      return;
-    }
-    setWorkbook(res.data.workbook);
-    setTabs([...res.data.tables].sort((a, b) => a.position - b.position));
-    setStatus("ready");
+    return () => {
+      if (!res.ok || !res.data) {
+        setError(res.error);
+        setStatus("error");
+        return;
+      }
+      setWorkbook(res.data.workbook);
+      setTabs([...res.data.tables].sort((a, b) => a.position - b.position));
+      setStatus("ready");
+    };
   }, [workbookId]);
 
-  useEffect(() => {
-    const handle = setTimeout(() => void load(), 0);
-    return () => clearTimeout(handle);
-  }, [load]);
+  const load = useLoad(readWorkbook);
 
   const activeId = tabs.find((t) => t.id === wanted)?.id ?? tabs[0]?.id ?? null;
 
@@ -96,15 +100,28 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
     [params, pathname, router],
   );
 
+  /** Opens a tab once the open table's edits are saved: leaving the table drops the ones still queued. */
+  async function openTab(id: string): Promise<boolean> {
+    if (id !== activeId && !(await openTableSettled())) return false;
+    select(id);
+    return true;
+  }
+
+  /** Lets the open table's edits land. False after telling the person why they have not. */
+  async function openTableSettled(): Promise<boolean> {
+    const waits = await settleOpen.current?.();
+    if (waits) toast.message(waits, { id: "grid-history" });
+    return !waits;
+  }
+
   async function reorder(ids: string[]) {
-    const previous = tabs;
     const byId = new Map(tabs.map((t) => [t.id, t]));
-    setTabs(ids.map((id, i) => ({ ...byId.get(id)!, position: i })));
-    const res = await gridRequest(`${gridUrl.workbooks}/${workbookId}/tables/reorder`, "POST", { tableIds: ids });
-    if (!res.ok) {
-      setTabs(previous);
-      toast.error(res.error ?? "Could not reorder the tabs.");
-    }
+    setTabs(ids.map((id, i) => ({ ...must(byId.get(id), "the moved tab"), position: i })));
+    const { answer: res, isNewest } = await orders.save(() => gridRequest(`${gridUrl.workbooks}/${workbookId}/tables/reorder`, "POST", { tableIds: ids }));
+    if (res.ok) return;
+    toast.error(res.error ?? "Could not reorder the tabs.");
+    // The server's order, which an earlier move may have changed since this one was drawn.
+    if (isNewest) await load();
   }
 
   function moveTab(id: string, delta: -1 | 1) {
@@ -135,12 +152,12 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
   /** Makes a table under the default name, opens it and puts its tab straight into rename. */
   async function createTable() {
     setCreating(true);
+    if (!(await openTableSettled())) return setCreating(false);
     const res = await gridRequest<{ table: TableTab }>(gridUrl.tables, "POST", { workbookId });
     setCreating(false);
     if (!res.ok || !res.data) return void toast.error(res.error ?? "Could not create the table.");
     await load();
-    select(res.data.table.id);
-    setEditingTab(res.data.table.id);
+    if (await openTab(res.data.table.id)) setEditingTab(res.data.table.id);
   }
 
   async function renameWorkbook(name: string) {
@@ -164,12 +181,13 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
   }
 
   async function duplicate(id: string) {
-    if (id === activeId && settleOpen.current && !(await settleOpen.current())) return void toast.message(RESOLVE_CONFLICT_FIRST, { id: "grid-history" });
+    // The copy opens after, so the open table's edits land first, whichever tab is copied.
+    if (!(await openTableSettled())) return;
     const res = await gridRequest<{ table: TableTab }>(`${gridUrl.tables}/${id}/duplicate`, "POST");
     if (!res.ok || !res.data) return void toast.error(res.error ?? "Could not duplicate the table.");
     await load();
-    select(res.data.table.id);
     toast.success("Table duplicated.");
+    await openTab(res.data.table.id);
   }
 
   if (status === "loading") {
@@ -281,7 +299,7 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
                         setEditingTab(null);
                         // After Enter or Escape, back to the tab once it renders again in place of the field. A click
                         // elsewhere keeps its focus.
-                        if (end === "key") setTimeout(() => document.getElementById(`tab-${tab.id}`)?.focus(), 0);
+                        if (end === "key") afterRender(() => document.getElementById(`tab-${tab.id}`)?.focus());
                       }}
                     />
                   </span>
@@ -294,7 +312,7 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
                     aria-controls="table-panel"
                     tabIndex={selected ? 0 : -1}
                     className="rounded-t-md px-3 py-1.5 focus-ring max-sm:py-3"
-                    onClick={() => select(tab.id)}
+                    onClick={() => void openTab(tab.id)}
                     onDoubleClick={() => setEditingTab(tab.id)}
                     onKeyDown={(e) => {
                       const i = tabs.findIndex((t) => t.id === tab.id);
@@ -311,7 +329,7 @@ export function WorkbookView({ workbookId }: { workbookId: string }) {
                       const target = e.key === "ArrowRight" ? tabs[i + 1] : e.key === "ArrowLeft" ? tabs[i - 1] : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : undefined;
                       if (target) {
                         e.preventDefault();
-                        select(target.id);
+                        void openTab(target.id);
                         document.getElementById(`tab-${target.id}`)?.focus();
                       }
                     }}

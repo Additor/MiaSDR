@@ -9,6 +9,8 @@ import { TEST_BODY_TEMPLATE, TEST_SEND_IN_FLIGHT_MINUTES, TEST_SEND_LIMIT, TEST_
 import { unsubscribeLinks } from "../domain/unsubscribe-token";
 import type { MailboxDomainPolicy } from "./mailbox-management";
 import { ProviderSendError, type Clock, type MailboxProvider, type SentEmail } from "./ports";
+import { errorText } from "@/shared/error-text";
+import { countOf } from "@/shared/format-number";
 
 export type TestClaim =
   | {
@@ -116,7 +118,7 @@ export async function sendTestEmail(deps: TestSendDeps, actor: Actor, mailboxId:
     return {
       status: "rate_limited",
       retryAfterMinutes,
-      message: `A mailbox can send ${TEST_SEND_LIMIT} test emails per hour. Try again in ${retryAfterMinutes} minute${retryAfterMinutes === 1 ? "" : "s"}.`,
+      message: `A mailbox can send ${TEST_SEND_LIMIT} test emails per hour. Try again in ${countOf(retryAfterMinutes, "minute")}.`,
     };
   }
 
@@ -162,7 +164,7 @@ export async function sendTestEmail(deps: TestSendDeps, actor: Actor, mailboxId:
     await audit("sent");
     return { status: "sent", sendId: claim.sendId, message: `Test email sent to ${claim.to}. Check that inbox.` };
   } catch (error) {
-    const text = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+    const text = errorText(error).slice(0, 500);
     if (isDefiniteRefusal(error)) {
       await deps.store.markFailed(claim.sendId, text);
       await audit("failed");

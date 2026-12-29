@@ -106,7 +106,7 @@ With Replies on, a person can create a token that sends. Its agent gets one more
 | `agent_cc_not_allowed` | The draft has CC addresses | Remove them, or send it yourself |
 | `agent_send_paused` | The organization's Sending pause or `PAUSE_OUTBOUND` is on | A person resumes sending |
 | `agent_daily_cap` | Agents reached today's limit for the organization (100), the token's person (50) or the mailbox (30) | Wait for midnight UTC (`retryAfterSeconds`), or an owner or admin raises the limit |
-| `agent_reply_gap` | An agent replied in this reply handling in the last 24 hours | Wait (`retryAfterSeconds`), or send it yourself |
+| `agent_reply_gap` | An agent replied in this conversation in the last 24 hours | Wait (`retryAfterSeconds`), or send it yourself |
 
 Every rule of a person's send applies too: suppression, do not contact, closed reply handling, a newer message, and the LinkedIn account's limits. The answer's `status` is `sent`, `delivery_uncertain` (it may have gone out; do not send again, a person checks), `failed` or `blocked` (nothing went out; `retryable` says whether a new key may try again). The same key never sends twice.
 
@@ -157,7 +157,7 @@ LinkedIn can still restrict an account for how it is used, and these limits cann
 
 ## Actions no one can undo
 
-Agents complete campaigns and delete conversations only when all of these hold:
+Agents complete campaigns, and delete leads, contacts, deals and draft campaigns, only when all of these hold:
 
 1. The server allows it. `MCP_IRREVERSIBLE_ENABLED=false` refuses it for the whole install.
 2. An owner or admin sets a daily limit above 0 under Settings, Organization, Agents can spend and delete.

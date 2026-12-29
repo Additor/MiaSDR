@@ -30,7 +30,8 @@ import { drizzleCampaignStore, drizzleMailboxStore } from "./drizzle-management-
 import { FakeMailboxProvider } from "../email/infrastructure/fake-mailbox-provider";
 import { GmailMailboxProvider, parseServiceAccountJson } from "../email/infrastructure/gmail-mailbox-provider";
 import { notConfiguredProvider } from "../email/infrastructure/not-configured-provider";
-
+import { processGlobal } from "@/shared/process-global";
+import { errorText } from "@/shared/error-text";
 
 /** Enrollment admin store. Pages read the available senders from it. */
 export { drizzleEnrollmentAdminStore as enrollmentAdminStore } from "./drizzle-enrollment-admin";
@@ -41,7 +42,7 @@ export { enrollPickedTx, readEnrollBlocks } from "./enrollment-eligibility";
 /** Cross-campaign notices reader. The notice use cases take it directly. */
 export { drizzleCrossCampaignNotices as crossCampaignNotices } from "./drizzle-cross-campaign-notices";
 
-const globalForFake = globalThis as unknown as { __miasdrFakeMailbox?: FakeMailboxProvider; __miasdrGmail?: GmailMailboxProvider };
+const globalForFake = processGlobal<{ __miasdrFakeMailbox?: FakeMailboxProvider; __miasdrGmail?: GmailMailboxProvider }>();
 
 /** One instance per process, so the per-mailbox token cache is shared. */
 function gmailProvider(): GmailMailboxProvider {
@@ -72,11 +73,11 @@ export function mailboxProvider(): MailboxProvider {
   return notConfiguredProvider;
 }
 
-/** The organization's email channel settings. */
 /** The onboarding checklist's campaign counts, which tenancy reads through a port. */
 export { onboardingCampaignFacts } from "./onboarding-campaign-facts";
 export { resolveTxtRecords } from "../email/infrastructure/dns-txt-resolver";
 
+/** The organization's email channel settings. */
 export const emailRulesDeps = (): EmailRulesDeps => ({ settings: drizzleChannelSettingsStore });
 
 /** The organization's sending pause, which writes an audit row on each change. */
@@ -165,7 +166,7 @@ export function emailJobs(inbox: InboxFiling, stop: ContactStop, timeline: Perso
     ];
   } catch (error) {
     // A missing or malformed key must not stop the app from booting; the mailbox page reports the same error.
-    console.error(`Email jobs disabled: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Email jobs disabled: ${errorText(error)}`);
     return [];
   }
 }

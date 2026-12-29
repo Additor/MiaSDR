@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import { createdAt, users } from "@/contexts/identity/infrastructure/schema";
+import { users } from "@/contexts/identity/infrastructure/schema";
+import { createdAt } from "@/platform/db/row-columns";
 import { organizations } from "@/contexts/tenancy/infrastructure/schema";
 
 /**

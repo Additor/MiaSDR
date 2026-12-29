@@ -1,4 +1,5 @@
 import { ValidationError } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import type { BrainItemKind } from "./brain-kinds";
 
 /**
@@ -177,7 +178,7 @@ function parseValue(field: BrainField, raw: unknown): unknown {
       if (!Array.isArray(raw)) return fail("must be a list");
       const items = (raw as unknown[]).map((item) => (typeof item === "string" ? item.trim() : fail("must be a list of text"))).filter((item) => item !== "");
       if (items.length > MAX_LIST_ITEMS) fail(`can hold at most ${MAX_LIST_ITEMS} items`);
-      if (items.some((item) => (item as string).length > MAX_LIST_ITEM)) fail(`items must be at most ${MAX_LIST_ITEM} characters`);
+      if (items.some((item) => (item).length > MAX_LIST_ITEM)) fail(`items must be at most ${MAX_LIST_ITEM} characters`);
       return items.length === 0 ? undefined : items;
     }
     default: {
@@ -185,7 +186,7 @@ function parseValue(field: BrainField, raw: unknown): unknown {
       if (typeof raw !== "string") return fail("must be text");
       const text = raw.trim();
       if (text === "") return undefined;
-      if (field.max !== undefined && text.length > field.max) fail(`must be at most ${field.max.toLocaleString("en-US")} characters`);
+      if (field.max !== undefined && text.length > field.max) fail(`must be at most ${formatCount(field.max)} characters`);
       if (field.type === "url" && !URL_PATTERN.test(text)) fail("must be an http or https address");
       if (field.type === "enum" && !field.options?.some((o) => o.value === text)) fail("is not one of the choices");
       if (field.type === "currency") {

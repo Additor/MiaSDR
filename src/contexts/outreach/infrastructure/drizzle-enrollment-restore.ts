@@ -1,7 +1,7 @@
 import { genuineInboundSql } from "@/platform/db/genuine-inbound";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { campaignEnrollments, campaigns, linkedinEnrollmentDetails, people } from "@/platform/db/schema";
 import type { OutreachChannel } from "../application/enrollment-admin";
 import type { EnrollmentRestoreStore, RestoreRefused } from "../application/enrollment-restore";
@@ -9,33 +9,32 @@ import { lockPersonOutreachTx } from "@/platform/db/person-locks";
 import { RESTORE_REFUSAL_TEXT, decideRestore, restoredProgress } from "../domain/enrollment-restore";
 import { notContactSql } from "./contact-guard";
 import { LIVE_ENROLLMENT_STATUSES } from "../domain/enrollment-status";
-import { rowsOf, sqlValues } from "@/platform/db/sql-values";
+import { rowsOf, sqlValues, uuidList } from "@/platform/db/sql-values";
 import { doNotContactSql, suppressionBlocksSql } from "@/contexts/people/infrastructure/reachability";
 import type { PersonTimeline } from "../application/inbound-ports";
 import { SEND_PROGRESS } from "../domain/send-status";
 
-const uuidList = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
 /** Facts about the people of the named enrollments, read inside the restore transaction. */
-async function personFacts(tx: DbHandle, organizationId: string, campaignId: string, channel: OutreachChannel, personIds: string[]) {
+async function personFacts(tx: DbTx, organizationId: string, campaignId: string, channel: OutreachChannel, personIds: string[]) {
   const [replied, dnc, suppressed, contacts, elsewhere] = await Promise.all([
     tx.execute(sql`
       select e.person_id as "personId" from campaign_enrollments e
-      where e.organization_id = ${organizationId} and e.person_id in (${uuidList(personIds)}) and e.status = 'replied'
+      where e.organization_id = ${organizationId} and e.person_id in ${uuidList(personIds)} and e.status = 'replied'
       union
       select r.person_id from messages m
       join threads c on c.id = m.thread_id and c.organization_id = m.organization_id
       join conversations r on r.id = c.conversation_id and r.organization_id = c.organization_id
       where m.organization_id = ${organizationId} and ${genuineInboundSql("m")}
-        and r.person_id in (${uuidList(personIds)})
+        and r.person_id in ${uuidList(personIds)}
     `),
     tx.execute(sql`
       select p.id as "personId" from people p
-      where p.organization_id = ${organizationId} and p.id in (${uuidList(personIds)}) and ${doNotContactSql("p")}
+      where p.organization_id = ${organizationId} and p.id in ${uuidList(personIds)} and ${doNotContactSql("p")}
     `),
     // The fragment `enrollBlockSql` reads, so restore and a new enrollment agree on which reasons close the channel.
     tx.execute(sql`
       select p.id as "personId" from people p
-      where p.organization_id = ${organizationId} and p.id in (${uuidList(personIds)})
+      where p.organization_id = ${organizationId} and p.id in ${uuidList(personIds)}
         and ${suppressionBlocksSql("p", channel)}
     `),
     tx
@@ -46,7 +45,7 @@ async function personFacts(tx: DbHandle, organizationId: string, campaignId: str
       select e.person_id as "personId", c.name as "campaignName" from campaign_enrollments e
       join campaigns c on c.id = e.campaign_id and c.organization_id = e.organization_id
       where e.organization_id = ${organizationId} and e.channel = ${channel} and e.campaign_id <> ${campaignId}
-        and e.status in ${sqlValues(LIVE_ENROLLMENT_STATUSES)} and e.person_id in (${uuidList(personIds)})
+        and e.status in ${sqlValues(LIVE_ENROLLMENT_STATUSES)} and e.person_id in ${uuidList(personIds)}
       order by e.created_at asc
     `),
   ]);
@@ -106,7 +105,7 @@ export const createEnrollmentRestoreStore = (timeline: PersonTimeline): Enrollme
           await tx.execute(sql`
             select distinct on (s.enrollment_id) s.enrollment_id as "enrollmentId", s.step_number as step, coalesce(s.sent_at, s.claimed_at) as at
             from sends s
-            where s.organization_id = ${organizationId} and s.enrollment_id in (${uuidList(found.map((e) => e.id))}) and s.status in ${sqlValues(SEND_PROGRESS)}
+            where s.organization_id = ${organizationId} and s.enrollment_id in ${uuidList(found.map((e) => e.id))} and s.status in ${sqlValues(SEND_PROGRESS)}
             order by s.enrollment_id, s.step_number desc
           `),
         );

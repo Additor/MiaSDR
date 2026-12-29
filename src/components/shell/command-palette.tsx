@@ -33,8 +33,8 @@ function writeRecent(href: string) {
 }
 
 /**
- * Jump to any page by typing its name. Opens with Cmd+K or Ctrl+K from anywhere, or from the button that
- * `CommandPaletteTrigger` renders. Arrow keys move, Enter goes, Escape closes.
+ * Jump to any page by typing its name. Opens with Cmd+K or Ctrl+K from anywhere, or from the search button in the
+ * sidebar. Arrow keys move, Enter goes, Escape closes.
  */
 export function CommandPalette({ destinations, open, onOpenChange }: { destinations: PaletteDestination[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();

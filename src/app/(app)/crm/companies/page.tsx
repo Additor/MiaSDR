@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { PageSkeleton } from "@/components/shell/page-skeleton";
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { countOf } from "@/shared/format-number";
 import { RowLink, rowLinkClasses } from "@/components/shell/row-link";
 import { Time } from "@/components/shell/time";
@@ -22,6 +22,7 @@ import { SearchField } from "@/components/shell/search-field";
 import { ListPager, pageCountOf, SortHeader } from "@/components/shell/list-pager";
 import { AddCompanyButton } from "../_components/add-company-dialog";
 import { moneyTotalsText } from "../_components/money-text";
+import { webUrl } from "@/shared/web-url";
 
 export const metadata: Metadata = { title: "Companies" };
 
@@ -38,7 +39,6 @@ export default function CompaniesPage({ searchParams }: PageProps<"/crm/companie
   );
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 const SORTS: readonly CompanySort[] = ["name", "contacts", "open_deals"];
 
 function companiesHref(state: { q: string; sort: CompanySort; page?: number }): string {
@@ -53,17 +53,15 @@ function companiesHref(state: { q: string; sort: CompanySort; page?: number }): 
 /** The phone line under a company name: "3 contacts · 1 open deal", then the last activity when there is one. */
 const phoneLine = (contacts: number, openDeals: number) => `${countOf(contacts, "contact")} · ${countOf(openDeals, "open deal")}`;
 
-/** A LinkedIn company page, shown only for an http(s) URL. */
-const safeUrl = (url: string | null) => (url && /^https?:\/\//i.test(url) ? url : null);
 
 async function Companies({ searchParams }: { searchParams: PageProps<"/crm/companies">["searchParams"] }) {
   await connection();
   const actor = toActor(await requireOrgContext());
   const params = await searchParams;
-  const q = first(params.q)?.trim().slice(0, 100) ?? "";
-  const asked = first(params.sort) as CompanySort | undefined;
+  const q = firstParam(params.q)?.trim().slice(0, 100) ?? "";
+  const asked = firstParam(params.sort) as CompanySort | undefined;
   const sort: CompanySort = asked && SORTS.includes(asked) ? asked : "name";
-  const page = parsePageParam(first(params.page));
+  const page = parsePageParam(firstParam(params.page));
   const { rows, total, pageSize } = await listCompanies(dealsDeps(), actor, { q, sort, page });
   const pageCount = pageCountOf(total, pageSize);
   const now = new Date().toISOString();
@@ -113,7 +111,7 @@ async function Companies({ searchParams }: { searchParams: PageProps<"/crm/compa
             </TableHeader>
             <TableBody>
               {rows.map((company) => {
-                const linkedin = safeUrl(company.linkedinUrl);
+                const linkedin = webUrl(company.linkedinUrl);
                 const name = company.name ?? company.domain;
                 return (
                   <TableRow key={company.id} className={rowLinkClasses}>

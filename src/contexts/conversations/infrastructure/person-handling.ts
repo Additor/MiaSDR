@@ -1,8 +1,8 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { HELD_LOCK_TIMEOUT, setLockTimeout } from "@/platform/db/person-locks";
 import { lockPersonOutreachTx } from "@/platform/db/person-locks";
-import { OPEN_STEPS, RETIRABLE_DRAFTS, type Tx } from "../after-reply/infrastructure/follow-up-stop";
+import { OPEN_STEPS, RETIRABLE_DRAFTS } from "../after-reply/infrastructure/follow-up-stop";
 import { threads, events, conversations } from "@/platform/db/schema";
 import { AI_JOB_LEASE_MS } from "../ai/application/ai-jobs";
 import type { PersonChannel, PersonEventInput, PersonEventView, PersonRunStop } from "../application/person-ports";
@@ -18,9 +18,9 @@ const MAX_EVENTS = 500;
 /**
  * The person's conversations `FOR NO KEY UPDATE` in id order, then the person's outreach advisory lock. A caller passes an open transaction: the locks last until it ends.
  */
-export async function lockPersonConversations(tx: DbHandle, organizationId: string, personId: string): Promise<void> {
+export async function lockPersonConversations(tx: DbTx, organizationId: string, personId: string): Promise<void> {
   await lockPersonConversationRows(tx, organizationId, personId);
-  await lockPersonOutreachTx(tx as Tx, organizationId, [personId]);
+  await lockPersonOutreachTx(tx, organizationId, [personId]);
 }
 
 /**
@@ -28,7 +28,7 @@ export async function lockPersonConversations(tx: DbHandle, organizationId: stri
  * `no key update`, which lets a draft or message insert's key share through; a contact delete takes `update`, because it
  * deletes the rows (docs/database.md, "Lock modes").
  */
-export async function lockPersonConversationRows(tx: DbHandle, organizationId: string, personId: string, strength: "update" | "no key update" = "no key update"): Promise<number> {
+export async function lockPersonConversationRows(tx: DbTx, organizationId: string, personId: string, strength: "update" | "no key update" = "no key update"): Promise<number> {
   const rows = await tx.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.organizationId, organizationId), eq(conversations.personId, personId))).orderBy(conversations.id).for(strength);
   return rows.length;
 }
@@ -56,7 +56,7 @@ export async function previewPersonRunStop(organizationId: string, personIds: st
 }
 
 /** Writes one event about a person. `conversationId` may be null: the conversion event belongs to the person, not to a conversation. */
-export async function appendPersonEvent(tx: DbHandle, input: PersonEventInput): Promise<void> {
+export async function appendPersonEvent(tx: DbTx, input: PersonEventInput): Promise<void> {
   await tx.insert(events).values({
     organizationId: input.organizationId,
     personId: input.personId,
@@ -113,10 +113,10 @@ export async function listPersonEvents(organizationId: string, personId: string,
  * holding nothing), then the person's outreach advisory lock. Single-person ingest and `stopContactTx` take the same order, and
  * do not contact writes its `contact_policies` row after both, as a contact delete locks it after both.
  */
-export async function lockPersonForConversion(tx: DbHandle, organizationId: string, personId: string): Promise<void> {
+export async function lockPersonForConversion(tx: DbTx, organizationId: string, personId: string): Promise<void> {
   const locked = await lockPersonConversationRows(tx, organizationId, personId);
   if (locked > 0) await setLockTimeout(tx, HELD_LOCK_TIMEOUT);
-  await lockPersonOutreachTx(tx as Tx, organizationId, [personId]);
+  await lockPersonOutreachTx(tx, organizationId, [personId]);
   await setLockTimeout(tx, HELD_LOCK_TIMEOUT);
 }
 
@@ -127,7 +127,7 @@ export async function lockPersonForConversion(tx: DbHandle, organizationId: stri
  * conversation. Once the first lock is held the transaction
  * waits at most `HELD_LOCK_TIMEOUT` for the next, so a writer with another order wins and the delete retries.
  */
-export async function lockPersonForDelete(tx: DbHandle, organizationId: string, personId: string): Promise<void> {
+export async function lockPersonForDelete(tx: DbTx, organizationId: string, personId: string): Promise<void> {
   const locked = await lockPersonConversationRows(tx, organizationId, personId, "update");
   if (locked > 0) {
     await setLockTimeout(tx, HELD_LOCK_TIMEOUT);
@@ -136,7 +136,7 @@ export async function lockPersonForDelete(tx: DbHandle, organizationId: string, 
       where c.organization_id = ${organizationId} and c.conversation_id in (select r.id from conversations r where r.organization_id = ${organizationId} and r.person_id = ${personId}::uuid)
       order by c.id for update of c`);
   }
-  await lockPersonOutreachTx(tx as Tx, organizationId, [personId]);
+  await lockPersonOutreachTx(tx, organizationId, [personId]);
   await setLockTimeout(tx, HELD_LOCK_TIMEOUT);
 }
 
@@ -159,7 +159,7 @@ const personConversations = (organizationId: string, personId: string) =>
  * What a contact delete removes in this context. The sets match `purgePersonHandling`: events of the person or of their
  * conversations, notes and tasks of the person, the threads of their conversations and their messages.
  */
-export async function personHandlingCounts(tx: DbHandle, org: string, personId: string): Promise<PersonHandlingCounts> {
+export async function personHandlingCounts(tx: DbTx, org: string, personId: string): Promise<PersonHandlingCounts> {
   const recs = personConversations(org, personId);
   const [row] = rowsOf<PersonHandlingCounts>(
     await tx.execute(sql`
@@ -181,7 +181,7 @@ export async function personHandlingCounts(tx: DbHandle, org: string, personId: 
  * `ai_job_running`: an AI job holds a live lease on a message or classification of the person's conversations; a job whose lease
  * ran out does not block, and the purge deletes it.
  */
-export async function personHandlingBlockers(tx: DbHandle, org: string, personId: string): Promise<PersonHandlingBlocker[]> {
+export async function personHandlingBlockers(tx: DbTx, org: string, personId: string): Promise<PersonHandlingBlocker[]> {
   const recs = personConversations(org, personId);
   const leaseSeconds = AI_JOB_LEASE_MS / 1000;
   const [row] = rowsOf<{ send_in_flight: boolean; ai_job_running: boolean }>(
@@ -212,7 +212,7 @@ export async function personHandlingBlockers(tx: DbHandle, org: string, personId
  * an event. A lead with either stays (`linked_conversations`). The caller holds the people rows `FOR UPDATE`, so a conversation or event
  * insert, which needs `FOR KEY SHARE` on its person, either committed before this read or waits for the delete.
  */
-export async function peopleWithHistory(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<Set<string>> {
+export async function peopleWithHistory(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<Set<string>> {
   if (personIds.length === 0) return new Set();
   const ids = uuidList(personIds);
   const rows = rowsOf<{ person_id: string }>(

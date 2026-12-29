@@ -4,7 +4,7 @@ import { canonicalTimeZone } from "../domain/time-zone";
 
 export const setupInputSchema = z.object({
   name: z.string().trim().min(1, "Enter your name.").max(100, "Name is at most 100 characters."),
-  email: z.string().trim().toLowerCase().max(254, "Email is at most 254 characters.").email("Enter a valid email address."),
+  email: z.string().trim().toLowerCase().max(254, "Email is at most 254 characters.").pipe(z.email("Enter a valid email address.")),
   password: z.string().min(8, "Password needs at least 8 characters.").max(128, "Password is at most 128 characters."),
   organizationName: z.string().trim().min(1, "Enter an organization name.").max(100, "Organization name is at most 100 characters."),
   timeZone: z
@@ -23,7 +23,6 @@ export const setupInputSchema = z.object({
     .optional(),
 });
 
-export type SetupInput = z.infer<typeof setupInputSchema>;
 
 export class SetupAlreadyDoneError extends Error {
   constructor() {

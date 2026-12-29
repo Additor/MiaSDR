@@ -541,7 +541,8 @@ describeDb("email send engine", () => {
     const [row] = await sendRows(f.enrollmentIds[0]);
     expect(row.status).toBe("sent");
     const e = await enrollment(f.enrollmentIds[0]);
-    expect(e).toMatchObject({ status: "active", current_step: 1 });
+    // The follow-up waits its own two days from the moment the send was settled.
+    expect(e).toMatchObject({ status: "active", current_step: 1, next_send_at: new Date("2026-10-16T11:00:00Z") });
     expect(provider.delivered).toHaveLength(1);
   });
 

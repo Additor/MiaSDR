@@ -4,7 +4,7 @@ import type { Job } from "@/platform/jobs/types";
 import type { InboundEmailInput } from "@/contexts/conversations/application/ports";
 import { createCampaign, FLOW_STEPS, recordSentEmail } from "@/contexts/conversations/after-reply/infrastructure/after-reply-test-kit";
 import { dropOrgs, testEnv } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "./reply-ai";
 
 export { waitForLockWaiters } from "@/test-support/db";
 

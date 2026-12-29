@@ -13,7 +13,9 @@ import { inboxDeps } from "@/contexts/conversations/infrastructure/composition";
 import { replyHandlingDeps } from "@/contexts/conversations/infrastructure/reply-handling-composition";
 import { NotFoundError, ValidationError } from "@/shared/errors";
 import { defineTool, READ_ONLY } from "./define";
-import { appLinks, clip, counted, EXCERPT_CHARS, excerpt, fencedField, fitItems, iso, LONG_TEXT_CHARS, messageSource, UNTRUSTED_NOTE, untrusted, type ToolOutputContext } from "./output";
+import { appLinks, clip, EXCERPT_CHARS, excerpt, fencedField, fitItems, iso, LONG_TEXT_CHARS, messageSource, UNTRUSTED_NOTE, untrusted, type ToolOutputContext } from "./output";
+import { must } from "@/shared/must";
+import { countOf } from "@/shared/format-number";
 
 /** The newest conversation of the channel the conversation is on, or of any channel when that one has none. */
 const mainThread = <C extends { channel: string; updatedAt: Date }>(threads: C[], activeChannel: string | null): C | undefined => {
@@ -132,7 +134,7 @@ export const getConversationTool = defineTool({
     let threadId = input.threadId;
     let byConversation: Awaited<ReturnType<typeof getConversationDetail>> | null = null;
     if (!threadId) {
-      byConversation = await getConversationDetail(handling, actor, input.conversationId!);
+      byConversation = await getConversationDetail(handling, actor, must(input.conversationId, "a conversation id"));
       const conversation = byConversation;
       const main = mainThread(conversation.threads, conversation.conversation.activeChannel);
       if (!main) throw new NotFoundError("Conversation not found");
@@ -188,7 +190,7 @@ export const getConversationTool = defineTool({
       followUps: followUp.run ? { status: followUp.run.statusLabel, steps: followUp.run.steps.map((s) => ({ name: s.name, status: s.status, dueAt: s.dueAt.toISOString() })) } : null,
     };
     const summary = [
-      `${person.name ?? person.email ?? "Unknown person"} on ${thread.channel}, ${counted(thread.messages.length, "message")}${fitted.omitted > 0 ? ` (the oldest ${fitted.omitted} left out)` : ""}. State ${conversation.workflowState}${conversation.replyTypeName ? `, reply type ${conversation.replyTypeName}` : ""}.`,
+      `${person.name ?? person.email ?? "Unknown person"} on ${thread.channel}, ${countOf(thread.messages.length, "message")}${fitted.omitted > 0 ? ` (the oldest ${fitted.omitted} left out)` : ""}. State ${conversation.workflowState}${conversation.replyTypeName ? `, reply type ${conversation.replyTypeName}` : ""}.`,
       draft ? `Open draft ${draft.draftId}, ${draft.status}, revision ${draft.revision}${draft.truncated ? ", text cut at 12,000 characters" : ""}.` : "No open draft.",
       UNTRUSTED_NOTE,
     ].join("\n");

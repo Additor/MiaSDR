@@ -13,6 +13,7 @@ import { mcpTokenDeps, mcpToolCallDeps } from "@/contexts/agent-access/infrastru
 import { toActor } from "@/app/_lib/api";
 import { env } from "@/shared/env";
 import { McpPanel } from "./mcp-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "AI agents (MCP)" };
 
@@ -55,11 +56,11 @@ async function Mcp() {
       endpoint={`${APP_URL}/api/mcp`}
       tokenDays={MCP_TOKEN_DAYS}
       tokenLimit={MCP_TOKEN_LIMIT}
-      mine={JSON.parse(JSON.stringify(mine))}
-      everyone={JSON.parse(JSON.stringify(everyone))}
-      activity={activity && JSON.parse(JSON.stringify(activity))}
+      mine={toJson(mine)}
+      everyone={toJson(everyone)}
+      activity={activity && toJson(activity)}
       activityDays={RETENTION_MCP_TOOL_CALLS_DAYS}
-      agentSends={sends && JSON.parse(JSON.stringify({ ...sends, limits: { replies: settings.agentReplyCaps.org, user: settings.agentReplyCaps.user, mailbox: settings.agentReplyCaps.mailbox, enrolls: settings.agentEnrollCap } }))}
+      agentSends={sends && toJson({ ...sends, limits: { replies: settings.agentReplyCaps.org, user: settings.agentReplyCaps.user, mailbox: settings.agentReplyCaps.mailbox, enrolls: settings.agentEnrollCap } })}
     />
   );
 }

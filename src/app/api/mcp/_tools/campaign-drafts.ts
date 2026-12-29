@@ -12,7 +12,7 @@ import { createLinkedInCampaign, enrollLinkedInLeads, enrollPickedLinkedInLeads,
 import { linkedinCampaignDeps, linkedinNoticeDeps } from "@/contexts/outreach/linkedin/infrastructure/linkedin-composition";
 import { agentEnroll, agentUpdateCampaign } from "@/contexts/outreach/application/agent-campaigns";
 import { agentCampaignDeps } from "@/contexts/outreach/infrastructure/agent-campaign-composition";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { ValidationError, type Actor } from "@/shared/errors";
 import { CHANNELS, STEP_BODY_CHARS } from "./campaigns";
 import { CHANGES, defineTool } from "./define";
@@ -32,14 +32,14 @@ const MAX_AGENT_PICKED = 500;
 
 /** Enroll counts of either channel and either way of picking, keyed the same way. */
 type Counts = Partial<Record<(typeof SKIP_KEYS)[number] | "added" | "wouldAdd" | "requested", number>> & { addedPersonIds?: string[] };
-const counted = async (result: Promise<object>): Promise<Counts> => (await result) as Counts;
+const counted = async (result: Promise<object>): Promise<Counts> => (await result);
 
 interface ChannelWrites {
   create(actor: Actor, input: { name: string; senderIds?: string[] }): Promise<{ id: string }>;
   /** Checks the agent's steps by the channel's rules, and answers them with the update that saves them. */
-  withSteps(sent: SentStep[] | undefined): { steps: Array<{ stepNumber: number; subject?: string; body: string }> | undefined; update(actor: Actor, id: string, patch: { name?: string; senderIds?: string[] }, tx: DbHandle): Promise<void> };
-  byQuery(actor: Actor, id: string, query: string, dryRun: boolean, tx: DbHandle): Promise<Counts>;
-  picked(actor: Actor, id: string, personIds: string[], dryRun: boolean, tx: DbHandle): Promise<Counts>;
+  withSteps(sent: SentStep[] | undefined): { steps: Array<{ stepNumber: number; subject?: string; body: string }> | undefined; update(actor: Actor, id: string, patch: { name?: string; senderIds?: string[] }, tx: DbTx): Promise<void> };
+  byQuery(actor: Actor, id: string, query: string, dryRun: boolean, tx: DbTx): Promise<Counts>;
+  picked(actor: Actor, id: string, personIds: string[], dryRun: boolean, tx: DbTx): Promise<Counts>;
   remove(actor: Actor, id: string, enrollmentIds: string[]): Promise<RemoveCounts>;
 }
 
@@ -175,7 +175,7 @@ export const draftCampaignTool = defineTool({
     const counts = await agentEnroll(agentCampaignDeps(), actor, { channel: input.channel, campaignId, launchToken: input.launchToken, dryRun }, (tx) =>
       input.personIds ? writes.picked(actor, campaignId, input.personIds, dryRun, tx) : writes.byQuery(actor, campaignId, input.query ?? "", dryRun, tx),
     );
-    const skipped = Object.fromEntries(SKIP_KEYS.flatMap((key) => (counts[key] ? [[key.replace(/^skipped/, "").replace(/^./, (c) => c.toLowerCase()), counts[key] as number]] : [])));
+    const skipped = Object.fromEntries(SKIP_KEYS.flatMap((key) => (counts[key] ? [[key.replace(/^skipped/, "").replace(/^./, (c) => c.toLowerCase()), counts[key]]] : [])));
     const added = counts.added ?? 0;
     const wouldAdd = dryRun ? (counts.wouldAdd ?? added) : null;
     // Read after the enroll commits: the reader takes its own connection, so inside the transaction it could wait on the one this call holds.

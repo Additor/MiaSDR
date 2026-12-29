@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import type { EnrollSkipCounts } from "../domain/enrollment-eligibility";
 
@@ -44,20 +44,20 @@ export interface EnrollmentAdminStore {
    * One transaction. Skips what cannot be enrolled and counts why. `viaTokenId` names the agent's token on each inserted
    * row (`enrolled_via_token_id`); null for a person. With `dryRun` nothing is written and `wouldAdd` says how many.
    */
-  enrollPicked(organizationId: string, campaignId: string, channel: OutreachChannel, personIds: string[], options: { viaTokenId: string | null; dryRun?: boolean }, tx?: DbHandle): Promise<PickedEnrollCounts>;
+  enrollPicked(organizationId: string, campaignId: string, channel: OutreachChannel, personIds: string[], options: { viaTokenId: string | null; dryRun?: boolean }, tx?: DbTx): Promise<PickedEnrollCounts>;
   /**
    * One transaction: every named `pending` or `active` enrollment of this campaign becomes `removed`, stops being
    * due and keeps its history. The person and the sends are not touched.
    */
   removeEnrollments(organizationId: string, campaignId: string, channel: OutreachChannel, enrollmentIds: string[], now: Date): Promise<RemoveCounts>;
   /** The campaign's assigned senders. Empty means every connected sender of the organization may send. */
-  listSenders(organizationId: string, campaignId: string, channel: OutreachChannel, tx?: DbHandle): Promise<SenderRef[]>;
+  listSenders(organizationId: string, campaignId: string, channel: OutreachChannel, tx?: DbTx): Promise<SenderRef[]>;
   /** The senders of this organization among `ids`. Ids of another organization are left out. */
-  findSenders(organizationId: string, channel: OutreachChannel, ids: string[], tx?: DbHandle): Promise<SenderRef[]>;
+  findSenders(organizationId: string, channel: OutreachChannel, ids: string[], tx?: DbTx): Promise<SenderRef[]>;
   /** Every sender of the organization on this channel, for a picker. */
   listAvailableSenders(organizationId: string, channel: OutreachChannel): Promise<SenderRef[]>;
   /** Replaces the whole list. An empty list restores the default of sending from every connected sender. */
-  replaceSenders(organizationId: string, campaignId: string, channel: OutreachChannel, ids: string[], tx?: DbHandle): Promise<void>;
+  replaceSenders(organizationId: string, campaignId: string, channel: OutreachChannel, ids: string[], tx?: DbTx): Promise<void>;
 }
 
 /** The store from a deps object. Composition always sets it; a missing one is a wiring mistake, not a user error. */
@@ -69,7 +69,7 @@ export function adminStore(deps: { admin?: EnrollmentAdminStore }): EnrollmentAd
 const NOUN: Record<OutreachChannel, string> = { email: "mailbox", linkedin: "LinkedIn account" };
 
 /** Checks that each id is a sender of the organization and is connected. Returns the ids without duplicates. */
-export async function validateSenderIds(admin: EnrollmentAdminStore, actor: Actor, channel: OutreachChannel, ids: string[], tx?: DbHandle): Promise<string[]> {
+export async function validateSenderIds(admin: EnrollmentAdminStore, actor: Actor, channel: OutreachChannel, ids: string[], tx?: DbTx): Promise<string[]> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return [];
   if (unique.length > MAX_CAMPAIGN_SENDERS) throw new ValidationError(`Assign up to ${MAX_CAMPAIGN_SENDERS} senders to a campaign.`);
@@ -80,12 +80,12 @@ export async function validateSenderIds(admin: EnrollmentAdminStore, actor: Acto
   return unique;
 }
 
-/** Launch check: with senders assigned, each one must be connected. No assigned senders means the default applies. */
 /** The senders assigned to a campaign. The caller loads the campaign first, so another organization's id finds none. */
 export const listAssignedSenders = (deps: { admin?: EnrollmentAdminStore }, actor: Actor, channel: OutreachChannel, campaignId: string): Promise<SenderRef[]> =>
   adminStore(deps).listSenders(actor.organizationId, campaignId, channel);
 
-export async function assertAssignedSendersConnected(admin: EnrollmentAdminStore, actor: Actor, channel: OutreachChannel, campaignId: string, tx?: DbHandle): Promise<void> {
+/** Launch check: with senders assigned, each one must be connected. No assigned senders means the default applies. */
+export async function assertAssignedSendersConnected(admin: EnrollmentAdminStore, actor: Actor, channel: OutreachChannel, campaignId: string, tx?: DbTx): Promise<void> {
   const offline = (await admin.listSenders(actor.organizationId, campaignId, channel, tx)).filter((s) => !s.connected);
   if (offline.length > 0) {
     throw new ValidationError(`Every assigned ${NOUN[channel]} must be connected before starting. Reconnect or remove ${offline.map((s) => s.label).join(", ")}.`);

@@ -1,5 +1,6 @@
 import { and, desc, inArray, like, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
+import { likeStarts } from "@/shared/like";
 import { jobRuns } from "./schema";
 
 /** Failure records live in `job_runs` under this job-name prefix, one row per job and error signature. */
@@ -52,7 +53,7 @@ export async function recentTickFailures(limit: number): Promise<TickFailureRow[
   const rows = await db
     .select({ id: jobRuns.id, job: jobRuns.job, error: jobRuns.error, startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
     .from(jobRuns)
-    .where(and(like(jobRuns.job, `${TICK_FAILURE_PREFIX}%`)))
+    .where(and(like(jobRuns.job, likeStarts(TICK_FAILURE_PREFIX))))
     .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${jobRuns.startedAt})`))
     .limit(limit);
   return rows.map((r) => ({ id: r.id, job: r.job.slice(TICK_FAILURE_PREFIX.length), error: r.error ?? "", firstSeenAt: r.startedAt, lastSeenAt: r.finishedAt ?? r.startedAt }));

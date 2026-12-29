@@ -206,8 +206,7 @@ export function SearchesPanel({ state, capacity }: { state: State; capacity: Cap
   );
 }
 
-/** Pause, resume and cancel. Below the sm breakpoint they sit under the search name, because the Actions column scrolls out of sight. */
-/** `busy` names the action that runs for this search; its buttons wait for it. */
+/** Pause, resume and cancel. Below the sm breakpoint they sit under the search name, because the Actions column scrolls out of sight. `busy` names the action that runs for this search; its buttons wait for it. */
 function SearchActions({ search: s, busy, onAct, className }: { search: Search; busy: SearchAction | null; onAct: (search: Search, action: SearchAction) => void; className?: string }) {
   return (
     <div className={cn("flex flex-wrap gap-1", className)}>

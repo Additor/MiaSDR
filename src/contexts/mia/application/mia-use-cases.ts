@@ -5,7 +5,7 @@ import { aiIsOn, aiOffMessage, type AiStatus } from "@/contexts/integrations/dom
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isUuid } from "@/shared/uuid";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
-import { formatCount } from "@/shared/format-number";
+import { countOf, formatCount } from "@/shared/format-number";
 import { FIT_MAX_PEOPLE, FIT_RUN_TOKENS, MIA_MAX_INPUT_CHARS, MIA_RUN_TOKENS } from "../domain/mia-run";
 import { backgroundTokenLimit, MIN_DAILY_TOKENS_FOR_A_JOB, nextUtcMidnight, parseMiaSettingsPatch, type MiaSettings } from "../domain/mia-settings";
 import { parsePageUrl } from "../domain/page-url";
@@ -38,7 +38,7 @@ async function assertCanStart(deps: MiaDeps, actor: Actor): Promise<void> {
   if (reason) throw new ConflictError(reason, { code: "mia_off" });
   const settings = await deps.settings.read(actor.organizationId);
   if (settings.dailyTokenLimit < MIN_DAILY_TOKENS_FOR_A_JOB) {
-    throw new ConflictError(`The daily limit is too low for one job. An owner or admin raises it to at least ${MIN_DAILY_TOKENS_FOR_A_JOB.toLocaleString("en-US")} under Settings, Organization.`, { code: "mia_daily_limit" });
+    throw new ConflictError(`The daily limit is too low for one job. An owner or admin raises it to at least ${formatCount(MIN_DAILY_TOKENS_FOR_A_JOB)} under Settings, Organization.`, { code: "mia_daily_limit" });
   }
   const now = deps.now();
   // A run that could not finish inside what is left would stop halfway, so it waits for a person to try again tomorrow.
@@ -59,7 +59,7 @@ export async function startBrainFill(deps: MiaDeps, actor: Actor, input: FillInp
   } else {
     const text = input.text.trim();
     if (text === "") throw new ValidationError("Paste the text Mia should read.");
-    if (text.length > MIA_MAX_INPUT_CHARS) throw new ValidationError(`The text must be at most ${MIA_MAX_INPUT_CHARS.toLocaleString("en-US")} characters.`);
+    if (text.length > MIA_MAX_INPUT_CHARS) throw new ValidationError(`The text must be at most ${formatCount(MIA_MAX_INPUT_CHARS)} characters.`);
     run = { capability: "brain_fill_text" as const, input: { text } };
   }
   await assertCanStart(deps, actor);
@@ -195,7 +195,7 @@ export async function startFitCheck(deps: MiaDeps, actor: Actor, raw: unknown): 
   if (personIds.length > room.people) {
     const now = deps.now();
     const retryAfterSeconds = Math.ceil((nextUtcMidnight(now).getTime() - now.getTime()) / 1000);
-    const fits = room.people === 0 ? "no more checks today" : `${formatCount(room.people)} ${room.people === 1 ? "lead" : "leads"}`;
+    const fits = room.people === 0 ? "no more checks today" : countOf(room.people, "lead");
     throw new ConflictError(`Today's tokens cover ${fits}. Pick fewer, or try again after midnight UTC.`, { code: "mia_daily_limit", retryAfterSeconds });
   }
   const created = await deps.runs.createFitRuns(actor.organizationId, { requestedBy: actor.userId, personIds });

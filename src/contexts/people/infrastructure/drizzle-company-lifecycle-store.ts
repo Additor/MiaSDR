@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { HELD_LOCK_TIMEOUT, setLockTimeout } from "@/platform/db/person-locks";
 import { auditLog, companies, companyDomainAliases, entityColumns, people } from "@/platform/db/schema";
-import type { CompanyLifecycleStore, CompanyRow } from "../application/company-lifecycle";
+import type { CompanyLifecycleStore } from "../application/company-lifecycle";
 import { listedSql, lockCompanyDomain } from "./company-domain-store";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /*
  * The leads side of Add company, merge and company delete. The correlated subqueries name `companies` as written: Drizzle prints
@@ -25,11 +26,9 @@ const rowColumns = {
   leads: peopleCount("lead"),
 };
 
-const advisory = (key: string) => sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
-
 export const drizzleCompanyLifecycleStore: CompanyLifecycleStore = {
   async lockImport(tx, organizationId) {
-    await tx.execute(advisory(`leads-import:${organizationId}`));
+    await advisoryLockTx(tx, lockKeys.leadsImport(organizationId));
   },
 
   async lockDomains(tx, organizationId, domains) {
@@ -37,7 +36,7 @@ export const drizzleCompanyLifecycleStore: CompanyLifecycleStore = {
   },
 
   async lockCompanyFields(tx, organizationId) {
-    await tx.execute(advisory(`leads-columns:${organizationId}:companies`));
+    await advisoryLockTx(tx, lockKeys.fields(organizationId, "companies"));
   },
 
   async holdLockTimeout(tx) {
@@ -82,7 +81,7 @@ export const drizzleCompanyLifecycleStore: CompanyLifecycleStore = {
     return (await tx
       .select(rowColumns)
       .from(companies)
-      .where(and(eq(companies.organizationId, organizationId), inArray(companies.id, [...companyIds])))) as CompanyRow[];
+      .where(and(eq(companies.organizationId, organizationId), inArray(companies.id, [...companyIds]))));
   },
 
   async lockCompanies(tx, organizationId, companyIds) {
@@ -92,7 +91,7 @@ export const drizzleCompanyLifecycleStore: CompanyLifecycleStore = {
       .from(companies)
       .where(and(eq(companies.organizationId, organizationId), inArray(companies.id, [...companyIds])))
       .orderBy(asc(companies.id))
-      .for("update")) as CompanyRow[];
+      .for("update"));
   },
 
   async otherDomains(tx, organizationId, companyId) {

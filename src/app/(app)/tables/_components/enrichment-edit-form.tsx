@@ -43,8 +43,7 @@ export function EnrichmentEditForm({ tableId, columns, column, onClose, onSaved 
     }
     for (const key of Object.keys(initial.inputs)) if (!map.has(key)) map.set(key, { key, name: inputLabel(key), required: false });
     return [...map.values()];
-    // Steps come from the saved column and do not change while the dialog is open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `steps` and `initial` come from the saved column and do not change while the dialog is open.
   }, [usable, providers]);
 
   async function save() {

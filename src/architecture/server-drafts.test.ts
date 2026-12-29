@@ -13,6 +13,7 @@ const OWN_DRAFT: Record<string, string> = {
   "src/app/(app)/settings/account/account-panel.tsx": "A person's own name, which nobody else changes.",
   "src/app/(app)/settings/instructions/instructions-panel.tsx": "Follows the server's copy itself: two lists on one screen keep each other's edits by content.",
   "src/app/(app)/campaigns/[id]/_components/after-reply-editor.tsx": "Holds four parallel lists that follow one saved copy. It reports its edits to Start, which refuses until they are saved.",
+  "src/app/(app)/tables/_components/table-workspace.tsx": "Holds no form. It guards cell edits a failed save left queued, and each names the row version it was made against.",
 };
 
 describe("forms that guard unsaved changes", () => {
@@ -25,7 +26,7 @@ describe("forms that guard unsaved changes", () => {
         return text.includes("useLeaveGuard(") && !text.includes("useServerDraft");
       })
       .map((file) => path.relative(ROOT, file));
-    expect(offenders.sort()).toEqual(Object.keys(OWN_DRAFT).sort());
+    expect(offenders.sort(), "Hold the draft with `useServerDraft`, so a refresh never drops what a person typed. A form that keeps its own draft goes in OWN_DRAFT with its reason.").toEqual(Object.keys(OWN_DRAFT).sort());
   });
 
   it("leave the text a save just stored out of dirty", () => {
@@ -33,6 +34,6 @@ describe("forms that guard unsaved changes", () => {
       const text = readFileSync(file, "utf8");
       return text.includes("adoptNext") && !text.includes("!settling");
     });
-    expect(offenders.map((file) => path.relative(ROOT, file)).filter((file) => !file.endsWith("use-server-draft.ts"))).toEqual([]);
+    expect(offenders.map((file) => path.relative(ROOT, file)).filter((file) => !file.endsWith("use-server-draft.ts")), "Between a save and the refresh the draft is ahead of the page but not unsaved. Leave `settling` out of dirty: `dirty && !settling`.").toEqual([]);
   });
 });

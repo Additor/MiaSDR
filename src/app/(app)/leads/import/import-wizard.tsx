@@ -18,6 +18,7 @@ import { useApiAction } from "@/app/_lib/use-api-action";
 import { countOf, formatCount } from "@/shared/format-number";
 import { TARGETS, TARGET_GROUPS, customLabelOf, describeCustom, mappingError, selectValue, type Mapping } from "./mapping";
 import { useMediaQuery } from "@/components/hooks/use-media-query";
+import { must } from "@/shared/must";
 
 interface Preview {
   headers: string[];
@@ -97,7 +98,7 @@ export function ImportWizard() {
 
   function importBody() {
     const body = new FormData();
-    body.set("file", file!);
+    body.set("file", must(file, "a chosen file"));
     body.set("mapping", JSON.stringify(mapping));
     body.set("defaultCountry", country);
     return body;
@@ -226,7 +227,7 @@ export function ImportWizard() {
                       <TableCell className="align-top">
                         <TargetSelect header={header} mapping={mapping} onTarget={setTarget} className="w-60" />
                         {customInfo.has(header) && (
-                          <CustomField header={header} label={customLabelOf(mapping[header])} info={customInfo.get(header)!} onLabel={(label) => setLabel(header, label)} className="w-60" />
+                          <CustomField header={header} label={customLabelOf(mapping[header])} info={must(customInfo.get(header), "the custom field")} onLabel={(label) => setLabel(header, label)} className="w-60" />
                         )}
                       </TableCell>
                     </TableRow>
@@ -242,7 +243,7 @@ export function ImportWizard() {
                     <Examples values={preview.examples[header] ?? []} />
                     <TargetSelect header={header} mapping={mapping} onTarget={setTarget} className="w-full data-[size=default]:h-11" />
                     {customInfo.has(header) && (
-                      <CustomField header={header} label={customLabelOf(mapping[header])} info={customInfo.get(header)!} onLabel={(label) => setLabel(header, label)} className="w-full" />
+                      <CustomField header={header} label={customLabelOf(mapping[header])} info={must(customInfo.get(header), "the custom field")} onLabel={(label) => setLabel(header, label)} className="w-full" />
                     )}
                   </li>
                 ))}

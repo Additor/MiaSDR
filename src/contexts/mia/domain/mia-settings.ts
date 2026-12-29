@@ -1,5 +1,6 @@
 import { ValidationError } from "@/shared/errors";
 import type { AiUsage } from "@/contexts/ai/domain/generation";
+import { formatCount } from "@/shared/format-number";
 import { MIA_RUN_TOKENS } from "./mia-run";
 
 /** The organization's Mia settings, in its `mia` channel settings row. Each key falls back to its default on its own. */
@@ -33,7 +34,7 @@ export function parseMiaSettingsPatch(raw: { enabled?: unknown; dailyTokenLimit?
   }
   if (raw.dailyTokenLimit !== undefined) {
     const limit = raw.dailyTokenLimit;
-    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > MAX_DAILY_TOKENS) throw new ValidationError(`The daily limit must be a whole number from 0 to ${MAX_DAILY_TOKENS.toLocaleString("en-US")}.`);
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > MAX_DAILY_TOKENS) throw new ValidationError(`The daily limit must be a whole number from 0 to ${formatCount(MAX_DAILY_TOKENS)}.`);
     patch.dailyTokenLimit = limit;
   }
   return patch;
@@ -59,7 +60,7 @@ export function estimatedTokens(text: string): number {
   let latin = 0;
   let other = 0;
   for (const char of text) {
-    if (char.codePointAt(0)! < 0x0250) latin += 1;
+    if ((char.codePointAt(0) ?? 0) < 0x0250) latin += 1;
     else other += 1;
   }
   return Math.ceil(latin / 4) + other;

@@ -1,10 +1,10 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { companies, leadFitAssessments, people } from "@/platform/db/schema";
-import type { ChatConversation, ChatPersonRow, MiaChatReads } from "../application/chat-ports";
+import type { ChatConversation, MiaChatReads } from "../application/chat-ports";
 import { THEIR_REPLY } from "./fit-inputs";
-
-const likeText = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+import { rowsOf } from "@/platform/db/sql-values";
+import { likeContains } from "@/shared/like";
 
 const rowColumns = { id: people.id, name: people.fullName, title: people.title, company: companies.name, lifecycle: people.lifecycle };
 
@@ -16,7 +16,7 @@ const companyJoin = and(eq(companies.id, people.companyId), eq(companies.organiz
  */
 export const drizzleMiaChatReads: Omit<MiaChatReads, "brainItems" | "brainItem"> = {
   async searchPeople(organizationId, query, limit) {
-    const q = likeText(query);
+    const q = likeContains(query);
     const match = query === "" ? sql`true` : sql`(${people.fullName} ilike ${q} or ${people.email} ilike ${q} or ${people.title} ilike ${q} or ${companies.name} ilike ${q} or ${companies.domain} ilike ${q})`;
     return (await db
       .select(rowColumns)
@@ -24,7 +24,7 @@ export const drizzleMiaChatReads: Omit<MiaChatReads, "brainItems" | "brainItem">
       .leftJoin(companies, companyJoin)
       .where(and(eq(people.organizationId, organizationId), match))
       .orderBy(desc(people.updatedAt), desc(people.id))
-      .limit(limit)) as ChatPersonRow[];
+      .limit(limit));
   },
 
   async person(organizationId, id) {
@@ -52,7 +52,7 @@ export const drizzleMiaChatReads: Omit<MiaChatReads, "brainItems" | "brainItem">
   },
 
   async conversation(organizationId, personId, limit): Promise<ChatConversation> {
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<{ thread_id: string; direction: "inbound" | "outbound"; channel: string; sent_at: string; subject: string | null; body_text: string }>(await db.execute(sql`
       select m.thread_id, m.direction, m.channel, m.sent_at, m.subject, left(m.body_text, 2000) as body_text
       from messages m
       join threads t on t.id = m.thread_id and t.organization_id = m.organization_id
@@ -61,7 +61,7 @@ export const drizzleMiaChatReads: Omit<MiaChatReads, "brainItems" | "brainItem">
         and (m.direction = 'outbound' or ${THEIR_REPLY})
       order by m.sent_at desc, m.id desc
       limit ${limit}
-    `)) as unknown as Array<{ thread_id: string; direction: "inbound" | "outbound"; channel: string; sent_at: string; subject: string | null; body_text: string }>;
+    `));
     return {
       threadIds: [...new Set(rows.map((r) => r.thread_id))],
       messages: rows.map((r) => ({ direction: r.direction, channel: r.channel, sentAt: new Date(r.sent_at), subject: r.subject, text: r.body_text })),

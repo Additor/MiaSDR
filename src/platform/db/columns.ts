@@ -3,13 +3,7 @@ import { organizations } from "@/contexts/tenancy/infrastructure/schema";
 
 export const pk = () => uuid("id").defaultRandom().primaryKey();
 
-export const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
-
-export const updatedAt = () =>
-  timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull();
+export { createdAt, updatedAt } from "./row-columns";
 
 /** Tenant column. Every aggregate root and every table a worker reads without its parent carries one. */
 export const orgId = () =>

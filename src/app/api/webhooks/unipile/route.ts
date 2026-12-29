@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { receiveUnipileWebhook } from "@/composition/inbox-filing";
 import { WEBHOOK_SECRET_HEADER } from "@/contexts/outreach/linkedin/infrastructure/linkedin-composition";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/shared/uuid";
 
 /**
  * Unipile webhook for LinkedIn. The URL carries `?org=<organization id>`, the header `x-unipile-secret`
@@ -11,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export async function POST(request: Request) {
   const organizationId = new URL(request.url).searchParams.get("org") ?? "";
-  if (!UUID.test(organizationId)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!isUuid(organizationId)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
   let payload: unknown;
   try {

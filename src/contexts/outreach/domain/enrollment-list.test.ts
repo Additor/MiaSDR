@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EnrollmentListQuery } from "./enrollment-list";
-import { ENROLLMENT_TABS, TAB_STATUSES, campaignLeadTabs, countsByTab, enrollmentListHref, enrollmentSelectionKey, enrollmentTabOf, parseEnrollmentListQuery, retriesUsed, statusesForTab, tabOfStatus } from "./enrollment-list";
+import { ENROLLMENT_TABS, TAB_STATUSES, campaignLeadTabs, countsByTab, enrollmentListHref, enrollmentSelectionKey, enrollmentTabOf, parseEnrollmentListQuery, retriesUsed, statusesForTab } from "./enrollment-list";
 
 const ALL_STATUSES = ["pending", "active", "replied", "completed", "bounced", "suppressed", "failed", "cancelled", "removed"];
 const CAMPAIGN_STATUSES = ["draft", "active", "paused", "completed"];
@@ -11,7 +11,6 @@ describe("enrollment filters", () => {
     for (const status of ALL_STATUSES) {
       const tabs = shown.filter((tab) => (statusesForTab(tab, campaignStatus) as readonly string[]).includes(status));
       expect(tabs, status).toHaveLength(1);
-      expect(tabOfStatus(status, campaignStatus)).toBe(tabs[0]);
     }
   });
 
@@ -26,8 +25,6 @@ describe("enrollment filters", () => {
     expect(statusesForTab("paused", "paused")).toEqual(["pending", "active"]);
     expect(statusesForTab("paused", "draft")).toEqual(["pending", "active"]);
     expect(statusesForTab("queued", "paused")).toEqual([]);
-    expect(tabOfStatus("pending", "draft")).toBe("paused");
-    expect(tabOfStatus("active")).toBe("in_sequence");
   });
 
   it("selects every status but removed for the all filter", () => {

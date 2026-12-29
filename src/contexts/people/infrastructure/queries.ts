@@ -4,6 +4,7 @@ import { companies, contactPolicies, leadFitAssessments, people } from "@/platfo
 import type { Actor } from "@/shared/errors";
 import { DEFAULT_LEAD_SORT, lifecycleOf, type LeadFilter, type LeadSort } from "../domain/lead-filter";
 import { normalizeLinkedinSlug } from "../domain/normalize";
+import { likeContains } from "@/shared/like";
 
 export interface LeadRow {
   id: string;
@@ -31,11 +32,6 @@ export function pickPageSize(value: number | undefined): number {
   return LEADS_PAGE_SIZES.find((size) => size === value) ?? LEADS_PAGE_SIZE;
 }
 
-/** Escapes LIKE wildcards so a search for "50%" matches the text, not everything. */
-function likePattern(term: string): string {
-  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
-
 /** A search term that reads as a phone number: digits with the usual separators. */
 function phoneDigits(text: string): string | null {
   if (!/^\+?[\d\s().-]+$/.test(text)) return null;
@@ -49,20 +45,20 @@ export function leadSearchCondition(term: string | undefined): SQL | undefined {
   const text = term?.trim().slice(0, 100);
   if (!text) return undefined;
   const conditions: Array<SQL | undefined> = [
-    ilike(people.fullName, likePattern(text)),
-    ilike(people.email, likePattern(text)),
-    ilike(people.title, likePattern(text)),
-    ilike(companies.name, likePattern(text)),
-    ilike(companies.domain, likePattern(text)),
-    ilike(people.linkedinSlug, likePattern(text)),
-    ilike(people.linkedinUrl, likePattern(text)),
+    ilike(people.fullName, likeContains(text)),
+    ilike(people.email, likeContains(text)),
+    ilike(people.title, likeContains(text)),
+    ilike(companies.name, likeContains(text)),
+    ilike(companies.domain, likeContains(text)),
+    ilike(people.linkedinSlug, likeContains(text)),
+    ilike(people.linkedinUrl, likeContains(text)),
   ];
   // A pasted profile URL matches the slug whatever its form (www, trailing slash, query string).
   const slug = /linkedin\.com/i.test(text) ? normalizeLinkedinSlug(text) : null;
   if (slug) conditions.push(eq(people.linkedinSlug, slug));
   const digits = phoneDigits(text);
   // The digits come from \d only, so they hold no LIKE wildcard.
-  if (digits) conditions.push(sql`${people.phone} like ${`%${digits}%`}`);
+  if (digits) conditions.push(sql`${people.phone} like ${likeContains(digits)}`);
   return or(...conditions);
 }
 

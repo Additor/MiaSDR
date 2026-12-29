@@ -7,7 +7,7 @@ import { deleteLeads } from "@/contexts/people/application/lead-management";
 import { contactDeleteDeps, leadDeleteDeps } from "@/composition/person-lifecycle";
 import { releaseMiaOfMemberTx } from "../drizzle-mia-chat-store";
 import { db } from "@/platform/db/client";
-import { pruneHistory, DEFAULT_RETENTION } from "@/platform/jobs/prune";
+import { pruneHistory, retentionFromEnv } from "@/platform/jobs/prune";
 import type { Actor } from "@/shared/errors";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, waitForLockWaiters, type TestOrg } from "@/test-support/db";
 import { askMia, deleteChat, newChat, openChat, retryAnswer, stopAnswer, type MiaChatDeps, type TurnListener } from "../../application/chat-use-cases";
@@ -313,7 +313,7 @@ describeDb("Mia chat", () => {
     await ask(actor, id, "Any leads?");
     await sql`update mia_messages set created_at = now() - interval '100 days' where thread_id = ${id}`;
     await sql`update mia_threads set last_message_at = now() - interval '100 days' where id = ${id}`;
-    await pruneHistory({ now: new Date(), retention: DEFAULT_RETENTION, deadline: Date.now() + 30_000 });
+    await pruneHistory({ now: new Date(), retention: retentionFromEnv(), deadline: Date.now() + 30_000 });
     expect(await sql`select 1 from mia_threads where id = ${id}`).toHaveLength(0);
   });
 });

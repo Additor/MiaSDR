@@ -1,15 +1,15 @@
 import { and, asc, count, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db, type DbTx } from "@/platform/db/client";
 import { campaignEnrollments, inboundEvents, mailboxes, people, sends } from "@/platform/db/schema";
+import { DAY_MS } from "@/shared/utc-day";
 import type { ContactStop, InboundStore, InboxFiling, MessageFailureState, PersonTimeline, SyncMailbox } from "../../application/inbound-ports";
 import type { InboundEmail } from "../application/ports";
 import { isVerifiedBounce } from "../domain/bounce";
 import { recordBounceTx } from "../../infrastructure/bounce-pause-tx";
 import { SEND_COUNTED } from "../../domain/send-status";
+import { isUuid } from "@/shared/uuid";
 
 type Tx = DbTx;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Message-IDs show up with and without angle brackets depending on the header and the adapter. */
 function rfcIdVariants(email: InboundEmail): string[] {
@@ -31,7 +31,7 @@ async function matchEnrollment(tx: Tx, mailbox: SyncMailbox, email: InboundEmail
     return row?.enrollmentId ?? null;
   };
 
-  if (email.sendId && UUID.test(email.sendId)) {
+  if (email.sendId && isUuid(email.sendId)) {
     const found = await pick(eq(sends.id, email.sendId));
     if (found) return found;
   }
@@ -45,7 +45,7 @@ async function matchEnrollment(tx: Tx, mailbox: SyncMailbox, email: InboundEmail
 }
 
 /** How far back a send still counts as "we mailed this address" when a bounce arrives. */
-const BOUNCE_HORIZON_MS = 90 * 24 * 3600 * 1000;
+const BOUNCE_HORIZON_MS = 90 * DAY_MS;
 
 /**
  * Facts a bounce needs before it may suppress anyone: did this mailbox mail the failed recipient recently,
@@ -74,7 +74,7 @@ async function bounceEvidence(mailbox: SyncMailbox, email: InboundEmail, failedR
   const newest = await find();
   if (newest === null) return { weSentToRecipient: false, tiedToOurSend: false, sendId: null };
   const ties = [];
-  if (email.sendId && UUID.test(email.sendId)) ties.push(eq(sends.id, email.sendId));
+  if (email.sendId && isUuid(email.sendId)) ties.push(eq(sends.id, email.sendId));
   const ids = rfcIdVariants(email);
   if (ids.length > 0) ties.push(inArray(sends.rfcMessageId, ids), inArray(sends.providerMessageId, ids));
   const tied = ties.length > 0 ? await find(or(...ties)) : null;

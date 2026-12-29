@@ -81,7 +81,7 @@ describe("route wrappers", () => {
       const reach = sessionReach(file, disk);
       if (reach) found[file] = READS_SESSION_ITSELF[file] ?? `(not listed: ${reach}. Wrap the handler in withActor or withAdmin)`;
     }
-    expect(found).toEqual(READS_SESSION_ITSELF);
+    expect(found, "Wrap the handler in `withActor` or `withAdmin` from @/app/_lib/api.").toEqual(READS_SESSION_ITSELF);
   }, 60_000);
 
   it("catches an aliased import, a sibling helper, a dynamic import and Better Auth, and lets a wrapper or a type import pass", () => {

@@ -1,8 +1,8 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { drizzleMemberDirectory } from "@/contexts/tenancy/infrastructure/drizzle-member-directory";
 import { clearLinkedInOwner } from "./drizzle-linkedin-account-store";
 import { claimSlot, finishSlot } from "@/platform/jobs/slots";
-import { timingSafeEqual } from "node:crypto";
+import { sameSecret } from "@/shared/same-secret";
 import { env } from "@/shared/env";
 import type { Job } from "@/platform/jobs/types";
 import type { ContactStop, InboxFiling } from "../../application/inbound-ports";
@@ -49,10 +49,11 @@ import { UnipileGateway } from "./vendors/unipile/unipile-gateway";
 import { storedConnection, type DsnPolicy } from "./vendors/unipile/unipile-dsn";
 import { createUnipileVendor } from "./vendors/unipile/unipile-vendor";
 import { parseUnipilePayload, unipileEventKey, unreadablePayloadEvent } from "./vendors/unipile/unipile-webhook";
+import { processGlobal } from "@/shared/process-global";
 
 export { WEBHOOK_SECRET_HEADER } from "./vendors/unipile/unipile-webhook";
 
-const globalForFake = globalThis as unknown as { __miasdrFakeLinkedIn?: FakeLinkedInGateway };
+const globalForFake = processGlobal<{ __miasdrFakeLinkedIn?: FakeLinkedInGateway }>();
 
 const fakeMode = () => env().LINKEDIN_PROVIDER === "fake";
 
@@ -104,7 +105,7 @@ export function linkedinManagementDeps(): LinkedInManagementDeps {
 }
 
 /** A member who leaves owns no LinkedIn account any more; an admin picks a new owner. */
-export async function releaseLinkedInAccounts(tx: DbHandle, organizationId: string, userId: string): Promise<void> {
+export async function releaseLinkedInAccounts(tx: DbTx, organizationId: string, userId: string): Promise<void> {
   await clearLinkedInOwner(tx, organizationId, userId);
 }
 
@@ -167,8 +168,6 @@ export function linkedinJobs(inbox: InboxFiling, stop: ContactStop): Job[] {
 }
 
 export type UnipileDelivery = { status: 401 } | { status: 200; result: WebhookResult };
-
-const sameSecret = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /**
  * One webhook delivery. The secret in `x-unipile-secret` must match the organization's stored one

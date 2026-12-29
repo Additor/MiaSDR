@@ -218,6 +218,8 @@ export const gridJobs = pgTable(
     maxAttempts: integer("max_attempts").notNull().default(3),
     runAfter: tstz("run_after").defaultNow().notNull(),
     lockedAt: tstz("locked_at"),
+    /** Written by each claim. Statements that end the claim filter with `heldBy`. */
+    claimToken: uuid("claim_token"),
     error: text("error"),
     /** Async provider polling state while `waiting`. */
     providerState: jsonb("provider_state").$type<unknown>(),

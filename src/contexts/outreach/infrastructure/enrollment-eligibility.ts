@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { doNotContactSql, suppressionBlocksSql } from "@/contexts/people/infrastructure/reachability";
 import { leadSearchCondition } from "@/contexts/people/infrastructure/queries";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { campaignEnrollments, companies, linkedinEnrollmentDetails, people } from "@/platform/db/schema";
 import { personStopReviewOpenSql } from "./stop-review-gate";
 import type { OutreachChannel, PickedEnrollCounts } from "../application/enrollment-admin";
@@ -44,9 +44,9 @@ export function enrollBlockSql(channel: OutreachChannel, campaignId: string | nu
   };
   const whens = ENROLL_BLOCKS.flatMap((block) => {
     const condition = conditions[block];
-    return condition ? [sql`when ${condition} then ${sql.raw(`'${block}'`)}`] : [];
+    return condition ? [sql`when ${condition} then ${block}::text`] : [];
   });
-  return sql`(case ${sql.join(whens, sql` `)} end)` as SQL<EnrollBlock | null>;
+  return sql`(case ${sql.join(whens, sql` `)} end)`;
 }
 
 type EnrollCandidate = { id: string; slug: string | null; url: string | null; memberId: string | null };
@@ -61,7 +61,7 @@ function enrollmentProfileUrl(p: EnrollCandidate): string | null {
 }
 
 /** Inserts the people `enrollBlockSql` let through, with their LinkedIn progress rows on that channel. */
-async function insertEnrollments(tx: DbHandle, organizationId: string, campaignId: string, channel: OutreachChannel, eligible: readonly EnrollCandidate[], viaTokenId: string | null): Promise<{ addedPersonIds: string[]; skippedContact: number }> {
+async function insertEnrollments(tx: DbTx, organizationId: string, campaignId: string, channel: OutreachChannel, eligible: readonly EnrollCandidate[], viaTokenId: string | null): Promise<{ addedPersonIds: string[]; skippedContact: number }> {
   const urlOf = new Map(eligible.map((p) => [p.id, enrollmentProfileUrl(p)]));
   const ids = eligible.filter((p) => channel === "email" || urlOf.get(p.id)).map((p) => p.id).sort();
   const addedPersonIds: string[] = [];
@@ -96,7 +96,7 @@ function afterInsert(skips: EnrollSkipCounts, eligible: number, inserted: { adde
 }
 
 /** The block of each person among `personIds` in this organization. An id missing from the answer is unknown here. */
-export async function readEnrollBlocks(tx: DbHandle, organizationId: string, campaignId: string | null, channel: OutreachChannel, personIds: readonly string[]): Promise<Map<string, EnrollCandidate & { block: EnrollBlock | null }>> {
+export async function readEnrollBlocks(tx: DbTx, organizationId: string, campaignId: string | null, channel: OutreachChannel, personIds: readonly string[]): Promise<Map<string, EnrollCandidate & { block: EnrollBlock | null }>> {
   const ids = [...new Set(personIds)];
   const block = enrollBlockSql(channel, campaignId);
   const found = new Map<string, EnrollCandidate & { block: EnrollBlock | null }>();
@@ -113,7 +113,7 @@ export async function readEnrollBlocks(tx: DbHandle, organizationId: string, cam
 
 /** Enrolls the named people, or with `dryRun` counts what that would do. Every id lands in one bucket. */
 export async function enrollPickedTx(
-  tx: DbHandle,
+  tx: DbTx,
   organizationId: string,
   campaignId: string,
   channel: OutreachChannel,
@@ -138,7 +138,7 @@ export interface EnrollByQueryCounts extends EnrollSkipCounts {
 
 /** Enrolls the people a Leads search matches, oldest first up to `limit`, or with `dryRun` counts what that would do. */
 export async function enrollByQueryTx(
-  tx: DbHandle,
+  tx: DbTx,
   organizationId: string,
   campaignId: string,
   channel: OutreachChannel,

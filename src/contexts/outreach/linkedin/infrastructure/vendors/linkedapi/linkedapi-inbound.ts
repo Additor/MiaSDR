@@ -1,3 +1,4 @@
+import { DAY_MS } from "@/shared/utc-day";
 import { LinkedInGatewayError, type LinkedInInboundRead } from "../../../application/linkedin-ports";
 import type { LinkedInInboundEvent } from "../../../domain/linkedin";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ const WATCH_RETRY_MS = 10 * 60_000;
  * How far before the latest item a read looks again. An item carries the time it happened, not when Linked API's sync captured
  * it, and a search can hold the queue for an hour. The ledger drops what it reads twice.
  */
-const OVERLAP_MS = 24 * 3_600_000;
+const OVERLAP_MS = DAY_MS;
 
 interface Watch {
   action: "st.syncInbox" | "st.syncNetwork";

@@ -4,7 +4,8 @@ import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isUuid } from "@/shared/uuid";
 import { REPLY_HELD_PAUSE_MINUTES, REPLY_OPERATION_GONE_HOURS, REPLY_OPERATION_TIMEOUT_MINUTES, REPLY_PAUSE_HOURS } from "../domain/linkedin-reply";
 import { LinkedInReplyError, type LinkedInReplyAddress, type LinkedInReplyBlocker, type LinkedInReplyContext, type LinkedInReplyPanel, type LinkedInReplySender, type LinkedInReplyStore, type LinkedInSentFinder } from "./linkedin-reply-ports";
-import type { AttemptRow } from "./reply-ports";
+import { errorText } from "@/shared/error-text";
+import { replayedAttempt } from "./replayed-attempt";
 
 /**
  * Replies to a LinkedIn chat. Every message is typed or approved by a signed-in member, or sent as saved by an agent the
@@ -26,7 +27,7 @@ export interface LinkedInReplySendDeps extends LinkedInReplyDeps {
   sender: LinkedInReplySender;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+const message = (error: unknown) => errorText(error).slice(0, 1000);
 
 export type LinkedInReplyResult =
   | { status: "sent"; attemptId: string; replayed: boolean }
@@ -34,20 +35,6 @@ export type LinkedInReplyResult =
   | { status: "failed"; attemptId: string; replayed: boolean; error: string }
   | { status: "blocked"; attemptId: string; replayed: false; error: string; reason: LinkedInReplyBlocker }
   | { status: "in_progress"; attemptId: string; replayed: boolean };
-
-function replay(attempt: AttemptRow): LinkedInReplyResult {
-  switch (attempt.status) {
-    case "sent":
-    case "reconciled":
-      return { status: "sent", attemptId: attempt.id, replayed: true };
-    case "delivery_uncertain":
-      return { status: "delivery_uncertain", attemptId: attempt.id, replayed: true, error: attempt.error };
-    case "failed":
-      return { status: "failed", attemptId: attempt.id, replayed: true, error: attempt.error ?? "The send failed." };
-    default:
-      return { status: "in_progress", attemptId: attempt.id, replayed: true };
-  }
-}
 
 /** `aiOff` says what stops AI and how to turn it on, worded for the reader's role. Null when AI is on. */
 export type LinkedInReplyPanelView = LinkedInReplyPanel & { canGenerate: boolean; aiOff: string | null };
@@ -88,7 +75,7 @@ export async function sendLinkedInReply(
     via: actor.via,
     ...(input.draftId !== undefined ? { draft: { id: input.draftId, revision: input.revision as number } } : {}),
   });
-  if (begun.kind === "replay") return replay(begun.attempt);
+  if (begun.kind === "replay") return replayedAttempt(begun.attempt);
   const send = begun.send;
 
   // Checked after the ledger row exists and right before the provider call.

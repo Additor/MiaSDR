@@ -60,7 +60,7 @@ class MemoryStore {
   add(n: number, organizationId = "org-a", prefix = "c") {
     for (let i = 0; i < n; i++) {
       const id = `${prefix}${this.jobs.length}`;
-      this.jobs.push({ id, organizationId, tableId: "t", rowId: id, columnKey: "ai", attempts: 0, maxAttempts: 3, providerState: null, lockedAt: new Date(0), status: "queued" });
+      this.jobs.push({ id, organizationId, tableId: "t", rowId: id, columnKey: "ai", attempts: 0, maxAttempts: 3, providerState: null, claimToken: "", status: "queued" });
     }
   }
   queued = () => this.jobs.filter((j) => j.status === "queued").length;

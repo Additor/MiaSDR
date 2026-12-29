@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assertNoDependencyLoop, prepareColumnConfig, sanitizeConfig } from "./column-config";
 import { effectiveColumnType, isColumnType } from "./column-types";
-import { positionAfter, positionBefore, toColumnKey, uniqueColumnKey, uniqueColumnName } from "./keys";
+import { placeAfter, placeBefore, toColumnKey, uniqueColumnKey, uniqueColumnName } from "./keys";
 
 describe("column keys and names", () => {
   it("builds readable camelCase keys", () => {
@@ -18,12 +18,12 @@ describe("column keys and names", () => {
   });
   it("places columns between neighbours without renumbering", () => {
     const cols = [{ id: "a", position: 1 }, { id: "b", position: 2 }];
-    expect(positionAfter(cols, "a")).toBe(1.5);
-    expect(positionAfter(cols, "b")).toBe(3);
-    expect(positionAfter(cols)).toBe(3);
-    expect(positionAfter(cols, null, true)).toBe(0.5);
-    expect(positionBefore(cols, "b")).toBe(1.5);
-    expect(positionBefore(cols, "a")).toBe(0.5);
+    expect(placeAfter(cols, "a")).toEqual({ position: 1.5, renumber: [] });
+    expect(placeAfter(cols, "b")).toEqual({ position: 3, renumber: [] });
+    expect(placeAfter(cols)).toEqual({ position: 3, renumber: [] });
+    expect(placeAfter(cols, null, true)).toEqual({ position: 0.5, renumber: [] });
+    expect(placeBefore(cols, "b")).toEqual({ position: 1.5, renumber: [] });
+    expect(placeBefore(cols, "a")).toEqual({ position: 0.5, renumber: [] });
   });
 });
 

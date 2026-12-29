@@ -40,7 +40,7 @@ export function previewStore(limits = { perPerson: MAX_PREVIEWS_PER_PERSON, tota
     keep(token: string, preview: Preview, now: number) {
       for (const [key, held] of previews) if (held.expiresAt <= now) previews.delete(key);
       const mine = [...previews].flatMap(([key, held]) => (held.organizationId === preview.organizationId && held.userId === preview.userId ? [key] : []));
-      if (mine.length >= limits.perPerson) previews.delete(mine[0] as string);
+      if (mine.length >= limits.perPerson) previews.delete(mine[0]);
       else if (previews.size >= limits.total) {
         const soonest = Math.min(...[...previews.values()].map((held) => held.expiresAt));
         const wait = Math.max(1, Math.ceil((soonest - now) / 1000));

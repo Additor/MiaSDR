@@ -1,7 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLoad } from "@/app/_lib/use-load";
+import { usePolling } from "@/app/_lib/use-polling";
 import { DRAFT_POLL_INTERVAL_MS, initialWatch, isWatching, observe, type WatchSnapshot } from "../_lib/draft-watch";
 
 /**
@@ -15,25 +17,22 @@ export function DraftWatch(snapshot: WatchSnapshot) {
   const [now, setNow] = useState(() => Date.now());
 
   // Fresh server data arrived (the reply panel refreshed the page). Read the clock in a callback, not in render.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      const at = Date.now();
-      setNow(at);
-      setState((prev) => observe(prev, { contextVersion, draftStatus, workflowState, drafting }, at));
-    }, 0);
-    return () => clearTimeout(timer);
+  const observeNow = useCallback(async () => () => {
+    const at = Date.now();
+    setNow(at);
+    setState((prev) => observe(prev, { contextVersion, draftStatus, workflowState, drafting }, at));
   }, [contextVersion, draftStatus, workflowState, drafting]);
+  useLoad(observeNow);
 
   const watching = isWatching(state, { contextVersion, draftStatus, workflowState, drafting }, now);
 
-  useEffect(() => {
-    if (!watching) return;
-    const timer = setInterval(() => {
+  usePolling(
+    () => {
       setNow(Date.now());
       router.refresh();
-    }, DRAFT_POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [watching, router]);
+    },
+    { active: watching, everyMs: DRAFT_POLL_INTERVAL_MS },
+  );
 
   return (
     <p role="status" className="sr-only" data-slot="draft-watch">

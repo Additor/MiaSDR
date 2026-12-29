@@ -68,14 +68,14 @@ const definedHere = (file: string) => file === "src/contexts/outreach/domain/sen
 
 describe("domain literals", () => {
   it("keeps the send attempt cap in send-policy.ts alone", () => {
-    expect(hits(CAP_LITERALS)).toEqual(Object.keys(CAP_ALLOWED).sort());
+    expect(hits(CAP_LITERALS), "Import the cap from src/contexts/outreach/domain/send-policy.ts. A number that only looks like it goes in CAP_ALLOWED with its reason.").toEqual(Object.keys(CAP_ALLOWED).sort());
   });
 
   it("filters the sends status column only through the named sets of send-status.ts", () => {
-    expect(hits(SENDS_STATUS_LITERALS, definedHere)).toEqual([]);
+    expect(hits(SENDS_STATUS_LITERALS, definedHere), "Filter with a named set of src/contexts/outreach/domain/send-status.ts. A new meaning gets a new set there.").toEqual([]);
   });
 
   it("writes out no list of send statuses under any alias", () => {
-    expect(sendStatusLists(definedHere)).toEqual([]);
+    expect(sendStatusLists(definedHere), "Import the set from src/contexts/outreach/domain/send-status.ts instead of listing its statuses.").toEqual([]);
   });
 });

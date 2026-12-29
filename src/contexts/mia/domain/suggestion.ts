@@ -2,6 +2,7 @@ import { BRAIN_FIELDS, brainFieldRows, brainFieldValue, parseBrainFields, sameBr
 import type { BrainItemKind } from "@/contexts/brain/domain/brain-kinds";
 import { ConflictError, ValidationError } from "@/shared/errors";
 import { isSameSite } from "./page-url";
+import { oneLine } from "@/shared/text";
 
 /**
  * A suggestion is what Mia offers a person for Brain. It holds each value with the sentence it came from. A person saves it,
@@ -42,7 +43,7 @@ export interface FieldInput {
 
 export const INPUT_SOURCE = "input";
 
-const squeeze = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+const squeeze = (text: string) => oneLine(text).toLowerCase();
 
 /** Digit groups as a person reads them: 1,000 and 1000 are one number, and so are 99.00 and 99. */
 function numbersIn(text: string): string[] {

@@ -1,10 +1,12 @@
-import type { DbHandle } from "@/platform/db/client";
-import { LIMIT_PAUSE_HOURS, pickMinutes, profileUrlFor } from "../domain/linkedin";
+import type { DbTx } from "@/platform/db/client";
+import { LIMIT_PAUSE_HOURS, profileUrlFor } from "../domain/linkedin";
 import { resultMemberId } from "../domain/linkedin-identity";
 import { allowanceCutNote, asyncSearchLimit, MIN_ASYNC_SEARCH_READ } from "../domain/linkedin-operations";
 import { MAX_SEARCH_FAILURES, MAX_SEARCH_PAGES, itemsToKeep, resultSlug, searchRetrySeconds } from "../domain/linkedin-search";
 import { LinkedInGatewayError, isSubmitted, type SearchItem, type SearchPage } from "./linkedin-ports";
 import type { FoundResult, LinkedInSearchEngineDeps, SearchPageClaim } from "./linkedin-search-ports";
+import { errorText } from "@/shared/error-text";
+import { pickGapMinutes } from "../../domain/send-policy";
 
 export type SearchOutcome =
   | { kind: "idle" }
@@ -20,7 +22,6 @@ export type SearchOutcome =
 const NO_GATEWAY_RETRY_MINUTES = 5;
 /** Another account may only be busy, so this looks again soon. A look costs no call to the provider. */
 const ALLOWANCE_RETRY_MINUTES = 15;
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Claims and reads at most one search page. One account serves the claim.
@@ -59,7 +60,7 @@ export async function runNextSearchPage(deps: LinkedInSearchEngineDeps): Promise
 
   const kept = page.items.slice(0, itemsToKeep({ pageSize: page.items.length, maxResults: claim.maxResults, alreadyFound: claim.found }));
   const done = page.nextCursor === null || page.items.length === 0 || claim.found + kept.length >= claim.maxResults || claim.pagesFetched + 1 >= MAX_SEARCH_PAGES;
-  const gap = pickMinutes(claim.gapSeconds, deps.random);
+  const gap = pickGapMinutes(claim.gapSeconds, deps.random);
   // `results` runs once inside the page transaction, and not at all when the claim is no longer current.
   let skippedContact = 0;
   const recorded = await deps.store.recordPage(
@@ -102,12 +103,12 @@ export async function recordSearchRead(deps: LinkedInSearchEngineDeps, claim: Se
       done: true,
     },
     deps.clock.now(),
-    pickMinutes(claim.gapSeconds, deps.random),
+    pickGapMinutes(claim.gapSeconds, deps.random),
   );
   return recorded ? { kind: "page", kept: kept.length, done: true, skippedContact } : { kind: "dropped" };
 }
 
-async function toResults(deps: LinkedInSearchEngineDeps, claim: SearchPageClaim, items: SearchItem[], tx: DbHandle): Promise<{ results: FoundResult[]; skippedContact: number }> {
+async function toResults(deps: LinkedInSearchEngineDeps, claim: SearchPageClaim, items: SearchItem[], tx: DbTx): Promise<{ results: FoundResult[]; skippedContact: number }> {
   if (items.length === 0) return { results: [], skippedContact: 0 };
   // The stored key is the profile URL of the public slug. A result with only a member id becomes a lead known by that id,
   // and keeps the URL the provider gave. A result with neither creates nothing.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -9,7 +9,10 @@ import { Input } from "@/components/ui/input";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
+import { useAfterRender } from "@/app/_lib/use-after-render";
+import { pageChannel } from "@/app/_lib/page-channel";
 import type { DncResult } from "@/contexts/conversations/application/reply-handling-ports";
+import { countOf } from "@/shared/format-number";
 
 
 export const DNC_REASON_REQUIRED = "Type a reason to mark this person do not contact.";
@@ -17,15 +20,13 @@ export const DNC_REASON_REQUIRED = "Type a reason to mark this person do not con
 /** What marking does, said in the confirm step and in the bulk dialog. */
 export const DNC_CONSEQUENCE = "Stops every channel, ends their campaign enrollments and retires open drafts.";
 
-const OPEN_DNC_EVENT = "miasdr:open-dnc";
+const requests = pageChannel<{ personId: string }>();
 
 /**
  * Opens the do not contact control of `personId` with its Reason field focused, as the contact delete dialog's "mark them do
- * not contact" does. The control waits until no dialog is open, since a closing dialog hands focus back to its trigger.
+ * not contact" does. Call it once that dialog has closed: an open dialog keeps focus inside itself.
  */
-export function openDncControl(personId: string) {
-  window.dispatchEvent(new CustomEvent<string>(OPEN_DNC_EVENT, { detail: personId }));
-}
+export const openDncControl = (personId: string) => requests.send({ personId });
 
 /**
  * The do-not-contact toggle every page shares (lead, contact, deal, Inbox thread). Setting it stops the person's campaign
@@ -43,28 +44,20 @@ export function DncControl({ personId, doNotContact }: { personId: string; doNot
   const [open, setOpen] = useState(false);
   const fieldId = `dnc-reason-${personId}`;
   const reasonRef = useRef<HTMLInputElement>(null);
+  const afterRender = useAfterRender();
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    function onRequest(event: Event) {
-      if ((event as CustomEvent<string>).detail !== personId || doNotContact) return;
-      setOpen(true);
-      clearInterval(timer);
-      const started = Date.now();
-      timer = setInterval(() => {
-        const dialogOpen = document.querySelector('[data-slot="dialog-content"]') !== null;
-        if ((dialogOpen || !reasonRef.current) && Date.now() - started < 2000) return;
-        clearInterval(timer);
-        reasonRef.current?.scrollIntoView({ block: "center" });
-        reasonRef.current?.focus();
-      }, 50);
-    }
-    window.addEventListener(OPEN_DNC_EVENT, onRequest);
-    return () => {
-      window.removeEventListener(OPEN_DNC_EVENT, onRequest);
-      clearInterval(timer);
-    };
-  }, [personId, doNotContact]);
+  useEffect(
+    () =>
+      requests.listen((request) => {
+        if (request.personId !== personId || doNotContact) return;
+        setOpen(true);
+        afterRender(() => {
+          reasonRef.current?.scrollIntoView({ block: "center" });
+          reasonRef.current?.focus();
+        });
+      }),
+    [personId, doNotContact, afterRender],
+  );
 
   async function submit(enabled: boolean) {
     if (enabled && reason.trim() === "") return setError(DNC_REASON_REQUIRED);
@@ -79,13 +72,13 @@ export function DncControl({ personId, doNotContact }: { personId: string; doNot
       setOpen(false);
       toast.success(
         enabled
-          ? `Marked do not contact. ${result.data.enrollmentsStopped} campaign enrollment${result.data.enrollmentsStopped === 1 ? "" : "s"} stopped, ${result.data.draftsRetired} draft${result.data.draftsRetired === 1 ? "" : "s"} retired.`
+          ? `Marked do not contact. ${countOf(result.data.enrollmentsStopped, "campaign enrollment")} stopped, ${countOf(result.data.draftsRetired, "draft")} retired.`
           : "Cleared do not contact.",
       );
     });
   }
 
-  function onSubmit(event: FormEvent) {
+  function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     void submit(true);
   }

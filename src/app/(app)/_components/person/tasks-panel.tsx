@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow, useApiAction } from "@/app/_lib/use-api-action";
+import { weekdayText } from "@/shared/format-time";
 import { memberItems } from "../member-select";
 
 export interface TaskItem {
@@ -76,7 +77,7 @@ export function TasksPanel({ tasks, members, currentUserId, nowMs, compact = fal
   const [formOpen, setFormOpen] = useState(!compact);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  function add(event: React.FormEvent) {
+  function add(event: React.SubmitEvent) {
     event.preventDefault();
     if (name.trim() === "") return setError("Name the task first.");
     void run("add", async () => {
@@ -259,12 +260,6 @@ export function dayFromToday(days: number): string {
   return formatDay(d);
 }
 
-/**
- * The picked day read back in a sentence ("Due Thu, Jan 2."): the weekday is what a person checks after Tomorrow or Next
- * week. A day has no zone, so it reads at noon.
- */
-const dayText = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-
 const QUICK_DAYS: Array<[label: string, days: number]> = [
   ["Today", 0],
   ["Tomorrow", 1],
@@ -295,7 +290,7 @@ export function DueField({ id, value, onChange }: { id: string; value: string; o
       </div>
       {picking && <DatePicker id={id} aria-label="Due date" value={value} onChange={onChange} defaultOpen className="w-40" />}
       <p className="text-xs text-muted-foreground" aria-live="polite">
-        {value ? `Due ${dayText(value)}.` : "No due date."}
+        {value ? `Due ${weekdayText(value)}.` : "No due date."}
       </p>
     </FieldSet>
   );

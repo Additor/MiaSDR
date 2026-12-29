@@ -24,6 +24,8 @@ import {
   type LinkedInSettleClaim,
   type SubmittedOperation,
 } from "./linkedin-ports";
+import { DAY_MS } from "@/shared/utc-day";
+import { errorText } from "@/shared/error-text";
 
 export type LinkedInOutcome =
   | { kind: "idle" }
@@ -40,7 +42,6 @@ export type LinkedInOutcome =
   | { kind: "dropped" };
 
 const FALLBACK_ZONE = "UTC";
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Claims and performs at most one unit of work (message, invitation or profile lookup) for one account. */
 export async function runNextLinkedInAction(deps: LinkedInEngineDeps, accountId: string): Promise<LinkedInOutcome> {
@@ -306,6 +307,10 @@ export async function handleSendError(deps: LinkedInEngineDeps, claim: LinkedInS
       case "insufficient_privileges":
         await deps.store.markFailed(claim, message, now, 0, MAX_SEND_ATTEMPTS, true);
         return { kind: "failed", retry: false };
+      // LinkedIn or the vendor refused this one try, and nothing went out: it may pass later.
+      case "rejected":
+      case "unavailable":
+        break;
     }
     await deps.store.markFailed(claim, message, now, inviteRetryMinutes(claim.attempt), MAX_SEND_ATTEMPTS, false);
     return { kind: "failed", retry: claim.attempt < MAX_SEND_ATTEMPTS };
@@ -386,7 +391,7 @@ export async function reconcileLinkedInSends(deps: LinkedInEngineDeps, limit = 2
     }
   }
 
-  report.expired = await deps.store.expireUnacceptedInvitations(new Date(now.getTime() - INVITE_EXPIRES_DAYS * 86_400_000), now);
+  report.expired = await deps.store.expireUnacceptedInvitations(new Date(now.getTime() - INVITE_EXPIRES_DAYS * DAY_MS), now);
   return report;
 }
 

@@ -2,7 +2,7 @@
 
 import { TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ReachFlag } from "@/components/shell/reach-flag";
 import { Spinner } from "@/components/shell/spinner";
@@ -78,20 +78,12 @@ export function ReplyPanelClient({
   const dirty = draft !== null && (body.trim() !== saved.trim() || subject.trim() !== (draft.subject ?? "").trim() || ccDirty);
 
   // Next step's controls retire the open draft. They save these edits first, so the out-of-date draft keeps what was typed.
-  const edits = useRef({ draft, dirty, body, subject, cc });
-  useEffect(() => {
-    edits.current = { draft, dirty, body, subject, cc };
+  const saveEdits = useEffectEvent(async () => {
+    if (!draft || !dirty || draft.status !== "awaiting_review") return null;
+    const result = await callApi(`/api/drafts/${draft.id}`, "PATCH", { revision: draft.revision, subject: subject.trim() || null, bodyText: body, cc });
+    return result.ok ? null : (result.error ?? "Try again.");
   });
-  useEffect(
-    () =>
-      registerDraftEdits(async () => {
-        const { draft: open, dirty: changed, body: text, subject: line, cc: copies } = edits.current;
-        if (!open || !changed || open.status !== "awaiting_review") return null;
-        const result = await callApi(`/api/drafts/${open.id}`, "PATCH", { revision: open.revision, subject: line.trim() || null, bodyText: text, cc: copies });
-        return result.ok ? null : (result.error ?? "Try again.");
-      }),
-    [],
-  );
+  useEffect(() => registerDraftEdits(() => saveEdits()), []);
   const composerBlocked = panel.suppressed ? "This address is on the suppression list." : panel.doNotContact ? "This person is marked do not contact." : panel.recipient === null ? "This person has no email address." : null;
   const composerSubject = panel.lastSubject ? (/^re:/i.test(panel.lastSubject) ? panel.lastSubject : `Re: ${panel.lastSubject}`) : "";
   // Reply handling marked done, or the conversation closed: no reply can be written, so one line stands in for the composer,

@@ -82,18 +82,18 @@ describe("retired words in src/contexts/conversations", () => {
         .split("\n")
         .flatMap((line, i) => RETIRED_IN_CONVERSATIONS.filter((w) => w.pattern.test(line) && !w.except?.test(file)).map((w) => `${file}:${i + 1} [${w.name}] ${line.trim().slice(0, 120)}`)),
     );
-    expect(hits).toEqual([]);
+    expect(hits, "Use the word docs/decisions.md defines for it.").toEqual([]);
   });
 });
 
 /**
  * Words that left the whole product, in code, tests and comments alike. A campaign's Sequence stays, and raw provider
- * fields keep their own names: the `except` entries are a Unipile parameter, a Brain field key shared with Withmia and a spec that asserts the old words are gone.
+ * fields keep their own names: the `except` entries are a Unipile parameter, Playwright's kind of a test step, a Brain field key shared with Withmia and a spec that asserts the old words are gone.
  */
 const RETIRED_EVERYWHERE: ReadonlyArray<{ name: string; pattern: RegExp; except?: RegExp }> = [
   { name: "unclassified", pattern: /\bunclassified\b/i },
   { name: "subcategory", pattern: /sub-?categor(y|ies)/i, except: /^e2e\/46-reply-handling-settings\.spec\.ts$/ },
-  { name: "category", pattern: /\bcategor(y|ies)\b/i, except: /unipile-standin\.ts$|^e2e\/46-reply-handling-settings\.spec\.ts$|^src\/contexts\/brain\/domain\/brain-(fields\.ts|item\.test\.ts)$|^src\/contexts\/mia\/domain\/__tests__\/suggestion\.test\.ts$/ },
+  { name: "category", pattern: /\bcategor(y|ies)\b/i, except: /unipile-standin\.ts$|^e2e\/checked-run\.ts$|^e2e\/46-reply-handling-settings\.spec\.ts$|^src\/contexts\/brain\/domain\/brain-(fields\.ts|item\.test\.ts)$|^src\/contexts\/mia\/domain\/__tests__\/suggestion\.test\.ts$/ },
   { name: "sequence event token", pattern: /["'`]sequence\.[a-z_]+/ },
   { name: "scheduled kind sequence", pattern: /kind: "sequence"|'sequence'::text/ },
   { name: "follow-up as a sequence", pattern: /follow-up sequence|sequence runs?\b|sequence_changed/i },
@@ -114,7 +114,7 @@ function retiredEverywhere(file: string, text: string): string[] {
 describe("retired words across src and e2e", () => {
   it("stay out", () => {
     const hits = [...sourceTree("src"), ...sourceTree("e2e")].filter((file) => !GUARD_FILES.test(file)).flatMap((file) => retiredEverywhere(file, read(file)));
-    expect(hits).toEqual([]);
+    expect(hits, "Use the word docs/decisions.md defines for it.").toEqual([]);
   });
 
   it("catches each word on a sample and leaves a campaign's Sequence and the word record alone", () => {
@@ -169,7 +169,7 @@ describe("retired screen names in the docs", () => {
   });
 
   it.each(SCREEN_DOCS)("%s uses no retired screen name", (file) => {
-    expect(retiredWords(file, read(file))).toEqual([]);
+    expect(retiredWords(file, read(file)), "The screen has a new name. Use the one the page shows.").toEqual([]);
   });
 
   it("catches each word on a sample and lets code names pass", () => {

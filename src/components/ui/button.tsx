@@ -56,13 +56,14 @@ const buttonStyles = cva(
  */
 const buttonVariants = (...args: Parameters<typeof buttonStyles>) => cn(buttonStyles(...args))
 
+/** No `title`: touch and keyboard never see one. `OffAction` says why an action is off, `TouchTip` explains one that works. */
 function Button({
   className,
   variant = "default",
   size = "default",
   touch = false,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonStyles>) {
+}: Omit<ButtonPrimitive.Props, "title"> & VariantProps<typeof buttonStyles>) {
   return (
     <ButtonPrimitive
       data-slot="button"

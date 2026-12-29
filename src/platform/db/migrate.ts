@@ -24,7 +24,7 @@ export async function runMigrations(options: { lockTimeout?: string } = {}): Pro
   const client = postgres(e.DATABASE_URL, { ssl: e.DATABASE_SSL === "disable" ? false : "require", max: 1 });
   try {
     // Before the first migration: on Postgres 14 the first migration otherwise fails with a bare syntax error.
-    await assertPostgresSupported(client as never);
+    await assertPostgresSupported(client);
     await client`select pg_advisory_lock(${MIGRATION_LOCK_KEY})`;
     await client`select set_config('lock_timeout', ${options.lockTimeout ?? MIGRATION_LOCK_TIMEOUT}, false)`;
     await migrate(drizzle(client), { migrationsFolder: path.join(process.cwd(), "drizzle") });

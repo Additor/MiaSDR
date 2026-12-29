@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { countOf } from "@/shared/format-number";
 import { PageSkeleton } from "@/components/shell/page-skeleton";
 import { RowLink, rowLinkClasses } from "@/components/shell/row-link";
@@ -15,7 +15,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { ScrollableTable } from "@/components/ui/scrollable-table";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ContactSort } from "@/contexts/deals/application/deal-ports";
-import { isUuid, listContacts } from "@/contexts/deals/application/deals";
+import { listContacts } from "@/contexts/deals/application/deals";
 import { dealsDeps } from "@/composition/deals";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
 import { leadContactPoints } from "@/contexts/people/domain/lead-activity";
@@ -39,6 +39,8 @@ import { ownerText } from "../pipeline/deal-format";
 import { ContactsBulkBar } from "./_components/contacts-bulk-bar";
 import { phoneLineParts } from "./_components/contacts-bulk";
 import { PageCheckbox, RowCheckbox, SelectableRow, SelectionKeys } from "./_components/contacts-selection";
+import { isUuid } from "@/shared/uuid";
+import { ownerParam } from "../_components/owner-param";
 
 export const metadata: Metadata = { title: "Contacts" };
 
@@ -70,7 +72,6 @@ async function AddContactAction() {
   return <AddContactButton stages={stages} members={members} currentUserId={currentUserId} />;
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 const SORTS: readonly ContactSort[] = ["converted", "name", "activity"];
 
 interface ContactsUrl {
@@ -101,20 +102,18 @@ function filterQuery(state: ContactsUrl): string {
   return new URLSearchParams(Object.entries(entries).filter((entry): entry is [string, string] => Boolean(entry[1]))).toString();
 }
 
-/** An owner the use case accepts: me, none or a user id. Anything else drops off rather than failing the page. */
-const ownerParam = (owner: string | undefined) => (owner === "me" || owner === "none" || isUuid(owner) ? owner : undefined);
 
 async function Contacts({ searchParams }: { searchParams: PageProps<"/crm/contacts">["searchParams"] }) {
   await connection();
   const actor = toActor(await requireOrgContext());
   const params = await searchParams;
-  const q = first(params.q)?.trim().slice(0, 100) ?? "";
-  const asked = first(params.sort) as ContactSort | undefined;
+  const q = firstParam(params.q)?.trim().slice(0, 100) ?? "";
+  const asked = firstParam(params.sort) as ContactSort | undefined;
   const sort: ContactSort = asked && SORTS.includes(asked) ? asked : "converted";
-  const page = parsePageParam(first(params.page));
-  const askedOwner = ownerParam(first(params.owner)?.trim());
+  const page = parsePageParam(firstParam(params.page));
+  const askedOwner = ownerParam(firstParam(params.owner)?.trim());
   const owner = askedOwner === actor.userId ? "me" : askedOwner;
-  const askedStage = first(params.stage)?.trim();
+  const askedStage = firstParam(params.stage)?.trim();
   const stage = isUuid(askedStage) ? askedStage : undefined;
   const state: ContactsUrl = { q, sort, owner, stage };
   const [{ rows, total, pageSize }, choices] = await Promise.all([listContacts(dealsDeps(), actor, { q, sort, page, owner, stage }), dealDialogData(actor)]);

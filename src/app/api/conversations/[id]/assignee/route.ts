@@ -5,7 +5,7 @@ import { withActor } from "@/app/_lib/api";
 
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("claim") }),
-  z.object({ action: z.literal("assign"), assignedTo: z.string().uuid().nullable(), expectedAssignedTo: z.string().uuid().nullable() }),
+  z.object({ action: z.literal("assign"), assignedTo: z.uuid().nullable(), expectedAssignedTo: z.uuid().nullable() }),
 ]);
 
 /**

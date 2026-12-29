@@ -13,6 +13,7 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { NotFoundError } from "@/shared/errors";
 import { BatchDetail } from "./batch-detail";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Search batch" };
 
@@ -45,7 +46,7 @@ async function Batch({ params }: { params: PageProps<"/leads/searches/batches/[i
       <PageHeader title={batch.name} back={{ href: "/leads/searches/batches", label: "Search batches" }} />
       <div className="page stack-group">
         {batch.sourceFilename && <p className="text-sm text-muted-foreground">From {batch.sourceFilename}</p>}
-        <BatchDetail batch={JSON.parse(JSON.stringify(batch))} capacity={JSON.parse(JSON.stringify(capacity))} canManage={canManage} />
+        <BatchDetail batch={toJson(batch)} capacity={toJson(capacity)} canManage={canManage} />
       </div>
     </>
   );

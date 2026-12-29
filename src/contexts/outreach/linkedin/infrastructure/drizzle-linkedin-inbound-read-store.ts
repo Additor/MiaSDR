@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { linkedinAccounts } from "@/platform/db/schema";
 import { organizationTimeZone } from "@/contexts/tenancy/infrastructure/drizzle-organization-store";
-import { defaultWorkingHours, type WorkingHours } from "../../domain/working-hours";
+import { defaultWorkingHours } from "../../domain/working-hours";
 import type { LinkedInInboundPollStore } from "../application/linkedin-ports";
 import { disconnectLinkedInAccount } from "./linkedin-account-state";
 import { VENDORS_READ_BY_POLL } from "./linkedin-vendor-facts";
@@ -24,7 +24,7 @@ export const drizzleLinkedInInboundPollStore: LinkedInInboundPollStore = {
     // An account outside its hours stays due all night, so a zone is read once per organization, not once per account and tick.
     const organizations = [...new Set(rows.filter((row) => !row.workingHours).map((row) => row.organizationId))];
     const zones = new Map(await Promise.all(organizations.map(async (id) => [id, await organizationTimeZone(id)] as const)));
-    return rows.map((row) => ({ ...row, workingHours: (row.workingHours as WorkingHours | null) ?? defaultWorkingHours(zones.get(row.organizationId) as string) }));
+    return rows.map((row) => ({ ...row, workingHours: (row.workingHours) ?? defaultWorkingHours(zones.get(row.organizationId) as string) }));
   },
 
   async claim(accountId, { readBefore, now, until }) {

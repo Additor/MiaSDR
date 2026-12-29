@@ -1,3 +1,5 @@
+import { isUuid } from "@/shared/uuid";
+
 /**
  * What the accept-invitation page shows, derived from the invitation row and the person looking at it.
  *
@@ -18,10 +20,8 @@ export interface InvitationFacts {
   email: string;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** A path segment that cannot name a row. Postgres would answer 22P02 for it. */
-export const isInvitationId = (value: string): boolean => UUID.test(value);
+export const isInvitationId = (value: string): boolean => isUuid(value);
 
 const sameAddress = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 

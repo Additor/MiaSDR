@@ -4,7 +4,7 @@ Read [Responsible use](../responsible-use.md) first. LinkedIn prohibits automati
 
 ## What Edges is
 
-Edges ([edges.run](https://edges.run)) runs LinkedIn actions from its own sessions. In Edges each LinkedIn account is an identity. You bring your own Edges workspace. An organization connects one LinkedIn provider at a time, either Unipile or Edges.
+Edges ([edges.run](https://edges.run)) runs LinkedIn actions from its own sessions. In Edges each LinkedIn account is an identity. You bring your own Edges workspace. An organization connects one LinkedIn provider at a time.
 
 ## Connect
 

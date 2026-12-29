@@ -1,7 +1,7 @@
 import { DAY_GROUP_LABEL, type DayGroup } from "@/contexts/conversations/domain/inbox-filter";
 import { formatDate, formatDateTime } from "@/shared/format-time";
+import { DAY_MS } from "@/shared/utc-day";
 
-const DAY_MS = 86_400_000;
 
 /** Whole calendar days from `earlier` to `later`, both "YYYY-MM-DD". */
 function daysBetween(earlier: string, later: string): number {
@@ -12,7 +12,7 @@ function daysBetween(earlier: string, later: string): number {
 
 /**
  * The list's day group for a message, counted in the organization's time zone so "Today" matches the clock times in the
- * rows. Same buckets as the domain's UTC `dayGroupOf`: "This week" covers the six days before yesterday.
+ * rows. "This week" covers the six days before yesterday.
  */
 export function dayGroupInZone(date: Date, now: Date, timeZone: string): DayGroup {
   const day = formatDate(date, timeZone);

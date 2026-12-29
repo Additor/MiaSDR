@@ -2,7 +2,8 @@ import { LinkedInGatewayError, type LinkedInInboundRead } from "../../../applica
 import { profileUrlFor, type LinkedInInboundEvent } from "../../../domain/linkedin";
 import { gatewayErrorFrom } from "./gtm-errors";
 import type { GtmClient } from "./gtm-http";
-import { accountReadiness, itemsOf, memberIdOf, obj, str, type Row } from "./gtm-rows";
+import { accountReadiness, itemsOf, memberIdOf, str, type Row } from "./gtm-rows";
+import { asRecord } from "@/shared/record-of";
 
 /*
  * Reads what gtm-api has stored about an account: these searches spend neither a browser session nor a budget. The store is
@@ -46,7 +47,7 @@ interface Polled {
   row: Row;
 }
 
-export const isGtmDelivery = (payload: unknown): payload is Polled => obj(payload).source === SOURCE;
+export const isGtmDelivery = (payload: unknown): payload is Polled => asRecord(payload).source === SOURCE;
 
 const signedOut = () => new LinkedInGatewayError("gtm-api says this account is gone or signed out of LinkedIn.", "definite", "auth");
 
@@ -90,7 +91,7 @@ const startingFloor = (held: GtmCursor, now: Date) => (held.messagesSyncedAt ? e
 /** One step of reading an account. */
 export async function readGtmInbound(client: GtmClient, account: string, stored: unknown, now: Date): Promise<LinkedInInboundRead> {
   try {
-    const held = obj(stored) as GtmCursor;
+    const held = asRecord(stored) as GtmCursor;
     const cursor: GtmCursor = held.account === account && held.floor ? held : { account, floor: startingFloor(held, now) };
     const run = cursor.run && now.getTime() - Date.parse(cursor.run.startedAt) < RUN_MAX_AGE_MS ? cursor.run : await startRun(client, account, cursor, now);
     return run.phase === "messages" ? await readMessages(client, account, cursor, run) : await readAcceptances(client, account, cursor, run);
@@ -118,7 +119,7 @@ async function readMessages(client: GtmClient, account: string, cursor: GtmCurso
   // A row with neither id is a Message Ad: no person to stop, and a reply can not be in it.
   const rows = itemsOf(answer).map(({ item }) => item).filter((row) => str(row.ln_id) || str(row.ln_member_id));
   const deliveries: Polled[] = rows.map((row) => ({ source: SOURCE, kind: "message", account, row }));
-  const next = str(obj(answer.pagination).next_cursor);
+  const next = str(asRecord(answer.pagination).next_cursor);
   return step(cursor, next ? { ...run, page: next } : { ...run, phase: "acceptances", page: null }, deliveries);
 }
 
@@ -132,7 +133,7 @@ async function readAcceptances(client: GtmClient, account: string, cursor: GtmCu
     ...(run.page ? { cursor: run.page } : {}),
   });
   const deliveries: Polled[] = itemsOf(answer).map(({ item }) => ({ source: SOURCE, kind: "acceptance", account, row: item }));
-  const next = str(obj(answer.pagination).next_cursor);
+  const next = str(asRecord(answer.pagination).next_cursor);
   if (next) return step(cursor, { ...run, page: next }, deliveries);
   const finished: GtmCursor = { ...cursor, messagesSyncedAt: run.messagesSyncedAt, acceptancesSyncedAt: run.acceptancesSyncedAt };
   delete finished.run;

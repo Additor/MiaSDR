@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { CAMPAIGN_FIELDS, MAX_CAMPAIGN_CUSTOM_COLUMNS, type CampaignFieldMapping } from "../domain/campaign-rows";
 import { applyVerifiedGate, heldReason, PASSABLE_VERDICTS, verdictOf, verifyColumns, type PassableVerdict, type PushVerdict, type VerifyColumn } from "../domain/verified-push";
 import { GRID_LIMITS } from "./limits";
@@ -35,7 +36,7 @@ export async function previewVerifiedPush(deps: Deps, actor: Actor, tableId: str
   const table = await deps.structure.getTable(org, tableId);
   if (!table) throw new NotFoundError("Table not found");
   const rowIds = [...new Set(input.rowIds)];
-  if (rowIds.length === 0 || rowIds.length > GRID_LIMITS.campaignRows) throw new ValidationError(`Select between 1 and ${GRID_LIMITS.campaignRows.toLocaleString("en-US")} rows`);
+  if (rowIds.length === 0 || rowIds.length > GRID_LIMITS.campaignRows) throw new ValidationError(`Select between 1 and ${formatCount(GRID_LIMITS.campaignRows)} rows`);
   const columns = await deps.columns.list(org, tableId);
   if (!verifyColumns(columns).some((c) => c.key === input.columnKey)) throw new ValidationError("That column does not verify emails.");
   const rows = await deps.rows.listByIds(org, tableId, rowIds);
@@ -59,7 +60,7 @@ export async function pushToCampaign(deps: Deps, actor: Actor, tableId: string, 
   if (!table) throw new NotFoundError("Table not found");
 
   const rowIds = [...new Set(input.rowIds)];
-  if (rowIds.length === 0 || rowIds.length > GRID_LIMITS.campaignRows) throw new ValidationError(`Select between 1 and ${GRID_LIMITS.campaignRows.toLocaleString("en-US")} rows`);
+  if (rowIds.length === 0 || rowIds.length > GRID_LIMITS.campaignRows) throw new ValidationError(`Select between 1 and ${formatCount(GRID_LIMITS.campaignRows)} rows`);
   const { campaignId, newCampaignName } = input.target;
   if (Boolean(campaignId) === Boolean(newCampaignName?.trim())) throw new ValidationError("Choose an existing campaign or give a name for a new one");
   if (newCampaignName !== undefined && newCampaignName.trim().length > 120) throw new ValidationError("Give the campaign a name of up to 120 characters.");

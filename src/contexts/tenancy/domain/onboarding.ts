@@ -1,3 +1,5 @@
+import { countOf } from "@/shared/format-number";
+
 /** Counts read from the organization's tables. The checklist status derives from these and nothing else. */
 export interface OnboardingFacts {
   connectedMailboxes: number;
@@ -58,8 +60,6 @@ export interface OnboardingChecklist {
   hidden: boolean;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
   const mailboxStatus: StepStatus = facts.connectedMailboxes > 0 ? "done" : facts.totalMailboxes > 0 ? "attention" : "todo";
   // Required steps first, then the optional ones, so a list rendered in this order never puts an optional step in the way.
@@ -72,9 +72,9 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       status: mailboxStatus,
       detail:
         mailboxStatus === "done"
-          ? `${plural(facts.connectedMailboxes, "mailbox", "mailboxes")} connected`
+          ? `${countOf(facts.connectedMailboxes, "mailbox", "mailboxes")} connected`
           : mailboxStatus === "attention"
-            ? `${plural(facts.totalMailboxes, "mailbox", "mailboxes")} added, none connected`
+            ? `${countOf(facts.totalMailboxes, "mailbox", "mailboxes")} added, none connected`
             : null,
       href: "/settings/mailboxes",
       action: mailboxStatus === "attention" ? "Fix mailbox" : "Connect mailbox",
@@ -85,7 +85,7 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       description: "Upload a CSV or XLSX file, or search LinkedIn.",
       optional: false,
       status: facts.leads > 0 ? "done" : "todo",
-      detail: facts.leads > 0 ? `${plural(facts.leads, "lead")} imported` : null,
+      detail: facts.leads > 0 ? `${countOf(facts.leads, "lead")} imported` : null,
       href: "/leads/import",
       action: "Import leads",
     },
@@ -95,7 +95,7 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       description: "Write the sequence, add leads and start it when the preview looks right.",
       optional: false,
       status: facts.startedCampaigns > 0 ? "done" : "todo",
-      detail: facts.startedCampaigns > 0 ? `${plural(facts.startedCampaigns, "campaign")} started` : facts.campaigns > 0 ? `${plural(facts.campaigns, "draft")}, none started` : null,
+      detail: facts.startedCampaigns > 0 ? `${countOf(facts.startedCampaigns, "campaign")} started` : facts.campaigns > 0 ? `${countOf(facts.campaigns, "draft")}, none started` : null,
       href: "/campaigns",
       action: facts.campaigns > 0 ? "Open campaigns" : "Create campaign",
     },
@@ -105,7 +105,7 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       description: "A running campaign sends inside each mailbox's working hours and daily limit, so the first email can take a while.",
       optional: false,
       status: facts.emailsSent > 0 ? "done" : "todo",
-      detail: facts.emailsSent > 0 ? `${plural(facts.emailsSent, "email")} sent` : facts.startedCampaigns > 0 ? "Waiting for the first send" : "Nothing to send yet: start a campaign first",
+      detail: facts.emailsSent > 0 ? `${countOf(facts.emailsSent, "email")} sent` : facts.startedCampaigns > 0 ? "Waiting for the first send" : "Nothing to send yet: start a campaign first",
       href: "/campaigns",
       action: "Open campaigns",
     },
@@ -115,7 +115,7 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       description: "Replies land in the Inbox and Actions, where you read them and decide what comes next.",
       optional: false,
       status: facts.replies > 0 ? "done" : "todo",
-      detail: facts.replies > 0 ? `${plural(facts.replies, "reply", "replies")} received` : facts.emailsSent > 0 ? "No replies yet" : null,
+      detail: facts.replies > 0 ? `${countOf(facts.replies, "reply", "replies")} received` : facts.emailsSent > 0 ? "No replies yet" : null,
       href: "/inbox",
       action: "Open the Inbox",
     },
@@ -125,7 +125,7 @@ export function deriveChecklist(facts: OnboardingFacts): OnboardingChecklist {
       description: "Optional. Adds LinkedIn invitations and messages through Unipile, Edges, gtm-api or Linked API.",
       optional: true,
       status: facts.connectedLinkedInAccounts > 0 ? "done" : "todo",
-      detail: facts.connectedLinkedInAccounts > 0 ? `${plural(facts.connectedLinkedInAccounts, "account")} connected` : null,
+      detail: facts.connectedLinkedInAccounts > 0 ? `${countOf(facts.connectedLinkedInAccounts, "account")} connected` : null,
       href: "/settings/linkedin",
       action: "Connect LinkedIn",
     },

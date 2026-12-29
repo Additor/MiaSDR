@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { LIVE_ENROLLMENT_STATUSES } from "../domain/enrollment-status";
 import { SEND_COUNTED, SEND_UNRESOLVED } from "../domain/send-status";
 import { rowsOf, sqlValues, uuidList } from "@/platform/db/sql-values";
@@ -13,9 +13,9 @@ import { rowsOf, sqlValues, uuidList } from "@/platform/db/sql-values";
  */
 
 const HOUR_MS = 60 * 60 * 1000;
-/** A campaign send this recent blocks a delete, so today's mailbox limit keeps counting it (P3). */
+/** A campaign send this recent blocks a delete, so today's mailbox limit keeps counting it. */
 export const RECENT_SEND_MS = 24 * HOUR_MS;
-/** A LinkedIn invitation this recent blocks a delete, so the weekly invitation cap keeps counting it (P3). */
+/** A LinkedIn invitation this recent blocks a delete, so the weekly invitation cap keeps counting it. */
 export const RECENT_INVITE_MS = 7 * 24 * HOUR_MS;
 
 export interface PersonOutreachCounts {
@@ -36,7 +36,7 @@ const enrollmentsOf = (organizationId: string, personId: string) =>
  * What a contact delete removes in this context: the person's enrollments and their sends, which `purgePersonOutreach`
  * deletes.
  */
-export async function personOutreachCounts(tx: DbHandle, organizationId: string, personId: string): Promise<PersonOutreachCounts> {
+export async function personOutreachCounts(tx: DbTx, organizationId: string, personId: string): Promise<PersonOutreachCounts> {
   const enrollments = enrollmentsOf(organizationId, personId);
   const [row] = rowsOf<PersonOutreachCounts>(
     await tx.execute(sql`
@@ -54,7 +54,7 @@ export async function personOutreachCounts(tx: DbHandle, organizationId: string,
  * send claimed in the last 7 days, the window of the weekly invitation cap. `until` is when the newest such send leaves its
  * window. `now` is the caller's clock.
  */
-export async function personOutreachBlockers(tx: DbHandle, org: string, personId: string, now: Date): Promise<PersonOutreachBlocker[]> {
+export async function personOutreachBlockers(tx: DbTx, org: string, personId: string, now: Date): Promise<PersonOutreachBlocker[]> {
   const enrollments = enrollmentsOf(org, personId);
   const sendWindow = new Date(now.getTime() - RECENT_SEND_MS).toISOString();
   const inviteWindow = new Date(now.getTime() - RECENT_INVITE_MS).toISOString();
@@ -78,19 +78,19 @@ export async function personOutreachBlockers(tx: DbHandle, org: string, personId
   return blockers;
 }
 
-/**
- * The enrollments of these people `FOR UPDATE` in id order. A send claim selects its enrollment `FOR UPDATE SKIP LOCKED` and
- * inserts the send under that lock, so while a delete holds these rows no claim takes them, and a claim that holds one makes
- * the delete wait until it commits and then shows in the blockers. Returns how many it locked.
- */
 /** The people among `personIds` a person took out of a campaign. Re-enrolling skips them, and only while the row stays. */
-export async function peopleRemovedFromCampaigns(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<string[]> {
+export async function peopleRemovedFromCampaigns(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<string[]> {
   if (personIds.length === 0) return [];
   const rows = rowsOf<{ person_id: string }>(await tx.execute(sql`select distinct e.person_id from campaign_enrollments e where e.organization_id = ${organizationId} and e.person_id in ${uuidList(personIds)} and e.status = 'removed'`));
   return rows.map((row) => row.person_id);
 }
 
-export async function lockEnrollmentsOfPeopleTx(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<number> {
+/**
+ * The enrollments of these people `FOR UPDATE` in id order. A send claim selects its enrollment `FOR UPDATE SKIP LOCKED` and
+ * inserts the send under that lock, so while a delete holds these rows no claim takes them, and a claim that holds one makes
+ * the delete wait until it commits and then shows in the blockers. Returns how many it locked.
+ */
+export async function lockEnrollmentsOfPeopleTx(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<number> {
   if (personIds.length === 0) return 0;
   const rows = rowsOf<{ id: string }>(
     await tx.execute(sql`
@@ -108,7 +108,7 @@ export type LeadOutreachBlocker = "has_sends" | "in_active_campaign";
  * `unknown`). A lead whose sends all failed has none. `in_active_campaign`: a `pending` or `active` enrollment in an active or paused campaign. The time
  * windows of a contact delete do not apply: a lead with a counted send stays anyway.
  */
-export async function leadOutreachBlockers(tx: DbHandle, org: string, personIds: readonly string[]): Promise<Map<string, LeadOutreachBlocker[]>> {
+export async function leadOutreachBlockers(tx: DbTx, org: string, personIds: readonly string[]): Promise<Map<string, LeadOutreachBlocker[]>> {
   const found = new Map<string, LeadOutreachBlocker[]>();
   if (personIds.length === 0) return found;
   const rows = rowsOf<{ person_id: string; sends: boolean; running: boolean }>(
@@ -134,11 +134,11 @@ export async function leadOutreachBlockers(tx: DbHandle, org: string, personIds:
 }
 
 /**
- * Deletes the sends of these people's enrollments, then the enrollments. `sends_enrollment_fk` is NO ACTION, so the sends go
+ * Deletes the sends of these people's enrollments, then the enrollments. The foreign key from sends to enrollments is NO ACTION, so the sends go
  * first, and the sends trigger refuses a send in flight or unresolved (`sending`, `unknown`), which the blockers ruled out.
  * The enrollment delete cascades to their LinkedIn details and sets `linkedin_connections.enrollment_id` to null.
  */
-async function purgeOutreachOf(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<{ enrollments: number; sends: number }> {
+async function purgeOutreachOf(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<{ enrollments: number; sends: number }> {
   if (personIds.length === 0) return { enrollments: 0, sends: 0 };
   const enrollments = sql`(select e.id from campaign_enrollments e where e.organization_id = ${organizationId} and e.person_id in ${uuidList(personIds)})`;
   const [gone] = rowsOf<{ n: number }>(
@@ -152,11 +152,11 @@ async function purgeOutreachOf(tx: DbHandle, organizationId: string, personIds: 
   return { enrollments: left.n, sends: gone.n };
 }
 
-/** The last outreach step of a contact delete. Campaign reports read these rows live, so they drop the sends (P2). */
-export const purgePersonOutreach = (tx: DbHandle, organizationId: string, personId: string) => purgeOutreachOf(tx, organizationId, [personId]);
+/** The last outreach step of a contact delete. Campaign reports read these rows live, so they drop the sends. */
+export const purgePersonOutreach = (tx: DbTx, organizationId: string, personId: string) => purgeOutreachOf(tx, organizationId, [personId]);
 
 /** The outreach step of a lead delete. The blockers left these leads only failed sends, so nothing that reached a person goes. */
-export const purgeUnsentEnrollments = (tx: DbHandle, organizationId: string, personIds: readonly string[]) => purgeOutreachOf(tx, organizationId, personIds);
+export const purgeUnsentEnrollments = (tx: DbTx, organizationId: string, personIds: readonly string[]) => purgeOutreachOf(tx, organizationId, personIds);
 
 /**
  * For the merge preview: leads of the company with a `pending` or `active` enrollment in an `active` campaign. Their next

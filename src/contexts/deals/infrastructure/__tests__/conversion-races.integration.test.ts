@@ -208,6 +208,21 @@ describeDb("conversion races", () => {
     expect(await kit.count("sends", f.org, "status = 'sent'")).toBe(N);
   }, 120_000);
 
+  it("two moves of one deal from the same version: one wins, and the other is told the deal changed", async () => {
+    const f = await kit.organization();
+    const personId = await f.person();
+    const { value } = await convert(f, personId);
+    const dealId = value?.dealId ?? "";
+    const stages = await kit.sql`select id, name from deal_stages where organization_id = ${f.org} and kind = 'open' order by position desc limit 2`;
+    const gate = await holdLocks(TEST_DATABASE_URL ?? "", (tx) => tx`select id from deals where id = ${dealId} for update`);
+    const moves = stages.map((stage) => settle(deals.moveDealStage(composition.dealsDeps(), f.owner, dealId, { stageId: stage.id, expectedVersion: 0 })));
+    await waitForLockWaiters(kit.sql, 2);
+    await gate.release();
+    const errors = (await Promise.all(moves)).flatMap((move) => (move.error ? [(move.error as { details?: { code?: string } }).details?.code] : []));
+    expect(errors).toEqual(["stale_version"]);
+    expect((await kit.one("select version from deals where id = $1", [dealId])).version).toBe(1);
+  }, 30_000);
+
   it("a conversion waiting on a writer that never lets go ends with 409 try_again after one retry, and changes nothing", async () => {
     const f = await kit.organization();
     const lead = await f.ingest();

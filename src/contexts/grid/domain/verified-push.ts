@@ -74,7 +74,7 @@ export function verdictOf(row: GateRow, columnKey: string, emailKey?: string | n
   const meta = row.cellMeta?.[columnKey] as { status?: unknown; checkedEmail?: unknown } | undefined;
   if (meta && meta.status !== undefined && meta.status !== "success") return "unverified";
   if (emailKey && typeof meta?.checkedEmail === "string") {
-    const now = typeof row.cells[emailKey] === "string" ? (row.cells[emailKey] as string).trim().toLowerCase() : "";
+    const now = typeof row.cells[emailKey] === "string" ? (row.cells[emailKey]).trim().toLowerCase() : "";
     if (now !== meta.checkedEmail) return "changed";
   }
   return cell as PushVerdict;

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { countOf } from "@/shared/format-number";
 import { gridRequest, gridUrl } from "../_lib/data/client";
 import { ItemSelect } from "./form-bits";
+import { useLoad } from "@/app/_lib/use-load";
 
 const MAX_DESCRIPTION = 2_000;
 
@@ -47,19 +48,16 @@ export function MoveTableDialog({ tableName, currentWorkbookId, onSubmit, onClos
   const [dest, setDest] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void gridRequest<{ workbooks: WorkbookOption[] }>(gridUrl.workbooks, "GET").then((res) => {
-      if (cancelled) return;
+  const readWorkbooks = useCallback(async () => {
+    const res = await gridRequest<{ workbooks: WorkbookOption[] }>(gridUrl.workbooks, "GET");
+    return () => {
       if (!res.ok || !res.data) return setLoadError(res.error ?? "Could not load the workbooks. Close this dialog and try again.");
       const others = res.data.workbooks.filter((w) => w.id !== currentWorkbookId).sort((a, b) => a.name.localeCompare(b.name));
       setOptions(others);
       setDest(others[0]?.id ?? "");
-    });
-    return () => {
-      cancelled = true;
     };
   }, [currentWorkbookId]);
+  useLoad(readWorkbooks);
 
   return (
     <ConfirmDialog

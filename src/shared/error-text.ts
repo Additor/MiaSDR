@@ -12,8 +12,13 @@ export function rootCause(error: unknown): unknown {
   return current;
 }
 
-/** What stored failures and logs keep: the reason a person can act on, never the statement or its values. */
+/**
+ * The text of a caught error, for a stored failure, a log line or an answer: the reason a person can act on, never the
+ * statement or its values. `error.message` alone shows both when a query failed.
+ */
 export function errorText(error: unknown): string {
   const root = rootCause(error);
-  return root instanceof Error ? root.message : String(root);
+  // eslint-disable-next-line no-restricted-syntax -- this is `errorText` itself, after the query wrapper is off
+  if (root instanceof Error) return root.message;
+  return String(root);
 }

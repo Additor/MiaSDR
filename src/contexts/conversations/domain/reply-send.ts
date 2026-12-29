@@ -55,7 +55,7 @@ export const REPLY_REFUSALS = {
   agent_cc_not_allowed: { error: ConflictError, code: "agent_cc_not_allowed", text: () => "An agent cannot send a reply with CC. Remove the CC addresses from the draft, or send it yourself in MiaSDR." },
   agent_send_paused: { error: ConflictError, code: "agent_send_paused", text: () => "Sending is paused for this organization. Agents send nothing until a person resumes it." },
   agent_daily_cap: { error: ConflictError, code: "agent_daily_cap", text: () => "Agents reached today's reply limit for this organization, this person or this mailbox. It resets at midnight UTC." },
-  agent_reply_gap: { error: ConflictError, code: "agent_reply_gap", text: () => "An agent already replied in this reply handling in the last 24 hours. Wait, or send this one yourself in MiaSDR." },
+  agent_reply_gap: { error: ConflictError, code: "agent_reply_gap", text: () => "An agent already replied in this conversation in the last 24 hours. Wait, or send this one yourself in MiaSDR." },
 } as const satisfies Record<string, { error: typeof ConflictError | typeof ValidationError; code?: string; text: (channel: ReplyChannel, detail: Detail) => string }>;
 
 export type ReplyRefusalReason = keyof typeof REPLY_REFUSALS;
@@ -106,7 +106,7 @@ export function checkThreadWritable(
 }
 
 /**
- * One reply of a conversation in flight at a time. `inFlight` is the conversation's draft in `sending` or
+ * One reply of a thread in flight at a time. `inFlight` is the thread's draft in `sending` or
  * `delivery_uncertain`, if any. When it is the draft being sent (`draftId`, any case), its status refusal names it.
  */
 export function checkNoneInFlight(inFlight: { id: string; status: string } | null | undefined, draftId: string | null, channel: ReplyChannel): void {

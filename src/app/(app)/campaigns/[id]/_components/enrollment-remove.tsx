@@ -11,7 +11,7 @@ import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow, useApiAction } from "@/app/_lib/use-api-action";
 import { canRemoveEnrollment } from "@/contexts/outreach/domain/enrollment-status";
 import { BulkBar } from "@/components/shell/bulk-bar";
-import { countOf, formatCount } from "@/shared/format-number";
+import { countOf, formatCount, nounFor } from "@/shared/format-number";
 
 type Channel = "email" | "linkedin";
 
@@ -49,7 +49,7 @@ function removeCopy(count: number, name?: string | null) {
     title: name ? `Remove ${name} from this campaign?` : `Remove ${leads} from this campaign?`,
     description: `Nothing more is sent to ${count === 1 ? "this lead" : "these leads"} from this campaign. The lead stays in Leads and the history stays here. You can restore a removed lead from the Removed filter unless the person has replied or is marked do not contact.`,
     confirmLabel: name ? "Remove lead" : `Remove ${leads}`,
-    cancelLabel: count === 1 ? "Keep lead" : "Keep leads",
+    cancelLabel: `Keep ${nounFor(count, "lead")}`,
   };
 }
 

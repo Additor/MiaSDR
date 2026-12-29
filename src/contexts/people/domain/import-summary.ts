@@ -1,5 +1,6 @@
 import { customColumnKey } from "./custom-fields";
 import type { BuildResult, CoreTarget, ExistingPerson, ImportPlan, Mapping, RowIssue } from "./import-plan";
+import { countOf, formatCount } from "@/shared/format-number";
 
 /** Rows shown per skip kind before the import. */
 export const SUMMARY_EXAMPLES = 3;
@@ -154,8 +155,8 @@ export function summaryChangesAnything(summary: Pick<ImportSummary, "created" | 
 export function confirmLabel(summary: Pick<ImportSummary, "created" | "updated">): string {
   const total = summary.created + summary.updated;
   if (total === 0) return "Nothing to import";
-  const parts = [summary.created > 0 && `${summary.created.toLocaleString("en-US")} new`, summary.updated > 0 && `${summary.updated.toLocaleString("en-US")} updated`].filter(Boolean);
-  return `Import ${total.toLocaleString("en-US")} ${total === 1 ? "lead" : "leads"}: ${parts.join(", ")}`;
+  const parts = [summary.created > 0 && `${formatCount(summary.created)} new`, summary.updated > 0 && `${formatCount(summary.updated)} updated`].filter(Boolean);
+  return `Import ${countOf(total, "lead")}: ${parts.join(", ")}`;
 }
 
 /** Up to `limit` distinct non-empty values per header, in file order, each cut to `maxLength` characters. */

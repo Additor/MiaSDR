@@ -3,10 +3,9 @@ import { db } from "@/platform/db/client";
 import type { AlreadyContactedNotice, CrossCampaignNoticeReader, ExcludedByAccountNotice, LeadCrossContext } from "../application/cross-campaign-notices";
 import { ALREADY_CONTACTED_BY_ACCOUNT, NOTICE_LIST_LIMIT } from "../domain/cross-campaign-notice";
 import { SEND_COUNTED } from "../domain/send-status";
-import { sqlValues } from "@/platform/db/sql-values";
+import { rowsOf, sqlValues } from "@/platform/db/sql-values";
 
 const list = (ids: string[]): SQL => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
-const rows = <T>(result: unknown) => result as unknown as T[];
 
 /** The text a person is shown by: full name, else first and last name, else email. */
 const personName = sql`coalesce(nullif(btrim(p.full_name), ''), nullif(btrim(concat_ws(' ', p.first_name, p.last_name)), ''), p.email)`;
@@ -28,10 +27,10 @@ export const drizzleCrossCampaignNotices: CrossCampaignNoticeReader = {
         order by name nulls last, e.person_id, c.name
         limit ${NOTICE_LIST_LIMIT}
       `),
-      db.execute(sql`select count(distinct e.person_id)::int as n from campaign_enrollments e where ${where}`).then((r) => rows<{ n: number }>(r)),
+      db.execute(sql`select count(distinct e.person_id)::int as n from campaign_enrollments e where ${where}`).then((r) => rowsOf<{ n: number }>(r)),
     ]);
     return {
-      alreadyContacted: rows<{ personId: string; name: string | null; campaignId: string; campaignName: string; channel: "email" | "linkedin"; status: string }>(found).map(
+      alreadyContacted: rowsOf<{ personId: string; name: string | null; campaignId: string; campaignName: string; channel: "email" | "linkedin"; status: string }>(found).map(
         (r): AlreadyContactedNotice => ({ personId: r.personId, name: r.name, campaign: { id: r.campaignId, name: r.campaignName }, channel: r.channel, status: r.status }),
       ),
       alreadyContactedPeople: count.n,
@@ -63,10 +62,10 @@ export const drizzleCrossCampaignNotices: CrossCampaignNoticeReader = {
         order by name nulls last, e.id
         limit ${NOTICE_LIST_LIMIT}
       `),
-      db.execute(sql`select count(distinct e.person_id)::int as n from campaign_enrollments e where ${where}`).then((r) => rows<{ n: number }>(r)),
+      db.execute(sql`select count(distinct e.person_id)::int as n from campaign_enrollments e where ${where}`).then((r) => rowsOf<{ n: number }>(r)),
     ]);
     return {
-      excludedByAccount: rows<{ enrollmentId: string; personId: string; name: string | null; accountName: string | null; campaignId: string | null; campaignName: string | null }>(found).map(
+      excludedByAccount: rowsOf<{ enrollmentId: string; personId: string; name: string | null; accountName: string | null; campaignId: string | null; campaignName: string | null }>(found).map(
         (r): ExcludedByAccountNotice => ({
           enrollmentId: r.enrollmentId,
           personId: r.personId,
@@ -106,10 +105,10 @@ export const drizzleCrossCampaignNotices: CrossCampaignNoticeReader = {
         order by e.person_id, s.linkedin_account_id, s.claimed_at asc
       `),
     ]);
-    for (const r of rows<{ personId: string; campaignId: string; campaignName: string; channel: string; status: string }>(also)) {
+    for (const r of rowsOf<{ personId: string; campaignId: string; campaignName: string; channel: string; status: string }>(also)) {
       context(r.personId).alsoInCampaigns.push({ campaignId: r.campaignId, campaignName: r.campaignName, channel: r.channel, status: r.status });
     }
-    for (const r of rows<{ personId: string; accountId: string; accountName: string | null; campaignName: string | null }>(accounts)) {
+    for (const r of rowsOf<{ personId: string; accountId: string; accountName: string | null; campaignName: string | null }>(accounts)) {
       context(r.personId).excludedAccounts.push({ accountId: r.accountId, accountName: r.accountName, campaignName: r.campaignName });
     }
     return out;

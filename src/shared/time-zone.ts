@@ -59,26 +59,58 @@ export function shiftDay(day: string, delta: number): string {
   return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
 }
 
-/** The calendar day (YYYY-MM-DD) that `at` falls on in `zone`. */
-export function calendarDayInZone(at: Date, zone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+/** What a clock on the wall in one zone shows. */
+export interface WallClock {
+  year: number;
+  /** 1 to 12. */
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  /** 0 = Sunday. */
+  weekday: number;
 }
 
-function offsetMs(zone: string, at: Date): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(at);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - Math.floor(at.getTime() / 1000) * 1000;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** A formatter takes far longer to build than to use, and the send loop reads the clock for every mailbox. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
+/** The wall clock in `zone` at `at`. Every zone calculation in the app reads the clock here. `zone` must be one the runtime knows. */
+export function wallClock(at: Date, zone: string): WallClock {
+  let clock = clocks.get(zone);
+  if (!clock) {
+    clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", weekday: "short" });
+    clocks.set(zone, clock);
+  }
+  const parts = Object.fromEntries(clock.formatToParts(at).map((p) => [p.type, p.value]));
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+    weekday: WEEKDAYS.indexOf(parts.weekday),
+  };
+}
+
+/** The calendar day (YYYY-MM-DD) that `at` falls on in `zone`. */
+export function calendarDayInZone(at: Date, zone: string): string {
+  const { year, month, day } = wallClock(at, zone);
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** How far `zone` is ahead of UTC at `at`, in milliseconds. */
+export function zoneOffsetMs(at: Date, zone: string): number {
+  const c = wallClock(at, zone);
+  return Date.UTC(c.year, c.month - 1, c.day, c.hour, c.minute, c.second) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The instant a clock in `zone` shows the time that `wall` holds as if it were UTC. Two passes settle the offset across a daylight-saving change. */
+export function instantInZone(wall: number, zone: string): Date {
+  const near = wall - zoneOffsetMs(new Date(wall), zone);
+  return new Date(wall - zoneOffsetMs(new Date(near), zone));
 }
 
 /**
@@ -87,11 +119,7 @@ function offsetMs(zone: string, at: Date): number {
  */
 export function startOfDayInZone(day: string, zone: string): Date {
   const [y, m, d] = day.split("-").map(Number);
-  const wall = Date.UTC(y, m - 1, d);
-  // Two passes settle the offset across a daylight-saving change.
-  let instant = wall - offsetMs(zone, new Date(wall));
-  instant = wall - offsetMs(zone, new Date(instant));
-  return new Date(instant);
+  return instantInZone(Date.UTC(y, m - 1, d), zone);
 }
 
 /** True when `Intl` accepts the zone id. */

@@ -25,7 +25,7 @@ import { isFilterActive, leadFilterParams, lifecycleOf, matchingSelection, selec
 import { orThrow, runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
-import { formatCount } from "@/shared/format-number";
+import { countOf, formatCount, nounFor } from "@/shared/format-number";
 import { CreateDealsBulkDialog } from "@/app/(app)/crm/_components/create-deal-dialog";
 import { LeadStatusToken } from "@/app/(app)/_components/person/lead-status-token";
 import { personHref } from "@/app/(app)/_components/person/person-href";
@@ -67,9 +67,9 @@ const NO_IDS: string[] = [];
 
 /** What the list counts: leads by default, contacts, or people when it shows both. */
 function listNoun(lifecycle: "lead" | "contact" | "all", n: number): string {
-  if (lifecycle === "contact") return n === 1 ? "contact" : "contacts";
-  if (lifecycle === "all") return n === 1 ? "person" : "people";
-  return n === 1 ? "lead" : "leads";
+  if (lifecycle === "contact") return nounFor(n, "contact");
+  if (lifecycle === "all") return nounFor(n, "person", "people");
+  return nounFor(n, "lead");
 }
 
 const SIZES = [25, 50, 100, 200].map((n) => ({ value: String(n), label: `${n} per page` }));
@@ -207,7 +207,7 @@ export function LeadsTableView(props: {
 
   /** One line per reason the server kept leads for, and a retry of the leads that only met a concurrent change. */
   function announceDelete({ deleted, blockedCount, kept, retryIds, suggestDoNotContact }: DeleteResult) {
-    const done = `Deleted ${deleted} ${deleted === 1 ? "lead" : "leads"}.`;
+    const done = `Deleted ${countOf(deleted, "lead")}.`;
     if (blockedCount === 0) {
       toast.success(done);
       return;

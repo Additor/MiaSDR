@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { entityColumns } from "@/contexts/people/infrastructure/schema";
 import type { RunningFieldUse } from "@/contexts/people/application/custom-columns";
 import { stepsLoseField } from "../domain/variables";
@@ -33,7 +33,7 @@ export const drizzleMergeFieldSource: MergeFieldSource = {
     return [...rows].map((r) => r.key);
   },
 
-  async fieldNames(organizationId, tx?: DbHandle) {
+  async fieldNames(organizationId, tx?: DbTx) {
     const rows = await (tx ?? db).execute<{ name: string }>(sql`
       select name from entity_columns where organization_id = ${organizationId} and entity = 'people'
       union select jsonb_object_keys(raw) from people where organization_id = ${organizationId} and jsonb_typeof(raw) = 'object'

@@ -3,7 +3,7 @@ import type { InboundEmailInput } from "../../application/ports";
 import type { FakeMailboxProvider } from "@/contexts/outreach/email/infrastructure/fake-mailbox-provider";
 import { ConflictError, ValidationError, type Actor } from "@/shared/errors";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. */
 describeDb("CC on a reply", () => {

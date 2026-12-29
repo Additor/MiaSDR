@@ -13,6 +13,7 @@ import { SectionHead } from "@/components/shell/section";
 import { Time } from "@/components/shell/time";
 import { formatCount } from "@/shared/format-number";
 import { callApi } from "@/app/_lib/api-client";
+import { pageChannel } from "@/app/_lib/page-channel";
 import { cn } from "@/components/ui/utils";
 import { channelLabel } from "@/contexts/outreach/domain/campaign-view";
 import type { PickReviewKind } from "@/contexts/conversations/actions/domain/action-queue";
@@ -99,12 +100,8 @@ function settledText(item: QueueItemView, ambiguous: ReadonlySet<string>): strin
   return `Accepted ${typeLabel(c?.name ?? null, c?.groupKey ?? null, ambiguous) ?? "the AI pick"} for ${name}.`;
 }
 
-const NOTICE_EVENT = "miasdr:actions-notice";
-
-/** Says what a row step did through the page's one live region, `QueueNotice`. */
-function announce(text: string) {
-  window.dispatchEvent(new CustomEvent(NOTICE_EVENT, { detail: text }));
-}
+/** What a row step did, for the page's one live region, `QueueNotice`. */
+const notices = pageChannel<string>();
 
 /**
  * The page's live region for row steps (Accept). It sits outside the groups: a step can empty a group, the
@@ -112,11 +109,7 @@ function announce(text: string) {
  */
 export function QueueNotice() {
   const [text, setText] = useState("");
-  useEffect(() => {
-    const on = (event: Event) => setText((event as CustomEvent<string>).detail);
-    window.addEventListener(NOTICE_EVENT, on);
-    return () => window.removeEventListener(NOTICE_EVENT, on);
-  }, []);
+  useEffect(() => notices.listen(setText), []);
   return (
     <div role="status" className="sr-only" data-testid="queue-notice">
       {text}
@@ -296,8 +289,9 @@ export function QueueGroup({
         ...current.filter((r) => r.conversationId !== item.conversationId),
         { conversationId: item.conversationId, index, text, href: item.threadId ? rowHref(item, query) : null, survived: false },
       ]);
+      // eslint-disable-next-line no-restricted-syntax -- a remnant leaves after a fixed time, whatever the list does; the group clears these timers when it unmounts
       timers.current.push(window.setTimeout(() => setSettled((current) => current.filter((r) => r.conversationId !== item.conversationId)), SETTLED_MS));
-      announce(doneFor(ACCEPTED, item.personName));
+      notices.send(doneFor(ACCEPTED, item.personName));
       if (last) toast.success(text);
     }
     // Totals and the group the conversation moves to are the server's to say.

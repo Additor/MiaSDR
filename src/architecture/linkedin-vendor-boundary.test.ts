@@ -16,13 +16,13 @@ function filesIn(dir: string): string[] {
 describe("LinkedIn vendor boundary", () => {
   it("keeps vendors out of the LinkedIn application and domain layers", () => {
     const leaks = LAYERS.flatMap((layer) => filesIn(join(ROOT, layer))).filter((file) => /unipile|\bedges\b|\bgtm|linkedapi|linked api/i.test(readFileSync(file, "utf8")));
-    expect(leaks).toEqual([]);
+    expect(leaks, "Put what one vendor names, sends or expects in infrastructure/vendors/<vendor>, behind `LinkedInGateway` or `LinkedInVendor`.").toEqual([]);
   });
 
   it("keeps vendors out of the LinkedIn stores", () => {
     const stores = readdirSync(join(ROOT, "infrastructure")).filter((file) => /^drizzle-.*\.ts$|^linkedin-account-state\.ts$/.test(file));
     const leaks = stores.filter((file) => /unipile|\bedges\b|\bgtm|linkedapi|linked api/i.test(readFileSync(join(ROOT, "infrastructure", file), "utf8")));
-    expect(leaks).toEqual([]);
+    expect(leaks, "Put what one vendor names, sends or expects in infrastructure/vendors/<vendor>, behind `LinkedInGateway` or `LinkedInVendor`.").toEqual([]);
   });
 
   it("keeps one vendor's adapter from importing another's", () => {
@@ -30,6 +30,6 @@ describe("LinkedIn vendor boundary", () => {
     const crossing = vendors.flatMap((vendor) =>
       filesIn(join(ROOT, "infrastructure/vendors", vendor)).filter((file) => vendors.some((other) => other !== vendor && new RegExp(`/${other}/`).test(readFileSync(file, "utf8").match(/from "[^"]+"/g)?.join("\n") ?? ""))),
     );
-    expect(crossing).toEqual([]);
+    expect(crossing, "Move what two vendors share up to infrastructure/vendors.").toEqual([]);
   });
 });
