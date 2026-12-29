@@ -25,7 +25,8 @@ export interface ToolContext {
 
 type AnyObject = z.ZodObject<z.ZodRawShape>;
 
-export interface ToolDefinition<I extends AnyObject = AnyObject, O extends AnyObject = AnyObject> {
+/** One tool as its file writes it: `run` gets the parsed input and answers in the shape of `output`. */
+interface ToolSpec<I extends AnyObject, O extends AnyObject> {
   name: string;
   title: string;
   description: string;
@@ -45,8 +46,21 @@ export interface ToolDefinition<I extends AnyObject = AnyObject, O extends AnyOb
   run: (ctx: ToolContext, input: z.infer<I>) => Promise<ToolOutput<z.infer<O>>>;
 }
 
-/** Keeps the input and output types of one definition tied together. */
-export const defineTool = <I extends AnyObject, O extends AnyObject>(definition: ToolDefinition<I, O>): ToolDefinition => definition as unknown as ToolDefinition;
+/** A tool as the registry holds it. The input is `unknown`: the tool parses it with its own schema. */
+export interface ToolDefinition extends Omit<ToolSpec<AnyObject, AnyObject>, "buckets" | "run"> {
+  buckets?: (input: unknown) => McpRateBucket[];
+  run: (ctx: ToolContext, input: unknown) => Promise<ToolOutput<Record<string, unknown>>>;
+}
+
+/** Ties the input and output types of one definition together, and parses the input before the tool sees it. */
+export function defineTool<I extends AnyObject, O extends AnyObject>(spec: ToolSpec<I, O>): ToolDefinition {
+  const { buckets, run, ...rest } = spec;
+  return {
+    ...rest,
+    ...(buckets ? { buckets: (input: unknown) => buckets(spec.input.parse(input)) } : {}),
+    run: (ctx, input) => run(ctx, spec.input.parse(input)),
+  };
+}
 
 /** An input an action of a tool requires: "edit needs draftId." when the agent left it out. */
 export const need = <T>(value: T | undefined, what: string, action: string): T => {
@@ -94,7 +108,7 @@ export interface ToolHooks {
 }
 
 /** A read-only tool counts as a read whatever scope it needs, such as preview_campaign_launch under `mcp:send`. */
-const bucketsOf = (tool: ToolDefinition, input: unknown): McpRateBucket[] => tool.buckets?.(input as never) ?? (tool.scope === "mcp:read" || tool.annotations.readOnlyHint ? [] : ["write"]);
+const bucketsOf = (tool: ToolDefinition, input: unknown): McpRateBucket[] => tool.buckets?.(input) ?? (tool.scope === "mcp:read" || tool.annotations.readOnlyHint ? [] : ["write"]);
 
 /** What a token ran out of, by bucket, for the refusal's sentence. */
 const LIMIT_WORDS: Record<McpRateBucket, string> = {
@@ -159,7 +173,7 @@ export function registerTools(server: McpServer, principal: McpPrincipal, appUrl
         const buckets = bucketsOf(tool, input);
         const result = await runTool(tool.name, mcpActor(principal, clientName), async (actor) => {
           await takeBuckets(hooks, buckets);
-          return withinBudget(() => checkedOutput(tool, () => tool.run({ actor, principal, out: toolOutputContext(appUrl) }, input as never)), buckets.length > 0);
+          return withinBudget(() => checkedOutput(tool, () => tool.run({ actor, principal, out: toolOutputContext(appUrl) }, input)), buckets.length > 0);
         });
         const error = result.isError ? (result.structuredContent?.error as { code?: unknown } | undefined) : undefined;
         // Operators watch refused agent actions and rate limits in the logs (docs/operations.md).

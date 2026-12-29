@@ -1,4 +1,5 @@
 import { AI_PICK_CONFIDENCE_FLOOR, holdReasonOf, type HoldReason, type SystemRole, type TypeRules } from "@/contexts/conversations/domain/reply-type";
+import { countOf } from "@/shared/format-number";
 
 /**
  * Pure rules for the thread's type line: which AI pick it speaks for, whether it waits for a person, and the short texts
@@ -84,7 +85,7 @@ export const confidenceText = (confidence: number) => `${Math.round(confidence *
 /** The toast after Undo, from what the undo retired. */
 export function undoMessage(result: { draftsRetired: number; runEnded: boolean; draftJobCancelled?: boolean }): string {
   const parts = [
-    result.draftsRetired > 0 ? `retired ${result.draftsRetired} ${result.draftsRetired === 1 ? "draft" : "drafts"}` : null,
+    result.draftsRetired > 0 ? `retired ${countOf(result.draftsRetired, "draft")}` : null,
     result.draftJobCancelled ? "cancelled the draft the AI was about to write" : null,
     result.runEnded ? "ended follow-ups" : null,
   ].filter((p): p is string => p !== null);

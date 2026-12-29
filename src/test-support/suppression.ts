@@ -6,8 +6,3 @@ export async function suppressionStore() {
   ]);
   return createSuppressionStore(contactStop);
 }
-
-/** Conversations' contact stop, for tests that build outreach's inbound store. */
-export async function contactStop() {
-  return (await import("@/contexts/conversations/stopping/infrastructure/stop-contact")).contactStop;
-}

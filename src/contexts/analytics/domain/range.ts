@@ -1,3 +1,5 @@
+import { DAY_MS } from "@/shared/utc-day";
+import { isUuid } from "@/shared/uuid";
 /** Date ranges are whole calendar days (YYYY-MM-DD) in the organization's time zone, both ends inclusive. */
 
 export const MAX_RANGE_DAYS = 366;
@@ -11,16 +13,11 @@ export interface DateRange {
 export class AnalyticsInputError extends Error {}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isValidDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-export function isUuid(value: string): boolean {
-  return UUID_RE.test(value);
 }
 
 export function addDays(date: string, days: number): string {
@@ -31,7 +28,7 @@ export function addDays(date: string, days: number): string {
 
 /** Days from `from` to `to`, counting both ends. */
 export function dayCount(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
 export function eachDay(range: DateRange): string[] {

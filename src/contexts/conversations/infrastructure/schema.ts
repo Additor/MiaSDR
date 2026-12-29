@@ -476,7 +476,7 @@ export const drafts = pgTable(
     // The SET NULL from a deleted message and the RESTRICT check of a deleted conversation.
     index("drafts_reply_for_message_idx").on(t.replyForMessageId).where(sql`${t.replyForMessageId} is not null`),
     index("drafts_thread_idx").on(t.threadId),
-    // One draft per conversation with a provider call in flight or unresolved.
+    // One draft per thread with a provider call in flight or unresolved.
     uniqueIndex("drafts_one_in_flight_uq").on(t.threadId).where(inList(t.status, IN_FLIGHT_DRAFT_STATUSES)),
   ],
 );

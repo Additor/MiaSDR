@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/shell/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -82,7 +82,7 @@ export function MembersPanel({ members, invitations, currentUserId, actorIsOwner
   const pending = isBusy("invite");
   const refresh = () => router.refresh();
 
-  function invite(event: FormEvent<HTMLFormElement>) {
+  function invite(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const email = String(new FormData(form).get("email"));

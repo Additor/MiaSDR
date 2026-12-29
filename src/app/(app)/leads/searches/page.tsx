@@ -14,6 +14,7 @@ import { linkedinCampaignDeps, linkedinSearchBatchDeps, linkedinSearchCapacityDe
 import { toActor } from "@/app/_lib/api";
 import { NewSearch, SearchesPanel } from "./searches-panel";
 import { UploadSheet } from "./upload-sheet";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "LinkedIn searches" };
 
@@ -59,8 +60,8 @@ async function Searches() {
   return (
     <SearchesPanel
       // Dates cross to the client as ISO strings.
-      state={JSON.parse(JSON.stringify(state))}
-      capacity={JSON.parse(JSON.stringify(capacity))}
+      state={toJson(state)}
+      capacity={toJson(capacity)}
     />
   );
 }

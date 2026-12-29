@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { DealStageKind } from "../domain/stages";
 import type { DealTitleParts } from "../application/deal-ports";
 import { rowsOf } from "@/platform/db/sql-values";
@@ -21,15 +21,15 @@ export interface PersonDealLock {
 }
 
 /**
- * Step 4: every deal of the person `FOR UPDATE`, in id order. A deal in an open stage blocks the delete (`open_deals`). A stage
+ * Every deal of the person `FOR UPDATE`, in id order. A deal in an open stage blocks the delete (`open_deals`). A stage
  * move that commits first shows here; one that comes later waits on these rows and then finds no deal.
  */
-export const lockDealsOfPerson = (tx: DbHandle, organizationId: string, personId: string): Promise<PersonDealLock[]> => dealsOfPersonIn(tx, organizationId, personId, sql`for update of d`);
+export const lockDealsOfPerson = (tx: DbTx, organizationId: string, personId: string): Promise<PersonDealLock[]> => dealsOfPersonIn(tx, organizationId, personId, sql`for update of d`);
 
 /** The same deals in the caller's transaction without a lock, for a preview. A read from the pool there would wait on the caller's own connection when the pool holds one. */
-export const listDealsOfPerson = (tx: DbHandle, organizationId: string, personId: string): Promise<PersonDealLock[]> => dealsOfPersonIn(tx, organizationId, personId, sql``);
+export const listDealsOfPerson = (tx: DbTx, organizationId: string, personId: string): Promise<PersonDealLock[]> => dealsOfPersonIn(tx, organizationId, personId, sql``);
 
-async function dealsOfPersonIn(tx: DbHandle, organizationId: string, personId: string, lock: SQL): Promise<PersonDealLock[]> {
+async function dealsOfPersonIn(tx: DbTx, organizationId: string, personId: string, lock: SQL): Promise<PersonDealLock[]> {
   const rows = rowsOf<{ id: string; title: string; stage_name: string; stage_kind: string }>(
     await tx.execute(sql`
       select d.id, d.title, s.name as stage_name, d.stage_kind
@@ -42,7 +42,7 @@ async function dealsOfPersonIn(tx: DbHandle, organizationId: string, personId: s
 }
 
 /** Won and lost deals of the person. `wonTitles` lists the won deals' titles, newest close first, when there are 3 or fewer. */
-export async function dealCountsOfPerson(tx: DbHandle, organizationId: string, personId: string): Promise<{ won: number; lost: number; wonTitles: string[] }> {
+export async function dealCountsOfPerson(tx: DbTx, organizationId: string, personId: string): Promise<{ won: number; lost: number; wonTitles: string[] }> {
   const rows = rowsOf<{ stage_kind: string; title: string }>(
     await tx.execute(sql`
       select d.stage_kind, d.title
@@ -55,10 +55,10 @@ export async function dealCountsOfPerson(tx: DbHandle, organizationId: string, p
 }
 
 /**
- * Step 11: deletes the person's won and lost deals. It writes no `deal.deleted` event, because the person's events go with the
+ * Deletes the person's won and lost deals. It writes no `deal.deleted` event, because the person's events go with the
  * person. An open deal stays, so `deals_person_fk` (RESTRICT) refuses the person delete if one slipped past the blocker.
  */
-export async function deleteClosedDealsOfPerson(tx: DbHandle, organizationId: string, personId: string): Promise<{ deleted: number }> {
+export async function deleteClosedDealsOfPerson(tx: DbTx, organizationId: string, personId: string): Promise<{ deleted: number }> {
   const rows = rowsOf<{ id: string }>(
     await tx.execute(sql`delete from deals where organization_id = ${organizationId} and person_id = ${personId}::uuid and stage_kind <> 'open' returning id`),
   );

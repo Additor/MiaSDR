@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -42,9 +42,9 @@ interface Token {
 }
 
 interface Props {
-  /** `MCP_ENABLED`: false turns the endpoint off for the whole install. */
   /** The install can act as an OAuth server: `APP_URL` is HTTPS or loopback. */
   oauthAvailable: boolean;
+  /** `MCP_ENABLED`: false turns the endpoint off for the whole install. */
   installEnabled: boolean;
   /** The organization's own switch. */
   enabled: boolean;
@@ -115,7 +115,7 @@ export function McpPanel({ oauthAvailable, installEnabled, enabled, memberWriteT
   const apps = mine.filter((t) => t.kind === "oauth");
   const live = myTokens.filter((t) => !isExpired(t)).length;
 
-  function create(event: FormEvent<HTMLFormElement>) {
+  function create(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const name = String(new FormData(form).get("name"));

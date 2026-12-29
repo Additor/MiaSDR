@@ -507,6 +507,8 @@ export const linkedinSearchQueries = pgTable(
     currentAccountId: uuid("current_account_id"),
     /** Lease, not a RUNNING flag: a crashed worker's claim expires on its own. */
     leaseUntil: tstz("lease_until"),
+    /** Written by each claim. Statements that end the claim filter with `heldSince`. */
+    claimToken: uuid("claim_token"),
     startedAt: tstz("started_at"),
     completedAt: tstz("completed_at"),
     /** The MCP token of the agent that created the search; null when a person did. Agents cancel only these. */

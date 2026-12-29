@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import type { DbHandle, DbTx } from "./client";
+import type { DbTx } from "./client";
+import { advisoryLockTx, lockKeys } from "./advisory-locks";
 
 /*
  * Lock primitives for the transactions that change one person across contexts: the conversion (deals) and the leads use
@@ -22,7 +23,10 @@ export const CONVERSION_LOCK_TIMEOUT = "5s";
  */
 export const HELD_LOCK_TIMEOUT = "300ms";
 
-export const setLockTimeout = (tx: DbHandle, value: string) => tx.execute(sql.raw(`set local lock_timeout = '${value}'`));
+/** `value` as Postgres reads a duration (`300ms`, `5s`). It holds until the transaction ends. */
+export const setLockTimeout = (tx: DbTx, value: string) => tx.execute(sql`select set_config('lock_timeout', ${value}, true)`);
+/** The same for one statement's running time. */
+export const setStatementTimeout = (tx: DbTx, value: string) => tx.execute(sql`select set_config('statement_timeout', ${value}, true)`);
 
 /**
  * Serializes the writers that decide whether a person may receive outreach: every `stopContactTx` trigger, the restore of
@@ -32,7 +36,7 @@ export const setLockTimeout = (tx: DbHandle, value: string) => tx.execute(sql.ra
  */
 export async function lockPersonOutreachTx(tx: DbTx, organizationId: string, personIds: string[]): Promise<void> {
   for (const id of lockOrder(personIds)) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${outreachLockKey(organizationId, id)}, 0))`);
+    await advisoryLockTx(tx, lockKeys.personOutreach(organizationId, id));
   }
 }
 
@@ -41,8 +45,8 @@ export async function lockPersonOutreachTx(tx: DbTx, organizationId: string, per
  * so it never waits in a cycle with the per-id version. Postgres takes the locks row by row as the function scan yields the
  * array, and `with ordinality` plus `order by` pin that order. One round trip for the batch instead of one per id.
  */
-export async function lockPeopleOutreachTx(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<void> {
-  const keys = lockOrder(personIds).map((id) => outreachLockKey(organizationId, id));
+export async function lockPeopleOutreachTx(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<void> {
+  const keys = lockOrder(personIds).map((id) => lockKeys.personOutreach(organizationId, id));
   if (keys.length === 0) return;
   await tx.execute(sql`
     select count(*) from (
@@ -57,5 +61,3 @@ export async function lockPeopleOutreachTx(tx: DbHandle, organizationId: string,
  * uppercase (`z.uuid()` takes both), so the key must not depend on the case the caller had.
  */
 const lockOrder = (personIds: readonly string[]) => [...new Set(personIds.map((id) => id.toLowerCase()))].sort();
-
-const outreachLockKey = (organizationId: string, personId: string) => `person-outreach:${organizationId}:${personId}`;

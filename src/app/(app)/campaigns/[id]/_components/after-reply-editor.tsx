@@ -35,6 +35,7 @@ import { countOf } from "@/shared/format-number";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
+import { patchAt } from "../_lib/patch-at";
 
 interface SaveResponse {
   stoppedRuns?: number;
@@ -108,7 +109,7 @@ export function AfterReplyEditor({
   const aiOn = mode === "ai_drafts";
 
   function update(index: number, patch: Partial<EditorStep>) {
-    setSteps((all) => all.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+    setSteps((all) => patchAt(all, index, patch));
   }
 
   // The first step is always the reply, so moving swaps only follow-ups.
@@ -244,7 +245,7 @@ export function AfterReplyEditor({
                         value={amount}
                         disabled={pending}
                         className="w-24"
-                        aria-invalid={stepIssues.some((i) => i.message.includes("wait")) || undefined}
+                        aria-invalid={stepIssues.some((i) => i.field === "delay") || undefined}
                         onChange={(e) => {
                           setAmounts((all) => all.map((a, i) => (i === index ? e.target.value : a)));
                           update(index, { delayMinutes: delayToMinutes(Number(e.target.value), unit) });
@@ -256,8 +257,8 @@ export function AfterReplyEditor({
                         disabled={pending}
                         onValueChange={(next) => {
                           if (!next) return;
-                          setUnits((all) => all.map((u, i) => (i === index ? (next as DelayUnit) : u)));
-                          update(index, { delayMinutes: delayToMinutes(Number(amount), next as DelayUnit) });
+                          setUnits((all) => all.map((u, i) => (i === index ? (next) : u)));
+                          update(index, { delayMinutes: delayToMinutes(Number(amount), next) });
                         }}
                       >
                         <SelectTrigger className="w-32" aria-label={`Unit for step ${index + 1}`}>
@@ -282,7 +283,7 @@ export function AfterReplyEditor({
                     value={step.aiInstructions}
                     maxLength={8000}
                     disabled={pending}
-                    aria-invalid={stepIssues.some((i) => i.message.includes("goal")) || undefined}
+                    aria-invalid={stepIssues.some((i) => i.field === "goal") || undefined}
                     placeholder={index === 0 ? "Answer their question clearly and suggest a suitable next step." : "Ask whether they had a chance to look and offer a short call."}
                     onChange={(e) => update(index, { aiInstructions: e.target.value })}
                   />

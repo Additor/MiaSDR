@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ValidationError } from "@/shared/errors";
-import { canChangeNote, canChangeTask, compareTasks, dayInZone, endOfDayInZone, parseTaskInput } from "./tasks";
+import { calendarDayInZone } from "@/shared/time-zone";
+import { canChangeNote, canChangeTask, endOfDayInZone, parseTaskInput } from "./tasks";
 
 describe("endOfDayInZone", () => {
   it("is the last second of the local day", () => {
@@ -17,8 +18,8 @@ describe("endOfDayInZone", () => {
     expect(() => endOfDayInZone("tomorrow", "UTC")).toThrow(ValidationError);
     expect(() => endOfDayInZone("2026-10-15", "Mars/Base")).toThrow(ValidationError);
   });
-  it("round-trips with dayInZone", () => {
-    expect(dayInZone(endOfDayInZone("2026-10-15", "Asia/Seoul"), "Asia/Seoul")).toBe("2026-10-15");
+  it("round-trips with calendarDayInZone", () => {
+    expect(calendarDayInZone(endOfDayInZone("2026-10-15", "Asia/Seoul"), "Asia/Seoul")).toBe("2026-10-15");
   });
 });
 
@@ -48,19 +49,5 @@ describe("permissions", () => {
     expect(canChangeNote(me, false, { createdBy: "u2" })).toBe(false);
     expect(canChangeNote(me, false, { createdBy: null })).toBe(false);
     expect(canChangeNote(me, true, { createdBy: null })).toBe(true);
-  });
-});
-
-describe("compareTasks", () => {
-  const t = (isCompleted: boolean, due: string | null, created = "2026-01-01") => ({ isCompleted, dueAt: due ? new Date(due) : null, createdAt: new Date(created) });
-  it("orders overdue first, no date next, completed last", () => {
-    const list = [t(true, "2026-01-01"), t(false, null), t(false, "2026-10-20"), t(false, "2026-10-10")];
-    list.sort(compareTasks);
-    expect(list.map((x) => [x.isCompleted, x.dueAt?.toISOString().slice(0, 10) ?? null])).toEqual([
-      [false, "2026-10-10"],
-      [false, "2026-10-20"],
-      [false, null],
-      [true, "2026-01-01"],
-    ]);
   });
 });

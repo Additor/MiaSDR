@@ -18,7 +18,7 @@ MiaSDR is a self-hosted AI SDR. It imports leads, runs email sequences from the 
 Self-hosted (Docker Compose is the supported path). One install serves one organization, which uses its own mailboxes and its own AI provider key (Anthropic, Vercel AI Gateway or OpenRouter). Email, LinkedIn, campaigns with AI follow-ups after a reply, an Inbox, analytics and enrichment tables live in one app, together with a minimal CRM: a Pipeline of deals, Contacts and Companies. A person enters the CRM as a contact: Add contact creates one, and a lead becomes one when you create a deal from it or make it a contact.
 
 ## Operating Context
-Teams operate it through routes such as `/leads`, `/campaigns`, `/inbox`, `/actions`, `/crm/pipeline`, `/crm/contacts`, `/crm/companies`, `/analytics`, `/brain`, `/tables`, `/onboarding` and `/settings/*`. Gmail is polled every minute for replies and bounces. LinkedIn runs through Unipile. Sends respect working hours, daily limits and a randomized gap between messages, and a send pause exists.
+Teams operate it through routes such as `/leads`, `/campaigns`, `/inbox`, `/actions`, `/crm/pipeline`, `/crm/contacts`, `/crm/companies`, `/analytics`, `/brain`, `/tables`, `/onboarding` and `/settings/*`. Gmail is polled every minute for replies and bounces. LinkedIn runs through Unipile, Edges, gtm-api or Linked API. Sends respect working hours, daily limits and a randomized gap between messages, and a send pause exists.
 
 ## Terminology
 - **Campaign:** the container for Leads, a Sequence and Settings.

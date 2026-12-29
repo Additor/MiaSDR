@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/components/ui/utils";
+import { countOf } from "@/shared/format-number";
 
 /**
  * "12 contacts" and, when there is more than one page, "page 2 of 3" with Previous and Next links. A one-page list
@@ -10,7 +11,7 @@ import { cn } from "@/components/ui/utils";
  * control that sits beside the links and stays on a one-page list, so a larger size can be undone.
  */
 export function ListPager({ total, page, pageCount, noun, hrefFor, size }: { total: number; page: number; pageCount: number; noun: [string, string]; hrefFor: (page: number) => string; size?: ReactNode }) {
-  const count = `${total.toLocaleString("en-US")} ${total === 1 ? noun[0] : noun[1]}`;
+  const count = countOf(total, ...noun);
   if (pageCount <= 1 && page <= 1) {
     if (!size) return <p className="text-sm text-muted-foreground tabular-nums">{count}</p>;
     return (

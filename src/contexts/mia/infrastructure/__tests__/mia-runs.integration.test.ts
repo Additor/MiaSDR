@@ -4,7 +4,7 @@ import { AiError } from "@/contexts/ai/domain/ai-error";
 import { addBrainItem, getBrainItem } from "@/contexts/brain/application/brain-items";
 import { drizzleBrainStore } from "@/contexts/brain/infrastructure/drizzle-brain-store";
 import type { AiStatus } from "@/contexts/integrations/domain/ai-status";
-import { pruneHistory, DEFAULT_RETENTION } from "@/platform/jobs/prune";
+import { pruneHistory, retentionFromEnv } from "@/platform/jobs/prune";
 import { type Actor } from "@/shared/errors";
 import { createTestOrg, describeDb, dropOrgs, testSql, useTestEnv, type TestOrg } from "@/test-support/db";
 import { MIA_PAGE_CHARS } from "../../domain/mia-run";
@@ -128,8 +128,9 @@ describeDb("Mia runs", () => {
     expect(rows[0].payload.fields.monthlyPrice).toEqual({ value: 99, quote: "USD 99 per month", sourceUrl: SITE, unverified: false });
     const [usage] = await sql`select * from mia_usage_daily where organization_id = ${actor.organizationId}`;
     expect(usage).toMatchObject({ input_tokens: 3000, output_tokens: 300, cache_read_tokens: 1500, cache_write_tokens: 30 });
-    // Cache reads stay out of what counts against the limits.
+    // Cache reads stay out of what counts against the limits, and cache writes count.
     expect(run.used_tokens).toBe(3330);
+    expect(await deps().runs.usedToday(actor.organizationId, new Date())).toBe(3330);
     const [audit] = await sql`select actor_user_id from audit_log where organization_id = ${actor.organizationId} and action = 'mia.run_started'`;
     expect(audit.actor_user_id).toBe(actor.userId);
   });
@@ -237,6 +238,9 @@ describeDb("Mia runs", () => {
     const waiting = await runRow(id);
     expect(waiting.status).toBe("queued");
     expect(new Date(waiting.next_attempt_at).getTime()).toBeGreaterThan(clock);
+    // The provider may bill a call that failed, so its rough size counts against the run and against the day.
+    expect(waiting.used_tokens).toBeGreaterThan(0);
+    expect(await deps().runs.usedToday(actor.organizationId, new Date(clock))).toBe(waiting.used_tokens);
   });
 
   it("stores a page that holds a NUL or a cut surrogate pair, instead of paying for the step again", async () => {
@@ -521,13 +525,13 @@ describeDb("Mia runs", () => {
     const { id } = await startBrainFill(deps(), actor, { url: SITE });
     await pass(scripted([[FETCH], [plan(SITE)], [FINISH]]).model);
     await sql`update mia_runs set finished_at = now() - interval '60 days' where id = ${id}`;
-    await pruneHistory({ now: new Date(), retention: DEFAULT_RETENTION, deadline: Date.now() + 30_000 });
+    await pruneHistory({ now: new Date(), retention: retentionFromEnv(), deadline: Date.now() + 30_000 });
     expect(await sql`select id from mia_runs where id = ${id}`).toHaveLength(0);
     const rows = await suggestionsOf(actor.organizationId);
     expect(rows[0]).toMatchObject({ status: "open", run_id: null, organization_id: actor.organizationId });
 
     await sql`update mia_suggestions set status = 'dismissed', decided_at = now() - interval '60 days' where id = ${rows[0].id}`;
-    await pruneHistory({ now: new Date(), retention: DEFAULT_RETENTION, deadline: Date.now() + 30_000 });
+    await pruneHistory({ now: new Date(), retention: retentionFromEnv(), deadline: Date.now() + 30_000 });
     expect(await suggestionsOf(actor.organizationId)).toHaveLength(0);
   });
 });

@@ -2,6 +2,8 @@ import { effectiveColumnType, isStaticColumnType, RUNNABLE_TYPES, STATIC_COLUMN_
 import { contractAction, type ContractKey } from "@/contexts/grid/enrichment/domain/enrichment-contracts";
 import { acceptsText, inputsCovered } from "@/contexts/grid/enrichment/domain/enrichment-inputs";
 import { runnerActionKey } from "@/contexts/grid/domain/verified-push";
+import { browserTime } from "@/shared/format-time";
+import { credits } from "../data/run-request";
 import { OUTCOMES } from "../data/outcomes";
 import type { CellMeta, GridColumn, GridRow } from "../data/types";
 
@@ -97,7 +99,7 @@ export function cellStatus(row: GridRow, columnKey: string): { state: "idle" | "
   // A cell queued again after a try waits for a reason (a vendor's 429, a busy provider) until a time.
   if (meta.status === "queued" && meta.runAfter) {
     const at = new Date(meta.runAfter);
-    const when = Number.isNaN(at.getTime()) ? "soon" : `after ${at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`;
+    const when = Number.isNaN(at.getTime()) ? "soon" : `after ${browserTime(at)}`;
     return { state: "waiting", message: `Runs again ${when}.${meta.reason ? ` ${meta.reason}` : ""}` };
   }
   if (meta.status === "running" || meta.status === "queued" || meta.status === "waiting") return { state: "running" };
@@ -158,7 +160,7 @@ export const columnWidth = (column: Pick<GridColumn, "type">) => DEFAULT_WIDTH[c
 /** "Reused, no charge", "$0.03 · 1 credit", "1 credit" or "No charge": a billed call is never called free. */
 export function runCost(r: { costCents: number; credits: number | null; reused?: boolean }): string {
   if (r.reused) return "Reused, no charge";
-  const parts = [r.costCents > 0 ? `$${(r.costCents / 100).toFixed(2)}` : null, r.credits !== null && r.credits > 0 ? `${Number(r.credits.toFixed(2))} ${r.credits === 1 ? "credit" : "credits"}` : null].filter(Boolean);
+  const parts = [r.costCents > 0 ? `$${(r.costCents / 100).toFixed(2)}` : null, r.credits !== null && r.credits > 0 ? credits(r.credits) : null].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "No charge";
 }
 

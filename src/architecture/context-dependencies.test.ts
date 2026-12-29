@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { layerOf, sourceFiles } from "./context-layers";
+import { layerOf, sourceFiles, specifiers, target } from "./context-layers";
 
 /**
  * Context boundaries. Contexts form layers, and a context imports only contexts in lower layers, so the graph has no
@@ -14,20 +14,6 @@ import { layerOf, sourceFiles } from "./context-layers";
 const ROOT = path.resolve(__dirname, "../..");
 const SRC = path.join(ROOT, "src");
 
-/** Every module specifier a file names: static and dynamic imports, re-exports and `require`. */
-export function specifiers(source: string): string[] {
-  const found: string[] = [];
-  for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']/g)) found.push(match[1]);
-  return found;
-}
-
-/** The specifier as a path under src (`contexts/deals/...`), or null for a package. */
-export function target(file: string, specifier: string): string | null {
-  if (specifier.startsWith("@/")) return specifier.slice(2);
-  if (!specifier.startsWith(".")) return null;
-  return path.relative(SRC, path.resolve(path.dirname(file), specifier)).split(path.sep).join("/");
-}
-
 /** The imports of `file` whose target starts with one of `forbidden`, as "file -> specifier". */
 export function violations(file: string, source: string, forbidden: readonly string[]): string[] {
   return specifiers(source)
@@ -38,7 +24,7 @@ export function violations(file: string, source: string, forbidden: readonly str
     .map((s) => `${path.relative(ROOT, file)} -> ${s}`);
 }
 
-const CONTEXT_FORBIDDEN = ["composition", "read-models"];
+const CONTEXT_FORBIDDEN = ["composition", "read-models", "app", "components"];
 
 /** The imports of `file` (under src/contexts/<context>) that reach a context in the same or a higher layer. */
 export function upwardImports(file: string, source: string): string[] {
@@ -119,20 +105,20 @@ function tierViolations(tier: keyof typeof TIER_FORBIDDEN): string[] {
 
 describe("tier dependencies", () => {
   it("keeps src/shared free of every tier above it, frameworks and drivers", () => {
-    expect(tierViolations("shared")).toEqual([]);
+    expect(tierViolations("shared"), "src/shared sits below every tier: pass the value in, or move the code to the tier that owns it.").toEqual([]);
   });
 
   it("keeps src/platform free of read models, composition, app and UI", () => {
-    expect(tierViolations("platform")).toEqual([]);
+    expect(tierViolations("platform"), "src/platform sits below the contexts and the UI: declare a port here, or move the code up to the caller.").toEqual([]);
   });
 
   it("keeps src/read-models free of composition, app and UI", () => {
-    expect(tierViolations("read-models")).toEqual([]);
+    expect(tierViolations("read-models"), "A read model reads tables and domain rules. Move a use case or a writer to src/composition.").toEqual([]);
   });
 
   it("lets src/read-models import a context's domain and schema only, plus the short list", () => {
     const files = sourceFiles(path.join(SRC, "read-models"));
-    expect(files.flatMap((f) => readModelImports(f, readFileSync(f, "utf8")))).toEqual([]);
+    expect(files.flatMap((f) => readModelImports(f, readFileSync(f, "utf8"))), "A read model imports a context's domain/ and schema only. Move what needs a use case or a writer to src/composition.").toEqual([]);
     for (const allowed of Object.keys(READ_MODEL_IMPORTS)) expect(files.some((f) => specifiers(readFileSync(f, "utf8")).some((s) => target(f, s) === allowed)), allowed).toBe(true);
   });
 
@@ -155,7 +141,7 @@ describe("tier dependencies", () => {
   });
 
   it("keeps src/composition free of app, UI, tables and drivers", () => {
-    expect(tierViolations("composition")).toEqual([]);
+    expect(tierViolations("composition"), "Composition wires contexts together. Move the query to the context that owns the table, or to src/read-models.").toEqual([]);
   });
 
   it("lets src/platform import a context only where the shrink-only list allows it", () => {
@@ -164,7 +150,7 @@ describe("tier dependencies", () => {
       const hits = [...new Set(specifiers(readFileSync(file, "utf8")).filter((s) => target(file, s)?.startsWith("contexts/")))].sort();
       if (hits.length > 0) found[path.relative(ROOT, file).split(path.sep).join("/")] = hits;
     }
-    expect(found).toEqual(PLATFORM_CONTEXT_IMPORTS);
+    expect(found, "src/platform sits below the contexts: declare a port here and let the context pass its part in.").toEqual(PLATFORM_CONTEXT_IMPORTS);
   });
 });
 
@@ -237,7 +223,7 @@ describe("context interfaces", () => {
       const hits = privateCrossImports(file, readFileSync(file, "utf8"));
       if (hits.length > 0) found[path.relative(ROOT, file).split(path.sep).join("/")] = hits;
     }
-    expect(found).toEqual(PRIVATE_CROSS_IMPORTS);
+    expect(found, "Another context's infrastructure/ is private. Import its domain/, application/, schema or composition file, or publish the module in PUBLISHED_INFRASTRUCTURE with a reason.").toEqual(PRIVATE_CROSS_IMPORTS);
   });
 
   it("publishes only infrastructure that another context imports", () => {
@@ -249,7 +235,7 @@ describe("context interfaces", () => {
         if (t && t[2] !== own) imported.add(t[1]);
       }
     }
-    expect([...PUBLISHED_INFRASTRUCTURE].filter((module) => !imported.has(module))).toEqual([]);
+    expect([...PUBLISHED_INFRASTRUCTURE].filter((module) => !imported.has(module)), "No other context imports this module any more. Remove it from PUBLISHED_INFRASTRUCTURE.").toEqual([]);
   });
 
   it("tells a published module, a composition and a schema from a private module", () => {
@@ -273,19 +259,19 @@ describe("model providers", () => {
   it("keeps model provider SDKs inside the ai context", () => {
     const outside = [...sourceFiles(SRC)].filter((f) => !path.relative(SRC, f).startsWith(`contexts${path.sep}ai${path.sep}`) && !f.includes(`${path.sep}architecture${path.sep}`));
     const found = outside.flatMap((f) => specifiers(readFileSync(f, "utf8")).filter((s) => MODEL_SDKS.test(s)).map((s) => `${path.relative(ROOT, f)} -> ${s}`));
-    expect(found).toEqual([]);
+    expect(found, "Only the ai context talks to a model. Take its `LanguageModel` port as a dependency.").toEqual([]);
   });
 });
 
 describe("context dependencies", () => {
   it("places every context in a layer", () => {
     const contexts = readdirSync(path.join(SRC, "contexts")).filter((name) => statSync(path.join(SRC, "contexts", name)).isDirectory());
-    expect(contexts.filter((c) => layerOf(c) === -1)).toEqual([]);
+    expect(contexts.filter((c) => layerOf(c) === -1), "Give the new context a place in LAYERS (context-layers.ts).").toEqual([]);
   });
 
   it("imports only contexts in lower layers", () => {
     const files = sourceFiles(path.join(SRC, "contexts"));
-    expect(files.flatMap((f) => upwardImports(f, readFileSync(f, "utf8")))).toEqual([]);
+    expect(files.flatMap((f) => upwardImports(f, readFileSync(f, "utf8"))), "A context imports only lower layers. Declare a port in application/ and bind it in src/composition.").toEqual([]);
   });
 
   it("flags an import into the same layer or upward", () => {
@@ -298,14 +284,14 @@ describe("context dependencies", () => {
     expect(upwardImports(file, source)).toEqual(["src/contexts/outreach/infrastructure/example.ts -> @/contexts/conversations/infrastructure/composition"]);
   });
 
-  it("keeps every context free of the composition root and the read models", () => {
+  it("keeps every context free of the composition root, the read models and the UI", () => {
     const files = sourceFiles(path.join(SRC, "contexts"));
-    expect(files.flatMap((f) => violations(f, readFileSync(f, "utf8"), CONTEXT_FORBIDDEN))).toEqual([]);
+    expect(files.flatMap((f) => violations(f, readFileSync(f, "utf8"), CONTEXT_FORBIDDEN)), "A context sits below composition, the read models and the UI. Take the value or a port as an argument.").toEqual([]);
   });
 
   it("keeps outreach's email and LinkedIn subdomains from importing each other", () => {
     const across = (dir: string, other: string) => sourceFiles(path.join(SRC, "contexts/outreach", dir)).flatMap((f) => violations(f, readFileSync(f, "utf8"), [`contexts/outreach/${other}`]));
-    expect([...across("email", "linkedin"), ...across("linkedin", "email")]).toEqual([]);
+    expect([...across("email", "linkedin"), ...across("linkedin", "email")], "Move what both channels share up to src/contexts/outreach.").toEqual([]);
   });
 
   it("catches an alias, a relative, a dynamic and a type-only import", () => {
@@ -318,6 +304,7 @@ describe("context dependencies", () => {
       'export * from "../../deals/domain/deal";',
       'import { ok } from "@/contexts/conversations/infrastructure/person-handling";',
       'import { sql } from "drizzle-orm";',
+      'import { callApi } from "@/app/_lib/api-client";',
     ].join("\n");
     expect(upwardImports(file, source)).toEqual([
       "src/contexts/people/application/example.ts -> @/contexts/deals/application/deals",
@@ -328,6 +315,7 @@ describe("context dependencies", () => {
     expect(violations(file, source, CONTEXT_FORBIDDEN)).toEqual([
       "src/contexts/people/application/example.ts -> @/composition/person-lifecycle",
       "src/contexts/people/application/example.ts -> @/read-models/lead-activity",
+      "src/contexts/people/application/example.ts -> @/app/_lib/api-client",
     ]);
   });
 });

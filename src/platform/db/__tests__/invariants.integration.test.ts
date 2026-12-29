@@ -51,7 +51,8 @@ describeDb("database invariants", () => {
   });
 
   it("allows many people without an email", async () => {
-    await sql`insert into people (organization_id, first_name) values (${orgA}, 'x'), (${orgA}, 'y')`;
+    const stored = await sql`insert into people (organization_id, first_name) values (${orgA}, 'x'), (${orgA}, 'y') returning email`;
+    expect(stored).toEqual([{ email: null }, { email: null }]);
   });
 
   it("lets only one caller claim a step", async () => {

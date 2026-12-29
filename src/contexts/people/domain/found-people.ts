@@ -91,7 +91,7 @@ export function planFoundPeople(candidates: FoundCandidate[], existing: Existing
     }
     const patch: Partial<Record<Field, string>> = {};
     for (const field of ["firstName", "lastName", "fullName", "title"] as const) {
-      if (blankToNull(match[field]) === null && c[field] !== null) patch[field] = c[field] as string;
+      if (blankToNull(match[field]) === null && c[field] !== null) patch[field] = c[field];
     }
     if (Object.keys(patch).length > 0) plan.fills.push({ id: match.id, patch });
   }

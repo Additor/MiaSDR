@@ -1,5 +1,5 @@
 import type { AuditEntry } from "@/contexts/tenancy/application/audit-log";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import type { BouncePause } from "../domain/bounce-pause";
 import type { ArchiveFilter, CampaignStatus, CampaignStatusChange, StepInput } from "../domain/campaign";
 import type { EnrollmentListQuery, TabCounts } from "../domain/enrollment-list";
@@ -81,32 +81,33 @@ export interface CampaignStore {
   /** Sends in status `unknown` claimed before `olderThan`: the total and the oldest `limit`. */
   unconfirmedSends(organizationId: string, id: string, olderThan: Date, limit: number): Promise<{ total: number; rows: UnconfirmedSend[] }>;
   /** Runs `fn` in one transaction, as a savepoint inside `within` when the caller already holds one. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>, within?: DbHandle): Promise<T>;
-  get(organizationId: string, id: string, tx?: DbHandle): Promise<CampaignRecord | null>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>, within?: DbHandle): Promise<T>;
+  get(organizationId: string, id: string, tx?: DbTx): Promise<CampaignRecord | null>;
   /** Pass `tx` to make the insert part of the caller's transaction. */
-  create(organizationId: string, input: { name: string; createdBy: string; steps: StepInput[] }, tx?: DbHandle): Promise<string>;
+  create(organizationId: string, input: { name: string; createdBy: string; steps: StepInput[] }, tx?: DbTx): Promise<string>;
   /** The highest step any enrollment has completed. A sequence may not shrink below it. */
-  furthestStep(organizationId: string, id: string, tx?: DbHandle): Promise<number>;
+  furthestStep(organizationId: string, id: string, tx?: DbTx): Promise<number>;
   /** A patch with steps applies only while the campaign is in `STEPS_EDITABLE`. Returns false when it no longer is. */
-  update(organizationId: string, id: string, patch: { name?: string; steps?: StepInput[] }, tx?: DbHandle): Promise<boolean>;
+  update(organizationId: string, id: string, patch: { name?: string; steps?: StepInput[] }, tx?: DbTx): Promise<boolean>;
   /** Returns false when the campaign moved off `change.from` or its steps changed since the check. */
-  setStatus(organizationId: string, id: string, change: CampaignStatusChange<StepInput>, tx?: DbHandle): Promise<boolean>;
-  /** Deletes a draft. Returns false when no draft matched. */
+  setStatus(organizationId: string, id: string, change: CampaignStatusChange<StepInput>, tx?: DbTx): Promise<boolean>;
   /** Deletes a draft and writes `audit` in one transaction. False when it is no longer a draft. */
   delete(organizationId: string, id: string, audit: AuditEntry): Promise<boolean>;
   /** Sets or clears `archivedAt`. Archiving applies to a completed campaign only. Returns false when no row matched. */
   setArchived(organizationId: string, id: string, archived: boolean): Promise<boolean>;
-  /** With `dryRun` nothing is written and `wouldAdd` says how many people the same call would enroll. */
-  /** `viaTokenId` names the agent's token on each inserted row (`enrolled_via_token_id`); null for a person. */
-  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbHandle): Promise<EnrollResult>;
+  /**
+   * With `dryRun` nothing is written and `wouldAdd` says how many people the same call would enroll. `viaTokenId` names the
+   * agent's token on each inserted row (`enrolled_via_token_id`); null for a person.
+   */
+  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbTx): Promise<EnrollResult>;
   /** `total` counts the rows of the active tab and search. `counts` and `sent` cover the whole campaign. */
   listEnrollments(organizationId: string, id: string, query: EnrollmentListQuery): Promise<{ rows: EnrollmentRow[]; total: number; counts: TabCounts; sent: number }>;
-  /** Variables of the first enrolled person, or the first lead with an email; null when there are no leads. */
   /** Active leads of this campaign whose pinned mailbox is disabled, failed or gone. Another mailbox takes them over after the delay. */
   waitingOnUnavailableMailbox(organizationId: string, id: string): Promise<number>;
-  sampleVariables(organizationId: string, id: string, tx?: DbHandle): Promise<Record<string, string | null> | null>;
+  /** Variables of the first enrolled person, or the first lead with an email; null when there are no leads. */
+  sampleVariables(organizationId: string, id: string, tx?: DbTx): Promise<Record<string, string | null> | null>;
   /** Variables of up to `limit` live (not removed) enrollments, each with its own merge fields applied. */
-  liveLeadVariables(organizationId: string, id: string, limit: number, tx?: DbHandle): Promise<Array<Record<string, string | null>>>;
+  liveLeadVariables(organizationId: string, id: string, limit: number, tx?: DbTx): Promise<Array<Record<string, string | null>>>;
 }
 
 export interface MailboxRecord {
@@ -141,6 +142,6 @@ export interface MailboxStore {
   /** Names of campaigns that are not completed and list this mailbox as their only assigned sender. */
   soleSenderCampaigns(organizationId: string, id: string): Promise<string[]>;
   delete(organizationId: string, id: string): Promise<void>;
-  countConnected(organizationId: string, tx?: DbHandle): Promise<number>;
+  countConnected(organizationId: string, tx?: DbTx): Promise<number>;
   firstConnectedSignature(organizationId: string): Promise<string | null>;
 }

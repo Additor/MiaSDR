@@ -1,10 +1,11 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { QUEUE_GROUPS, clampQueueLimit, decodeQueueCursor, groupsAfter, parseQueueFilter, pickNextQueueItem } from "../domain/action-queue";
 import type { QueueItem, WorkQueueStore } from "./work-queue-ports";
+import { isUuid } from "@/shared/uuid";
 
 /**
  * The work queue: conversations, and the work around them, that wait on a person. Any member of the organization may read it
- * (decisions.md, "AI replies"). Every store call carries the actor's organization, so another organization's ids answer 404.
+ * (docs/decisions.md, "Roles and members"). Every store call carries the actor's organization, so another organization's ids answer 404.
  *
  * Nothing here sends a message. Drafts are approved and sent only through `approveAndSendDraft`.
  */
@@ -47,8 +48,6 @@ export const getWorkQueueCounts = (deps: WorkQueueDeps, actor: Actor) => deps.st
 
 export const getWorkQueueExtras = (deps: WorkQueueDeps, actor: Actor) => deps.store.actionQueueExtras(actor.organizationId);
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The item to open after the one the person is on, under the filter they came from, in display order: the next item of the
  * same group, then the first items of the groups below it, then the groups above it. A conversation that has left the queue (it was
@@ -56,7 +55,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * with a keyset cursor, so it does not matter how far down the group the conversation sits. Null when nothing else waits.
  */
 export async function getNextQueueItem(deps: WorkQueueDeps, actor: Actor, input: { conversationId: string; filter?: Record<string, unknown> }): Promise<QueueItem | null> {
-  if (!UUID.test(input.conversationId)) throw new NotFoundError("Reply handling not found");
+  if (!isUuid(input.conversationId)) throw new NotFoundError("Reply handling not found");
   const filter = await filterFor(deps, actor, input.filter);
   if (filter.errorsOnly) filter.group = "problem";
   const org = actor.organizationId;

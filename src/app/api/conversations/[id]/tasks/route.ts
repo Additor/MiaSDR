@@ -16,7 +16,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/conversatio
       description: z.string().max(4000).nullable().optional(),
       dueDay: z.string().max(10).nullable().optional(),
       timeZone: z.string().max(64).nullable().optional(),
-      assigneeId: z.string().uuid().nullable().optional(),
+      assigneeId: z.uuid().nullable().optional(),
     })
     .safeParse(await request.json().catch(() => null));
   return withActor(async (actor) => {

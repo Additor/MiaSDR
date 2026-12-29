@@ -70,7 +70,7 @@ Each MCP token may make 60 requests a minute. Request 61 answers 429 with `Retry
 
 ## Retention
 
-Only logs are pruned. Sends, messages, enrollments and suppression are kept.
+Logs, Mia chats and finished Mia runs are pruned. Sends, messages, enrollments and suppression are kept.
 
 | Variable | Default | Effect |
 | --- | --- | --- |

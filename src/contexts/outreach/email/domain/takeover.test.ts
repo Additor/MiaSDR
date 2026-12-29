@@ -1,32 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { canTakeOver, takeoverCutoff } from "./takeover";
+import { takeoverCutoff } from "./takeover";
 import { emailRules, takeoverHoursProblem } from "../../domain/send-policy";
 import { resolveThreading } from "./threading";
 
-const now = new Date("2026-03-10T12:00:00Z");
-const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
-
-describe("canTakeOver", () => {
-  it("waits for the delay after the mailbox became unavailable", () => {
-    const due = hoursAgo(48);
-    expect(canTakeOver(now, 24, { status: "disabled", unavailableSince: hoursAgo(23) }, due)).toBe(false);
-    expect(canTakeOver(now, 24, { status: "disabled", unavailableSince: hoursAgo(24) }, due)).toBe(true);
-    expect(canTakeOver(now, 24, { status: "failed", unavailableSince: hoursAgo(30) }, due)).toBe(true);
-  });
-
-  it("never fires for a connected mailbox, however overdue the follow-up", () => {
-    expect(canTakeOver(now, 24, { status: "connected", unavailableSince: null }, hoursAgo(500))).toBe(false);
-  });
-
-  it("uses the due time when the unable period was not recorded or the row is gone", () => {
-    expect(canTakeOver(now, 24, { status: "disabled", unavailableSince: null }, hoursAgo(25))).toBe(true);
-    expect(canTakeOver(now, 24, { status: null, unavailableSince: null }, hoursAgo(10))).toBe(false);
-    expect(canTakeOver(now, 24, { status: null, unavailableSince: null }, hoursAgo(25))).toBe(true);
-  });
-
-  it("honors a custom delay", () => {
-    expect(canTakeOver(now, 1, { status: "disabled", unavailableSince: hoursAgo(2) }, hoursAgo(5))).toBe(true);
-    expect(takeoverCutoff(now, 2).toISOString()).toBe("2026-03-10T10:00:00.000Z");
+describe("takeoverCutoff", () => {
+  it("lies the delay before now", () => {
+    expect(takeoverCutoff(new Date("2026-03-10T12:00:00Z"), 2).toISOString()).toBe("2026-03-10T10:00:00.000Z");
   });
 });
 

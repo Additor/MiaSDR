@@ -26,6 +26,9 @@ import {
 } from "./enrichment-ports";
 import { cascadeSpecFor, estimateStepCents } from "./enrichment-cost";
 import { lookupKey } from "./enrichment-reuse";
+import { DAY_MS } from "@/shared/utc-day";
+import { errorText } from "@/shared/error-text";
+import { must } from "@/shared/must";
 
 export interface WorkerDeps {
   store: GridWorkerStore;
@@ -111,7 +114,7 @@ async function executeStep(
   const key = reusable ? lookupKey(provider.key, action.key, inputs) : undefined;
   // A fresh run still stores its answer for later cells; it only skips taking one.
   if (key && !reuse.fresh) {
-    const earlier = await deps.store.reusableAnswer(job.organizationId, key, new Date(deps.now().getTime() - reuse.days * 86_400_000));
+    const earlier = await deps.store.reusableAnswer(job.organizationId, key, new Date(deps.now().getTime() - reuse.days * DAY_MS));
     if (earlier) {
       return {
         kind: "result",
@@ -178,7 +181,7 @@ async function executeStep(
       };
     }
     // An unexpected exception may be a dropped connection. Retry it, and keep its text away from secrets.
-    return { kind: "error", transient: true, message: cleanError(error instanceof Error ? error.message : String(error), secrets) };
+    return { kind: "error", transient: true, message: cleanError(errorText(error), secrets) };
   }
 }
 
@@ -212,7 +215,7 @@ async function succeedOnce(deps: WorkerDeps, job: CellJob, write: CellWrite, run
     const spec = await cascade().catch(() => false as const);
     return (await deps.store.succeed(job, write, runs, spec)) ? "saved" : "lease_lost";
   } catch (error) {
-    const reason = cleanError(error instanceof Error ? error.message : String(error));
+    const reason = cleanError(errorText(error));
     const message = sanitizeOutputString(`The provider answered and was paid, but the result could not be saved: ${reason}. It was not run again. Retry failed saves it without paying again when the column reuses answers; running the cell asks the provider again.`, 500);
     console.error(`[grid] result of ${job.columnKey} could not be saved after a paid call:`, reason);
     try {
@@ -222,7 +225,7 @@ async function succeedOnce(deps: WorkerDeps, job: CellJob, write: CellWrite, run
     } catch (failure) {
       // The ledger row may be the part that failed. Record the cell error alone; only a dead database leaves the job running.
       await deps.store.fail(job, message, []).catch(() => false);
-      console.error("[grid] could not record the failed save with its ledger:", failure instanceof Error ? failure.message : failure);
+      console.error("[grid] could not record the failed save with its ledger:", errorText(failure));
     }
     return "save_failed";
   }
@@ -316,7 +319,7 @@ async function runProviderColumn(deps: WorkerDeps, job: CellJob, ctx: NonNullabl
   if (result.status === "retry" && !(result.fallback && lastAttempt(job, result.attempts))) {
     // The error, else the reason a step was held (a rate limit, a switched-off provider), else the general word.
     const message = result.attempts.find((a) => a.outcome === "error")?.detail ?? result.attempts.find((a) => a.outcome === "skipped" && a.retryable)?.detail ?? "Every provider was busy or unavailable. The cell will run again soon.";
-    const state: RetryState = { missed: result.missed, ...(result.fallback ? { fallback: { ...result.fallback, outputs: sanitizeOutput(result.fallback.outputs) as Record<string, unknown> } } : {}), spentCents: result.spentCents, spentCredits: result.spentCredits, inputsKey, ...(carried.waits > 0 ? { waits: carried.waits } : {}), ...(carried.fresh ? { fresh: true } : {}) };
+    const state: RetryState = { missed: result.missed, ...(result.fallback ? { fallback: { ...result.fallback, outputs: sanitizeOutput<Record<string, unknown>>(result.fallback.outputs) } } : {}), spentCents: result.spentCents, spentCredits: result.spentCredits, inputsKey, ...(carried.waits > 0 ? { waits: carried.waits } : {}), ...(carried.fresh ? { fresh: true } : {}) };
     return finishRetry(deps, job, result.attempts, state, result.retryAfterMs, message);
   }
   if (result.status === "failed") {
@@ -376,7 +379,7 @@ async function runAiColumn(deps: WorkerDeps, job: CellJob, ctx: NonNullable<Awai
     answered = await deps.ai.answer(job.organizationId, { instruction: config.prompt, cells: values, outputs: config.outputs });
   } catch (error) {
     const transient = error instanceof GridAiError ? error.transient : true;
-    const message = cleanError(error instanceof Error ? error.message : String(error));
+    const message = cleanError(errorText(error));
     const attempt: StepAttempt = { step: { providerKey: "ai", actionKey: "answer" }, outcome: "error", costCents: 0, detail: message, retryable: transient };
     if (transient) return finishRetry(deps, job, [attempt], {}, undefined, message);
     await deps.store.fail(job, message, ledger([attempt]));
@@ -403,7 +406,7 @@ async function runAiColumn(deps: WorkerDeps, job: CellJob, ctx: NonNullable<Awai
   for (const field of config.outputs) {
     const columnKey = config.outputColumns[field.key];
     if (!columnKey) continue;
-    const result = coerced.get(field.key)!;
+    const result = must(coerced.get(field.key), `an answer for ${field.key}`);
     if (result.ok) {
       write.cells[columnKey] = sanitizeOutput(result.value ?? null);
       write.meta[columnKey] = base;
@@ -463,7 +466,7 @@ export function createGridRunJob(deps: WorkerDeps): Job {
         const task: Promise<void> = runCell(deps, job, gate)
           .catch(async (error) => {
             // A bug or a dropped connection must not strand the cell in `running` until the lease expires.
-            const message = cleanError(error instanceof Error ? error.message : String(error));
+            const message = cleanError(errorText(error));
             if (job.attempts >= job.maxAttempts) await deps.store.fail(job, message, []).catch(() => false);
             else await deps.store.retryLater(job, { runAfter: new Date(deps.now().getTime() + retryDelayMs(job.attempts)), error: message, consumeAttempt: true, state: job.providerState ?? {}, runs: [] }).catch(() => false);
             return "error";

@@ -1,10 +1,13 @@
 import { gridUrl, type GridResponse } from "./client";
-import { RESOLVE_CONFLICT_FIRST } from "./cell-request";
-import type { CellEditInput, GridRow, RowConflict } from "./types";
+import { RESOLVE_CONFLICT_FIRST, SAVE_EDITS_FIRST } from "./cell-request";
+import type { CellEditInput, GridColumn, GridRow, RowConflict } from "./types";
 import { addPending, applyConflictRows, buildBatches, cellId, clearPending, conflictItems, dropPendingRows, mergeRows, sendablePending, splitByRows, type ConflictItem, type PendingMap } from "../edit/optimistic";
 import { DELETE_BATCH } from "../edit/delete-rows";
 import { canRedo, canUndo, complete, discardCells, discardRows, drop, EMPTY_STACK, nextAction, record, restoreUpdates, settleAfter, type Direction, type UndoCell, type UndoStack, type WrittenCell } from "../edit/undo-stack";
-import { countOf, formatCount } from "@/shared/format-number";
+import { randomId } from "@/app/_lib/random-id";
+import { coerceCellInput } from "@/contexts/grid/domain/cell-values";
+import { isStaticColumnType } from "@/contexts/grid/domain/column-types";
+import { countOf } from "@/shared/format-number";
 
 /** What a cells request answers besides the rows. */
 interface CellsResponse {
@@ -32,6 +35,8 @@ export interface GridSnapshot {
   pending: PendingMap;
   conflict: ConflictState | null;
   saving: boolean;
+  /** The last save got no answer or a server error. The edits stay queued, and `retry` sends them again. */
+  unsaved: boolean;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -40,15 +45,19 @@ export interface GridStoreDeps {
   tableId: string;
   request: <T = unknown>(url: string, method: "PATCH" | "DELETE", body?: unknown) => Promise<GridResponse<T>>;
   toast: {
-    error: (message: string) => void;
+    error: (message: string, options?: { id: string; action?: { label: string; onClick: () => void } }) => void;
     warning: (message: string, options?: { id: string }) => void;
     message: (message: string, options?: { id: string }) => void;
   };
 }
 
-let actionCounter = 0;
-/** An id for one undo step. `crypto.randomUUID` is missing outside secure contexts, so a counter backs it. */
-const newActionId = () => `a${Date.now().toString(36)}-${(actionCounter += 1)}`;
+/** A failure that says nothing about the edit itself: no answer, a lost session, a busy or broken server. */
+const mayPass = (status: number) => status === 0 || status === 401 || status === 408 || status === 429 || status >= 500;
+
+/** Failed tries of a save before the person may drop its edits: an edit the server cannot take would hold back every later one. */
+const TRIES_BEFORE_DISCARD = 3;
+
+const sameValue = (a: unknown, b: unknown) => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The rows of one open table and the edits on their way to the server. The order of those requests decides what the
@@ -56,10 +65,17 @@ const newActionId = () => `a${Date.now().toString(36)}-${(actionCounter += 1)}`;
  * snapshot, and loads and polls into `putRows`.
  */
 export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
-  let snapshot: GridSnapshot = { rows: [], pending: new Map(), conflict: null, saving: false, canUndo: false, canRedo: false };
+  let snapshot: GridSnapshot = { rows: [], pending: new Map(), conflict: null, saving: false, unsaved: false, canUndo: false, canRedo: false };
   let stack: UndoStack = EMPTY_STACK;
   /** Rows a delete is removing. Their queued edits stay on screen but no save sends them. */
   let deleting: ReadonlySet<string> = new Set();
+  /** Row versions the waiting edits were made against, from a failed save until these rows get an answer. */
+  let pinned: ReadonlyMap<string, number> = new Map();
+  /** Row versions the edits typed during the running save were made against. A failure pins them. */
+  let typedOn: ReadonlyMap<string, number> = new Map();
+  /** Tries in a row that the server answered with an error of its own. */
+  let brokenTries = 0;
+  let columnTypes: ReadonlyMap<string, string> = new Map();
   let flushing = false;
   let flushPromise: Promise<void> | null = null;
   let historyBusy = false;
@@ -87,6 +103,30 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     if (next !== stack) putStack(next);
   };
 
+  const versionsOf = (rowIds: Iterable<string>) => {
+    const wanted = new Set(rowIds);
+    return snapshot.rows.filter((r) => wanted.has(r.id)).map((r) => [r.id, r.version] as const);
+  };
+  const unpinRows = (rowIds: Iterable<string>) => {
+    const answered = new Set(rowIds);
+    if (pinned.size > 0) pinned = new Map([...pinned].filter(([id]) => !answered.has(id)));
+    if (typedOn.size > 0) typedOn = new Map([...typedOn].filter(([id]) => !answered.has(id)));
+  };
+  /** After edits were dropped: nothing is unsaved once none waits. */
+  const settleUnsaved = () => {
+    if (snapshot.pending.size > 0) return;
+    pinned = new Map();
+    brokenTries = 0;
+    if (snapshot.unsaved) publish({ unsaved: false });
+  };
+
+  /** What the server stores for a typed value: "42" in a number column is 42. */
+  const storedForm = (columnKey: string, value: unknown) => {
+    const type = columnTypes.get(columnKey);
+    const input = type && isStaticColumnType(type) ? coerceCellInput(value, type) : null;
+    return input?.ok ? input.value : value;
+  };
+
   const sendable = () => sendablePending(snapshot.pending, deleting);
 
   const flush = (): Promise<void> => {
@@ -98,10 +138,26 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
         while (sendable().size > 0 && !snapshot.conflict) {
           const sent = new Map(sendable());
           // A large paste goes out in several requests, each within the server's limits.
-          const batch = buildBatches(sent, snapshot.rows)[0];
+          const batch = buildBatches(sent, snapshot.rows, undefined, pinned)[0];
+          const batchRows = batch.updates.map((u) => u.rowId);
+          // Taken before the request: a poll can bring a colleague's version while it is out, and a retry must not claim to have seen it.
+          const atSend = versionsOf([...snapshot.pending.values()].map((e) => e.rowId));
           const res = await request<CellsResponse>(cellsUrl, "PATCH", { updates: batch.updates });
+          if (!res.ok && mayPass(res.status)) {
+            // Nothing is lost: the edits stay queued and on screen, and the next poll's `retry` sends them again.
+            pinned = new Map([...atSend, ...typedOn, ...pinned]);
+            brokenTries = res.status >= 500 ? brokenTries + 1 : 0;
+            if (brokenTries >= TRIES_BEFORE_DISCARD) {
+              toast.error("The server keeps failing on these edits, and later ones wait for them.", { id: "grid-save", action: { label: `Discard ${countOf(batch.updates.length, "edit")}`, onClick: () => discard(batch.updates) } });
+            } else if (!snapshot.unsaved) toast.error("Your edits are not saved yet. Keep this page open, and MiaSDR tries again.", { id: "grid-save" });
+            publish({ unsaved: true });
+            break;
+          }
+          unpinRows(batchRows);
+          brokenTries = 0;
+          if (snapshot.unsaved) publish({ unsaved: false });
           if (res.ok && res.data) {
-            if (res.data.skippedByCap) toast.warning(`${formatCount(res.data.skippedByCap)} ${res.data.skippedByCap === 1 ? "cell was" : "cells were"} not run automatically because this change went over the auto-run limit. Run the column to fill ${res.data.skippedByCap === 1 ? "it" : "them"}.`);
+            if (res.data.skippedByCap) toast.warning(`${countOf(res.data.skippedByCap, "cell was", "cells were")} not run automatically because this change went over the auto-run limit. Run the column to fill ${res.data.skippedByCap === 1 ? "it" : "them"}.`);
             putRows(mergeRows(snapshot.rows, res.data.rows, { canAppend: false }).rows);
             // The server coerces what it stores ("42" becomes 42); undo must expect that value.
             const byAction = new Map<string, WrittenCell[]>();
@@ -118,19 +174,23 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
           const conflicts = res.status === 409 ? (res.failure?.conflicts as RowConflict[] | undefined) : undefined;
           if (conflicts && conflicts.length > 0) {
             putRows(applyConflictRows(snapshot.rows, conflicts));
-            publish({ conflict: { items: conflictItems(conflicts, sent) } });
+            // A save whose answer got lost is stored already, so its retry conflicts with itself.
+            const items = conflictItems(conflicts, sent);
+            const stored = items.filter((item) => !item.deleted && sameValue(storedForm(item.columnKey, item.mine), item.theirs));
+            if (stored.length > 0) putPending(clearPending(snapshot.pending, stored.map((item) => ({ rowId: item.rowId, columnKey: item.columnKey, value: item.mine }))));
+            if (stored.length === items.length && items.length > 0) continue;
+            publish({ conflict: { items: items.filter((item) => !stored.includes(item)) } });
             break;
           }
-          // The server refused the edit. The cells fall back to the stored values.
+          // The server refused these edits. Their cells fall back to the stored values; a cell retyped meanwhile and the
+          // edits of other batches still go out.
           toast.error(res.error ?? "Could not save the change.");
-          forgetEdits(sent.values());
-          const next = new Map(snapshot.pending);
-          for (const key of sent.keys()) next.delete(key);
-          putPending(next);
-          break;
+          forgetEdits(batch.updates.map((u) => ({ rowId: u.rowId, columnKey: u.columnKey, actionId: sent.get(cellId(u.rowId, u.columnKey))?.actionId })));
+          putPending(clearPending(snapshot.pending, batch.updates));
         }
       } finally {
         flushing = false;
+        typedOn = new Map();
         publish({ saving: false });
       }
     })();
@@ -138,9 +198,19 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     return run;
   };
 
+  /** Drops edits the server kept failing on, at the person's word, and sends the rest. A cell retyped since stays. */
+  const discard = (updates: readonly CellEditInput[]) => {
+    const kept = clearPending(snapshot.pending, updates);
+    forgetEdits([...snapshot.pending].filter(([key]) => !kept.has(key)).map(([, e]) => e));
+    putPending(kept);
+    brokenTries = 0;
+    settleUnsaved();
+    void flush();
+  };
+
   const edit = (edits: CellEditInput[]) => {
     if (edits.length === 0) return;
-    const actionId = newActionId();
+    const actionId = randomId();
     let next: PendingMap = snapshot.pending;
     const byId = new Map(snapshot.rows.map((r) => [r.id, r]));
     const cells: UndoCell[] = [];
@@ -153,6 +223,9 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     }
     putStack(record(stack, actionId, cells));
     putPending(next);
+    const seen = versionsOf(edits.map((e) => e.rowId));
+    if (snapshot.unsaved) pinned = new Map([...seen, ...pinned]);
+    else if (flushing) typedOn = new Map([...seen, ...typedOn]);
     void Promise.resolve().then(flush);
   };
 
@@ -174,32 +247,46 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     void Promise.resolve().then(flush);
   };
 
-  /** Lets queued edits reach the server. False when the conflict dialog holds some back. */
-  const settle = async () => {
-    for (let i = 0; i < 5 && (flushing || (sendable().size > 0 && !snapshot.conflict)); i += 1) await flush();
-    return !snapshot.conflict;
+  /** Lets queued edits reach the server. Null once they have, or the sentence that says why some have not. */
+  const settle = async (): Promise<string | null> => {
+    for (let i = 0; i < 5 && (flushing || (sendable().size > 0 && !snapshot.conflict)); i += 1) {
+      await flush();
+      if (snapshot.unsaved) return SAVE_EDITS_FIRST;
+    }
+    return snapshot.conflict ? RESOLVE_CONFLICT_FIRST : null;
+  };
+
+  /** Sends edits a failed save left behind. The table's poll calls it, so a retry waits about as long as a poll. */
+  const retry = async () => {
+    if (snapshot.unsaved) await flush();
   };
 
   /**
-   * Runs `send` once queued edits have landed. With the conflict dialog open the held edits have not landed, so it
-   * sends nothing and answers `refused`. Every request about stored cells goes through here.
+   * Runs `send` once queued edits have landed. With the conflict dialog open, or a save that failed, some have not, so it
+   * sends nothing and answers `refused` with the reason. Every request about stored cells goes through here.
    */
-  const whenSettled = async <R,>(send: () => Promise<R>, refused: () => R): Promise<R> => ((await settle()) ? send() : refused());
+  const whenSettled = async <R,>(send: () => Promise<R>, refused: (reason: string) => R): Promise<R> => {
+    const reason = await settle();
+    return reason === null ? send() : refused(reason);
+  };
 
   /** Tells the person why a gesture waits, for the gestures that answer with a toast. */
-  const refusedGesture = () => void toast.message(RESOLVE_CONFLICT_FIRST, { id: "grid-history" });
+  const refusedGesture = (reason: string) => void toast.message(reason, { id: "grid-history" });
 
   /** Drops the queued edits and undo cells of rows the server removed. */
   const forgetRows = (rowIds: readonly string[]) => {
     const dropped = dropPendingRows(snapshot.pending, rowIds);
     if (dropped.dropped.length > 0) putPending(dropped.pending);
     putStack(discardRows(stack, rowIds));
+    unpinRows(rowIds);
+    settleUnsaved();
   };
 
   /** Drops every queued edit and undo step, for a change that removed rows the client cannot name. */
   const forgetAll = () => {
     putPending(new Map());
     putStack(EMPTY_STACK);
+    settleUnsaved();
   };
 
   /** Deletes in batches, then drops queued edits and undo steps of the deleted rows. */
@@ -226,7 +313,7 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
           forgetRows(failedFrom < 0 ? rowIds : rowIds.slice(0, failedFrom));
           return { deleted, failedFrom, error };
         },
-        () => ({ deleted: 0, failedFrom: 0, error: RESOLVE_CONFLICT_FIRST }),
+        (reason) => ({ deleted: 0, failedFrom: 0, error: reason }),
       );
     } finally {
       // The rows the server kept send their edits again.
@@ -262,7 +349,7 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     }
     putStack(complete(stack, direction, action.id, written));
     const verb = direction === "undo" ? "Undid" : "Redid";
-    if (skipped > 0) toast.warning(`${formatCount(skipped)} ${skipped === 1 ? "cell changed after your edit and was" : "cells changed after your edit and were"} left as ${skipped === 1 ? "it is" : "they are"}.`, { id: "grid-history" });
+    if (skipped > 0) toast.warning(`${countOf(skipped, "cell changed after your edit and was", "cells changed after your edit and were")} left as ${skipped === 1 ? "it is" : "they are"}.`, { id: "grid-history" });
     else toast.message(`${verb} ${countOf(written.length, "cell")}.`, { id: "grid-history" });
   };
 
@@ -285,13 +372,16 @@ export function createGridStore({ tableId, request, toast }: GridStoreDeps) {
     snapshot: () => snapshot,
     rows: () => snapshot.rows,
     putRows,
+    /** The columns of the table, for the shape a typed value is stored in. */
+    putColumns: (columns: ReadonlyArray<Pick<GridColumn, "key" | "type">>) => void (columnTypes = new Map(columns.map((c) => [c.key, c.type]))),
     /** Records a change the server already applied as one undo step. */
-    recordStep: (cells: UndoCell[]) => putStack(record(stack, newActionId(), cells)),
+    recordStep: (cells: UndoCell[]) => putStack(record(stack, randomId(), cells)),
     /** Starts the undo history over, when its recorded values no longer hold. */
     resetHistory: () => putStack(EMPTY_STACK),
     edit,
     resolveConflict,
     settle,
+    retry,
     whenSettled,
     refusedGesture,
     forgetRows,

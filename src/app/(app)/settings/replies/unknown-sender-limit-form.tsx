@@ -3,7 +3,7 @@
 import { useServerDraft } from "@/app/_lib/use-server-draft";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -23,7 +23,7 @@ export function UnknownSenderLimitForm({ limit, timeZone, canManage }: { limit: 
   const dirty = !settling && Number(value) !== limit;
   useLeaveGuard(dirty);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = await run("save", async () => {
       setError(null);

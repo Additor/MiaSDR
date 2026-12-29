@@ -39,5 +39,5 @@ async function filed(outcome: Promise<IngestOutcome>): Promise<IngestResult> {
 export const ingestInbound = (input: InboundEmailInput): Promise<IngestResult> => filed(receiveInbound(input));
 export const ingestInboundLinkedInMessage = (input: InboundLinkedInInput): Promise<IngestResult> => filed(receiveInboundLinkedIn(input));
 
-/** Reply handling of one person or conversation, for the conversation pages and the old conversation URL. */
+/** Reply handling of one person or conversation, for the pages of a person and of a thread. */
 export { personReplyHandling } from "./person-handling";

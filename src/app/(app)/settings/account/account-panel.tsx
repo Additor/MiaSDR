@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Time } from "@/components/shell/time";
@@ -13,9 +13,10 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle
 import { Skeleton } from "@/components/ui/skeleton";
 import { authClient } from "@/contexts/identity/infrastructure/auth-client";
 import { cn } from "@/components/ui/utils";
+import { useLoad } from "@/app/_lib/use-load";
 import { SaveRow, useLeaveGuard } from "../settings-form";
 import { RULED_LIST, RULED_ROW, SettingsSection } from "../settings-section";
-import { formatCount } from "@/shared/format-number";
+import { countOf } from "@/shared/format-number";
 
 interface SessionRow {
   id: string;
@@ -53,7 +54,7 @@ function ProfileSection({ name, email }: { name: string; email: string }) {
   const dirty = value.trim() !== name;
   useLeaveGuard(dirty);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = value.trim();
     if (!next) return setError("Enter your name.");
@@ -91,29 +92,22 @@ function PasswordSection() {
   const [providers, setProviders] = useState<string[] | null>(null);
   // A failed lookup says so with Try again; it never claims the account has no password.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [signOutOthers, setSignOutOthers] = useState(true);
 
-  useEffect(() => {
-    let live = true;
-    authClient
-      .listAccounts()
-      .then(({ data, error: failed }) => {
-        if (!live) return;
-        if (failed || !data) setLoadError(failed?.message ?? "Could not read how you sign in.");
-        else setProviders(data.map((a) => a.providerId));
-      })
-      .catch(() => {
-        if (live) setLoadError("Could not read how you sign in.");
-      });
-    return () => {
-      live = false;
-    };
-  }, [attempt]);
+  const readAccounts = useCallback(async () => {
+    const failed = (message = "Could not read how you sign in.") => () => setLoadError(message);
+    try {
+      const { data, error } = await authClient.listAccounts();
+      return error || !data ? failed(error?.message) : () => setProviders(data.map((a) => a.providerId));
+    } catch {
+      return failed();
+    }
+  }, []);
+  const loadAccounts = useLoad(readAccounts);
 
-  async function change(event: FormEvent<HTMLFormElement>) {
+  async function change(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -144,7 +138,7 @@ function PasswordSection() {
             size="sm"
             onClick={() => {
               setLoadError(null);
-              setAttempt((n) => n + 1);
+              void loadAccounts();
             }}
           >
             Try again
@@ -193,20 +187,19 @@ function SessionsSection() {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
-  const load = useCallback(async () => {
+  const readSessions = useCallback(async () => {
     const [list, session] = await Promise.all([authClient.listSessions(), authClient.getSession()]);
-    if (list.error) setError(list.error.message ?? "Could not list your sessions.");
-    else {
-      setError(null);
-      setSessions(list.data as SessionRow[]);
-    }
-    setCurrent(session.data?.session.token ?? null);
+    return () => {
+      if (list.error) setError(list.error.message ?? "Could not list your sessions.");
+      else {
+        setError(null);
+        setSessions(list.data);
+      }
+      setCurrent(session.data?.session.token ?? null);
+    };
   }, []);
 
-  useEffect(() => {
-    const handle = setTimeout(() => void load(), 0);
-    return () => clearTimeout(handle);
-  }, [load]);
+  const load = useLoad(readSessions);
 
   async function signOutOthers() {
     const { error: failed } = await authClient.revokeOtherSessions();
@@ -250,7 +243,7 @@ function SessionsSection() {
         open={confirming}
         onOpenChange={setConfirming}
         title="Sign out other devices?"
-        description={`${formatCount(others)} other ${others === 1 ? "device signs" : "devices sign"} out. This device stays signed in.`}
+        description={`${countOf(others, "other device signs", "other devices sign")} out. This device stays signed in.`}
         confirmLabel="Sign out other devices"
         cancelLabel="Keep them signed in"
         pendingLabel="Signing out…"

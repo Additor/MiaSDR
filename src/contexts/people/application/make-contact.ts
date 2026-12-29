@@ -1,7 +1,8 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { retryOnce } from "@/platform/db/errors";
 import { ConflictError, NotFoundError, type Actor } from "@/shared/errors";
 import { convertToContact, type ConvertDeps } from "./convert-to-contact";
+import { isUuid } from "@/shared/uuid";
 
 /*
  * Make contact ("Contacts and Companies CRUD" in docs/decisions.md): the conversion without a deal, from the lead page
@@ -10,7 +11,7 @@ import { convertToContact, type ConvertDeps } from "./convert-to-contact";
 
 export interface MakeContactDeps extends ConvertDeps {
   /** One transaction with `lock_timeout` set to `CONVERSION_LOCK_TIMEOUT`. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
   now?: () => Date;
 }
 
@@ -19,14 +20,12 @@ export interface MakeContactResult {
   stopped: { enrollments: number; runs: number; drafts: number };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Makes one lead a contact. 404 for a person outside the organization; 409 `already_converted` for a contact; 409
  * `try_again` after the retry.
  */
 export async function makeContact(deps: MakeContactDeps, actor: Actor, personId: string): Promise<MakeContactResult> {
-  if (!UUID.test(personId)) throw new NotFoundError("Lead not found");
+  if (!isUuid(personId)) throw new NotFoundError("Lead not found");
   const organizationId = actor.organizationId;
   return retryOnce(() =>
     deps.transaction(async (tx) => {

@@ -23,6 +23,6 @@ describe("audit rows", () => {
   it("commit with the change, or sit in the list with a reason", () => {
     const files = sourceFiles(path.join(ROOT, "src/contexts")).filter((file) => file.includes("/application/"));
     const offenders = files.filter((file) => POOL_WRITE.test(readFileSync(file, "utf8"))).map((file) => path.relative(ROOT, file));
-    expect(offenders.sort()).toEqual(Object.keys(AFTER_THE_CHANGE).sort());
+    expect(offenders.sort(), "Write the row in the transaction of its change: pass the entry to the store, which calls `recordAudit(tx, entry)`. When no transaction can hold the change, add the file to AFTER_THE_CHANGE with the reason. A file that no longer writes through the pool leaves the list.").toEqual(Object.keys(AFTER_THE_CHANGE).sort());
   });
 });

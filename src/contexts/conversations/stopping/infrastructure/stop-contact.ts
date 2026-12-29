@@ -9,6 +9,7 @@ import { suppressAddressTx, writeDoNotContactTx } from "@/contexts/people/infras
 import { interruptPersonRunsTx } from "../../after-reply/infrastructure/follow-up-stop";
 import { afterPersonDecision } from "../../domain/workflow-state";
 import { advanceConversationContextTx } from "../../infrastructure/conversation-context";
+import { must } from "@/shared/must";
 import { STOP_TABLE, type StopRow } from "../domain/stop-table";
 import { personReviewedStopsTx } from "./stop-review";
 
@@ -58,7 +59,7 @@ export async function stopContactTx(tx: DbTx, target: StopTarget, trigger: StopT
   if ("email" in target) {
     const fromList = trigger.kind === "bounce" || trigger.kind === "unsubscribe" || trigger.kind === "suppression" ? trigger : null;
     const note = trigger.kind === "sender_suppressed" ? trigger.note : fromList?.note;
-    const listed = await suppressAddressTx(tx, { organizationId, email: target.email, reason: row.suppressionReason!, note, addedInSettings: fromList?.addedInSettings });
+    const listed = await suppressAddressTx(tx, { organizationId, email: target.email, reason: must(row.suppressionReason, `a suppression reason for ${trigger.kind}`), note, addedInSettings: fromList?.addedInSettings });
     result.added = listed.added;
   } else if (row.marksDoNotContact && trigger.kind === "do_not_contact") {
     const written = await writeDoNotContactTx(tx, { organizationId, personId: target.personId, enabled: true, reason: trigger.reason, now });
@@ -102,14 +103,14 @@ async function writeStopEventsTx(tx: DbTx, target: StopTarget, trigger: StopTrig
     const retired = await tx
       .update(drafts)
       .set({ status: "stale", error: row.draftError })
-      .where(and(eq(drafts.conversationId, trigger.conversationId), eq(drafts.status, "awaiting_review")))
+      .where(and(eq(drafts.organizationId, organizationId), eq(drafts.conversationId, trigger.conversationId), eq(drafts.status, "awaiting_review")))
       .returning({ id: drafts.id });
     result.drafts += retired.length;
     await tx.insert(events).values({
       organizationId,
       personId: trigger.personId,
       conversationId: trigger.conversationId,
-      eventType: row.eventType!,
+      eventType: must(row.eventType, `an event for ${trigger.kind}`),
       actorType: "human",
       actorUserId: trigger.actorUserId,
       meta: { threadId: trigger.threadId },
@@ -121,7 +122,7 @@ async function writeStopEventsTx(tx: DbTx, target: StopTarget, trigger: StopTrig
       await tx.insert(events).values({
         organizationId,
         personId,
-        eventType: row.eventType!,
+        eventType: must(row.eventType, `an event for ${trigger.kind}`),
         actorType: "system",
         toData: { status: "replied" },
         meta: { replyChannel: trigger.channel, enrollmentIds: own.map((e) => e.id), channels: [...new Set(own.map((e) => e.channel))] },
@@ -133,7 +134,7 @@ async function writeStopEventsTx(tx: DbTx, target: StopTarget, trigger: StopTrig
     await tx.insert(events).values({
       organizationId,
       personId: target.personId,
-      eventType: row.eventType!,
+      eventType: must(row.eventType, `an event for ${trigger.kind}`),
       actorType: "human",
       actorUserId: trigger.actorUserId,
       fromData: previous ? { doNotContact: previous.doNotContact, reason: previous.reason } : null,
@@ -181,7 +182,7 @@ async function settleConversationsTx(tx: DbTx, organizationId: string, personId:
       conversationId: conversation.id,
       now: trigger.now,
       set: { workflowState: afterPersonDecision(conversation.workflowState), nextActionAt: null },
-      drafts: { reason: row.draftError! },
+      drafts: { reason: must(row.draftError, `a draft error for ${trigger.kind}`) },
     });
     await personReviewedStopsTx(tx, { organizationId, conversationId: conversation.id, actorUserId: trigger.actorUserId, now: trigger.now });
     retired += advanced.draftsRetired;
@@ -189,7 +190,7 @@ async function settleConversationsTx(tx: DbTx, organizationId: string, personId:
       organizationId,
       personId,
       conversationId: conversation.id,
-      eventType: row.conversationEventType!,
+      eventType: must(row.conversationEventType, `a conversation event for ${trigger.kind}`),
       actorType: "human",
       actorUserId: trigger.actorUserId,
       fromData: { workflowState: conversation.workflowState },

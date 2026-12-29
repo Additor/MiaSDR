@@ -1,7 +1,7 @@
 "use client";
 
 import { PlayIcon, RotateCcwIcon, SquareIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,7 +10,8 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { countOf, formatCount } from "@/shared/format-number";
+import { useLoad } from "@/app/_lib/use-load";
+import { countOf, formatCount, nounFor } from "@/shared/format-number";
 import { gridRequest, gridUrl, type GridResponse } from "../_lib/data/client";
 import { useCellRequest } from "../_lib/data/cell-request";
 import { buildRunBody, centsCapIsInert, DEFAULT_FIRST_N, estimateByProvider, estimateHeadline, retrySummary, runSummary, stopSummary, type RunEstimate, type RunScope } from "../_lib/data/run-request";
@@ -54,19 +55,15 @@ export function RunDialog({ tableId, column, selectedRowIds, initialFirstN, firs
   const estimate = answer && answer.draft === draft ? answer.report : null;
   // The real run would refuse with the same words, such as a provider that is off or has no key.
   const estimateError = answer && answer.draft === draft ? answer.error : undefined;
-  useEffect(() => {
-    if (draft === null) return;
-    let live = true;
-    const timer = setTimeout(() => {
-      void cellRequest<RunReport>(gridUrl.sub(tableId, "run"), "POST", { ...JSON.parse(draft), dryRun: true }).then((res) => {
-        if (live) setAnswer({ draft, report: res.ok && res.data ? res.data : null, ...(res.ok ? {} : { error: res.error ?? "The estimate did not load." }) });
-      });
-    }, 250);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [draft, tableId, cellRequest]);
+  const readEstimate = useCallback(
+    async () => {
+      if (draft === null) return null;
+      const res = await cellRequest<RunReport>(gridUrl.sub(tableId, "run"), "POST", { ...JSON.parse(draft), dryRun: true });
+      return () => setAnswer({ draft, report: res.ok && res.data ? res.data : null, ...(res.ok ? {} : { error: res.error ?? "The estimate did not load." }) });
+    },
+    [draft, tableId, cellRequest],
+  );
+  useLoad(readEstimate, { active: draft !== null, delayMs: 250 });
 
   async function start() {
     if ("error" in built) return setError(built.error);
@@ -156,7 +153,7 @@ export function RunDialog({ tableId, column, selectedRowIds, initialFirstN, firs
                 {estimate.cells > 0 && estimate.providers.length > 0 && <p className="text-xs text-muted-foreground tabular-nums">{estimateByProvider(estimate)}</p>}
                 {estimate.cells > 0 && (estimate.aiCells ?? 0) > 0 && <p className="text-xs text-muted-foreground">AI calls use your organization&apos;s AI key and are billed by that provider.</p>}
                 {!column && estimate.columnNames && estimate.columnNames.length > 0 && <p className="text-xs text-muted-foreground">Columns: {estimate.columnNames.join(", ")}.</p>}
-                {estimate.dependents.length > 0 && <p className="text-xs text-muted-foreground">Includes the auto-run {estimate.dependents.length === 1 ? "column" : "columns"} {estimate.dependents.join(", ")}, which fill after this run.</p>}
+                {estimate.dependents.length > 0 && <p className="text-xs text-muted-foreground">Includes the auto-run {nounFor(estimate.dependents.length, "column")} {estimate.dependents.join(", ")}, which fill after this run.</p>}
                 {estimate.problem && <p className="text-xs text-destructive">{estimate.problem}</p>}
               </>
             ) : (

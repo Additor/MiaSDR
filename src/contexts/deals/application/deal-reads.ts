@@ -6,7 +6,9 @@ import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { primaryDeal } from "../domain/primary-deal";
 import { DEFAULT_DEAL_STAGES, type DealStageKind } from "../domain/stages";
 import type { BoardCardRow, CompanySort, ContactLatestDealRow, ContactExportScope, ContactFilter, ContactListRow, ContactSort, DealPerson, DealsDeps, DealStage, PersonDealRow } from "./deal-ports";
-import { BOARD_LIMIT, MAX_BOARD_LIMIT, CLOSED_WINDOW_DAYS, CRM_PAGE_SIZE, isUuid } from "./deal-input";
+import { BOARD_LIMIT, MAX_BOARD_LIMIT, CLOSED_WINDOW_DAYS, CRM_PAGE_SIZE } from "./deal-input";
+import { DAY_MS } from "@/shared/utc-day";
+import { isUuid } from "@/shared/uuid";
 
 export interface DealOwner {
   userId: string;
@@ -128,7 +130,7 @@ export interface BoardInput {
 export async function board(deps: DealsDeps, actor: Actor, input: BoardInput = {}): Promise<Board> {
   const showAll = Boolean(input.showAll);
   const now = deps.now();
-  const closedSince = showAll ? null : new Date(now.getTime() - CLOSED_WINDOW_DAYS * 86_400_000);
+  const closedSince = showAll ? null : new Date(now.getTime() - CLOSED_WINDOW_DAYS * DAY_MS);
   const stages = await deps.store.listStages(actor.organizationId);
   if (stages.length === 0) {
     return {
@@ -228,11 +230,6 @@ export interface ContactListInput {
   stage?: string | null;
 }
 
-/**
- * The Contacts list: 25 per page, newest conversion first unless sorted by name or last activity. Each contact carries its
- * latest deal (the most recent open one, else the most recent) with the owner's name, and the owner and stage filters read
- * that deal.
- */
 /** The search and the latest-deal filters of the Contacts list, checked. "me" becomes the actor. */
 function contactFilter(actor: Actor, input: Pick<ContactListInput, "q" | "owner" | "stage">): ContactFilter & { q?: string } {
   const owner = input.owner === "me" ? actor.userId : input.owner || undefined;
@@ -242,6 +239,11 @@ function contactFilter(actor: Actor, input: Pick<ContactListInput, "q" | "owner"
   return { q: input.q?.trim() || undefined, owner, stageId };
 }
 
+/**
+ * The Contacts list: 25 per page, newest conversion first unless sorted by name or last activity. Each contact carries its
+ * latest deal (the most recent open one, else the most recent) with the owner's name, and the owner and stage filters read
+ * that deal.
+ */
 export async function listContacts(deps: DealsDeps, actor: Actor, input: ContactListInput = {}): Promise<{ rows: ContactListItem[]; total: number; page: number; pageSize: number }> {
   const sort = (input.sort ?? "converted") as ContactSort;
   if (!CONTACT_SORTS.includes(sort)) throw new ValidationError("Sort contacts by converted, name or activity.");

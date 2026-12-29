@@ -27,7 +27,7 @@ describeDb("cross-row validators", () => {
     await sql.end();
   });
 
-  /** A second conversation of the same conversation (LinkedIn) with an inbound message, and an outbound message in the first. */
+  /** A second thread of the same conversation (LinkedIn) with an inbound message, and an outbound message in the first. */
   async function extras(w: World) {
     const account = uid();
     const [li] = await sql`insert into threads (organization_id, conversation_id, channel, account_ref, provider_thread_id) values (${w.org}, ${w.conversation}, 'linkedin', ${account}, ${"chat-" + w.tag}) returning id`;
@@ -63,6 +63,8 @@ describeDb("cross-row validators", () => {
       const x = await extras(w);
       await classify(w, w.message, 7);
       await classify(w, x.linkedinInbound, 0);
+      const stored = await sql`select message_id from reply_type_picks where organization_id = ${w.org} and message_id in ${sql([w.message, x.linkedinInbound])}`;
+      expect(new Set(stored.map((row) => row.message_id))).toEqual(new Set([w.message, x.linkedinInbound]));
     });
 
     it("reply_type_picks_message_upd_trg: refuses moving a classification to an outbound message", async () => {
@@ -97,6 +99,8 @@ describeDb("cross-row validators", () => {
     it("reply_type_picks_reply_types_ins_trg: tolerates a null group key (the fixtures leave them null)", async () => {
       const w = await world();
       await classify(w, w.message, 22, `previous_reply_type_id, proposed_reply_type_id, applied_reply_type_id|'${w.subA}', '${w.subB}', '${w.subA}'`);
+      const stored = await sql`select applied_reply_type_id from reply_type_picks where organization_id = ${w.org} and proposed_reply_type_id = ${w.subB}`;
+      expect(stored).toEqual([{ applied_reply_type_id: w.subA }]);
     });
 
     it("reply_type_picks_reply_types_upd_trg: refuses an update to a foreign reply type or a mismatched key", async () => {
@@ -141,6 +145,8 @@ describeDb("cross-row validators", () => {
       const x = await extras(w);
       await insertDraft(w, w.thread, "email");
       await insertDraft(w, x.linkedinThread, "linkedin");
+      const stored = await sql`select thread_id, channel from drafts where thread_id in ${sql([w.thread, x.linkedinThread])}`;
+      expect(stored).toEqual(expect.arrayContaining([{ thread_id: w.thread, channel: "email" }, { thread_id: x.linkedinThread, channel: "linkedin" }]));
     });
 
     it("drafts_channel_upd_trg: refuses a channel or conversation change that breaks the match", async () => {
@@ -169,12 +175,14 @@ describeDb("cross-row validators", () => {
       ).rejects.toThrow(REPLY_CONVERSATION);
     });
 
-    it("drafts_reply_target_ins_trg: accepts an inbound message of another conversation of the conversation, and no target", async () => {
+    it("drafts_reply_target_ins_trg: accepts an inbound message of another thread of the conversation, and no target", async () => {
       const w = await world();
       const x = await extras(w);
       // thread-context.ts sets the target to the conversation's latest inbound message, wherever it lives.
       await sql`insert into drafts (organization_id, conversation_id, thread_id, reply_for_message_id, expected_context_version, channel) values (${w.org}, ${w.conversation}, ${w.thread}, ${x.linkedinInbound}, 0, 'email')`;
       await sql`insert into drafts (organization_id, conversation_id, thread_id, reply_for_message_id, expected_context_version, channel) values (${w.org}, ${w.conversation}, ${w.thread}, null, 0, 'email')`;
+      const stored = await sql`select reply_for_message_id from drafts where thread_id = ${w.thread}`;
+      expect(stored.map((row) => row.reply_for_message_id)).toEqual(expect.arrayContaining([x.linkedinInbound, null]));
     });
 
     it("drafts_reply_target_upd_trg: refuses moving the target to an outbound message", async () => {
@@ -226,6 +234,9 @@ describeDb("cross-row validators", () => {
       await attempt(w, ("ME@" + w.tag + ".TEST").toUpperCase(), "b-" + uid());
       await attempt(w, "me@" + w.tag + ".test", "c-" + uid());
       await attempt(w, null, "d-" + uid());
+      const stored = await sql`select lower(account_ref) as account from send_attempts where organization_id = ${w.org}`;
+      expect(stored.map((row) => row.account)).toEqual(expect.arrayContaining([`me@${w.tag}.test`, null]));
+      expect(stored.length).toBeGreaterThanOrEqual(3);
     });
 
     it("send_attempts_account_ins_trg: compares the LinkedIn account id of a LinkedIn conversation", async () => {

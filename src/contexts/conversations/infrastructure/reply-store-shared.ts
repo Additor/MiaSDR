@@ -29,7 +29,7 @@ export const toDraftRow = (d: typeof drafts.$inferSelect): DraftRow => {
     organizationId: d.organizationId,
     conversationId: d.conversationId,
     threadId: d.threadId,
-    status: d.status as DraftStatus,
+    status: d.status,
     revision: d.revision,
     expectedContextVersion: d.expectedContextVersion,
     subject: d.subject,

@@ -1,4 +1,5 @@
 // Pure rules of a search batch upload: which columns count, which rows are accepted, how duplicates are found. No I/O.
+import { formatCount } from "@/shared/format-number";
 import { normalizeSearchUrl } from "./linkedin-search";
 
 /** A file may carry this many data rows. A larger file is refused whole, so nobody queues half of a list by accident. */
@@ -64,7 +65,7 @@ export function parseBatchRows(headers: string[], rows: Array<Record<string, str
   const companyHeader = headers.find((h) => COMPANY_HEADERS.has(squash(h)));
   if (rows.length === 0) return { ok: false, reason: "The file has no rows." };
   if (rows.length > MAX_BATCH_ROWS) {
-    return { ok: false, reason: `The file has ${rows.length.toLocaleString("en-US")} rows. A batch takes up to ${MAX_BATCH_ROWS.toLocaleString("en-US")}. Split the file and upload the parts.` };
+    return { ok: false, reason: `The file has ${formatCount(rows.length)} rows. A batch takes up to ${formatCount(MAX_BATCH_ROWS)}. Split the file and upload the parts.` };
   }
 
   const accepted: BatchRow[] = [];

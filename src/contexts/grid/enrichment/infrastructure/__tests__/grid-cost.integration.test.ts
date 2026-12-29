@@ -11,7 +11,6 @@ const aiOff = {
 };
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. Covers cascade caps, output sanitizing and no re-bill. */
-
 describeDb("grid auto-run caps and output sanitizing", () => {
   const sql = testSql({ max: 4 });
   const orgs: TestOrg[] = [];
@@ -105,6 +104,28 @@ describeDb("grid auto-run caps and output sanitizing", () => {
     await sql.end();
   });
 
+  describe("the ledger", () => {
+    it("counts paid calls toward a provider's rate limit, and no answer that was reused", async () => {
+      const { org, table, rows } = await fixture();
+      for (const reused of [false, true, true]) {
+        await sql`insert into grid_cell_runs (organization_id, table_id, row_id, column_key, provider, outcome, reused) values (${org}, ${table}, ${rows[0]}, 'email', 'hunter', 'hit', ${reused})`;
+      }
+      expect(await m.wstore.drizzleGridWorkerStore.recentCalls(org, "hunter", new Date(Date.now() - 60_000))).toHaveLength(1);
+    });
+
+    it("fills a new output column only where the cell still shows the answer's value", async () => {
+      const { org, table, rows } = await fixture(2);
+      for (const row of rows) {
+        await sql`insert into grid_cell_runs (organization_id, table_id, row_id, column_key, provider, outcome, answer) values (${org}, ${table}, ${row}, 'email', 'hunter', 'hit', ${sql.json({ primary: "ada@acme.com", outputs: { title: "CTO" } })})`;
+      }
+      await sql`update grid_rows set cells = cells || ${sql.json({ email: "ada@acme.com" })} where id = ${rows[0]}`;
+      await sql`update grid_rows set cells = cells || ${sql.json({ email: "typed@acme.com" })} where id = ${rows[1]}`;
+      expect(await m.rstore.drizzleGridRunStore.fillOutputFromLedger(org, table, { runnerKey: "email", outputKey: "title", columnKey: "title" })).toBe(1);
+      expect((await rowOf(rows[0])).cells).toMatchObject({ title: "CTO" });
+      expect((await rowOf(rows[1])).cells).not.toHaveProperty("title");
+    });
+  });
+
   describe("cascade caps", () => {
     it("a 1,000-row paste with two auto-run columns queues at most the cap, marks the rest and reports the count", async () => {
       const { org, actor, table, rows } = await fixture(1000);
@@ -163,6 +184,34 @@ describeDb("grid auto-run caps and output sanitizing", () => {
       expect(ok).toBe(true);
       expect(await jobsOf(table)).toEqual({ succeeded: 1 });
       expect((await rowOf(rows[0])).cell_meta.opener).toMatchObject({ status: "skipped: cap" });
+    });
+
+    it("starts no paid column after a finished cell while the table's auto-run is off", async () => {
+      const { org, table, rows } = await fixture(2);
+      await addAiColumn(org, table, "opener", 10);
+      const worker = m.wstore.drizzleGridWorkerStore;
+      const finish = async (rowId: string) => {
+        await m.rstore.drizzleGridRunStore.enqueue(org, table, [{ rowId, columnKey: "about" }], { priority: 0, now: new Date() });
+        const [job] = await worker.claim(new Date(), 60_000, 5, "w1");
+        await worker.succeed(job, { cells: { name: "Grace" }, meta: {} }, [], { centsByColumn: { opener: 1 } });
+      };
+      await sql`update grid_tables set auto_run = false where id = ${table}`;
+      await finish(rows[0]);
+      expect(await jobsOf(table)).toEqual({ succeeded: 1 });
+      await sql`update grid_tables set auto_run = true where id = ${table}`;
+      await finish(rows[1]);
+      expect(await jobsOf(table)).toEqual({ succeeded: 2, queued: 1 });
+    });
+
+    it("remembers what a failed cell spent, so running it again stays under the column's cap", async () => {
+      const { org, table, rows } = await fixture(1);
+      const target = [{ rowId: rows[0], columnKey: "about" }];
+      const worker = m.wstore.drizzleGridWorkerStore;
+      await m.rstore.drizzleGridRunStore.enqueue(org, table, target, { priority: 0, now: new Date() });
+      const [job] = await worker.claim(new Date(), 60_000, 5, "w1");
+      await worker.fail(job, "upstream 503", [], { missed: ["fake-a/find"], spentCents: 4 });
+      const [failed] = await sql`select status, provider_state from grid_jobs where table_id = ${table}`;
+      expect(failed).toMatchObject({ status: "failed", provider_state: { missed: ["fake-a/find"], spentCents: 4 } });
     });
 
     it("lets a person run a skipped cell by hand", async () => {

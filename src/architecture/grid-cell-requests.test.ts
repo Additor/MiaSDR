@@ -21,7 +21,6 @@ const ALLOWED: Record<string, string> = {
   "_components/push-campaign-dialog.tsx gridRequest": "the campaign list, no table",
   "_components/run-controls.tsx gridRequest": "Stop goes out at once; waiting or refusing would keep a paid run going",
   "_components/table-dialogs.tsx gridRequest": "the workbook list for moving a table",
-  "_components/table-workspace.tsx fetch": "export downloads a blob after `grid.settle()`",
   "_components/tables-browser.tsx gridRequest": "folders and workbooks, outside any open table",
   "_components/workbook-view.tsx gridRequest": "workbook and tab requests; a duplicate awaits the open table's `settle` (`onSettle`)",
   "_lib/data/providers.ts gridRequest": "the provider catalog of the organization",
@@ -55,6 +54,6 @@ function requestSenders(): string[] {
 
 describe("grid cell requests", () => {
   it("leave requests about the open table to the grid hook", () => {
-    expect(requestSenders()).toEqual(Object.keys(ALLOWED).sort());
+    expect(requestSenders(), "A request about the open table goes through the grid hook (`useGridTable`), which orders it with the edits in flight. A request about something else goes in ALLOWED with its reason.").toEqual(Object.keys(ALLOWED).sort());
   });
 });

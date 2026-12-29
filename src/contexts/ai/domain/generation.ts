@@ -42,5 +42,5 @@ export interface GenerateResult {
 
 /** Usage as the job records store it: numbers only, absent fields left out. */
 export function usageRecord(usage: AiUsage): Record<string, number> {
-  return Object.fromEntries(Object.entries(usage).filter(([, value]) => typeof value === "number")) as Record<string, number>;
+  return Object.fromEntries(Object.entries(usage).filter(([, value]) => typeof value === "number"));
 }

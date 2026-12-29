@@ -3,6 +3,7 @@ import { GRID_LIMITS } from "@/contexts/grid/application/limits";
 import { gridDeps } from "@/contexts/grid/infrastructure/composition";
 import { ValidationError } from "@/shared/errors";
 import { withActor } from "@/app/_lib/api";
+import { formatCount } from "@/shared/format-number";
 import { idField, idParam, readJsonObject } from "../../../http";
 
 function updateOf(raw: unknown): CellUpdateInput {
@@ -37,7 +38,7 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/grid/table
     const body = await readJsonObject(request, GRID_LIMITS.cellsBodyBytes);
     if (body.updates !== undefined) {
       if (!Array.isArray(body.updates) || body.updates.length === 0 || body.updates.length > GRID_LIMITS.cellUpdates) {
-        throw new ValidationError(`updates must hold between 1 and ${GRID_LIMITS.cellUpdates.toLocaleString("en-US")} cells`);
+        throw new ValidationError(`updates must hold between 1 and ${formatCount(GRID_LIMITS.cellUpdates)} cells`);
       }
       return editCells(gridDeps(), actor, id, body.updates.map(updateOf), { undo: body.undo === true });
     }

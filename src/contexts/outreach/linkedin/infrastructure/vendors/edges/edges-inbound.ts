@@ -4,6 +4,7 @@ import { gatewayErrorFrom } from "./edges-errors";
 import type { EdgesClient } from "./edges-http";
 import { EdgesRequestError } from "./edges-http";
 import { acoaaOf, edgesTime, firstOf, fullName, listOf, memberIdOf, obj, publicProfileUrl, rows, str, type Json } from "./edges-people";
+import { DAY_MS } from "@/shared/utc-day";
 
 /*
  * Edges has no webhook for messages, so an account's inbox and connections are read in steps. Each step is one API call, and
@@ -15,7 +16,7 @@ import { acoaaOf, edgesTime, firstOf, fullName, listOf, memberIdOf, obj, publicP
 
 const SOURCE = "edges-poll";
 /** Connection order inside one day is not known, so a read goes back this far before the last read and tells new ones by id. */
-const NETWORK_LOOKBACK_MS = 2 * 86_400_000;
+const NETWORK_LOOKBACK_MS = 2 * DAY_MS;
 const NETWORK_SEEN_MAX = 500;
 /** Edges' page cursors expire within about a day, so a read stopped this long ago starts over. Nothing is lost: the inbox cursor moves only when a read finishes. */
 const RUN_MAX_AGE_MS = 12 * 3_600_000;
@@ -47,7 +48,7 @@ export interface EdgesCursor {
 }
 
 function cursorOf(value: unknown): EdgesCursor {
-  return obj(value) as EdgesCursor;
+  return obj(value);
 }
 
 interface PolledMessage {

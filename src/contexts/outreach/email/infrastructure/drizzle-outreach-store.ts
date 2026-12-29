@@ -4,7 +4,6 @@ import { db, type DbTx } from "@/platform/db/client";
 import {
   campaignEnrollments,
   campaigns,
-  channelSettings,
   companies,
   entityColumns,
   mailboxes,
@@ -14,15 +13,17 @@ import {
 import type { BlockReason, ClaimOptions, OutreachStore, SendClaim, UncertainSend } from "../application/ports";
 import { mailboxPolicyViolation } from "../application/mailbox-management";
 import { readSendPause } from "../../domain/send-pause";
-import { INTERRUPTED_BEFORE_PROVIDER, mailboxBlock, senderPostalAddress } from "../../domain/send-policy";
+import { INTERRUPTED_BEFORE_PROVIDER, mailboxBlock, senderPostalAddress, dueAfterDays } from "../../domain/send-policy";
 import { SEND_COUNTED, SEND_UNRESOLVED } from "../../domain/send-status";
 import { takeoverCutoff } from "../domain/takeover";
 import { buildVariables } from "../../domain/variables";
 import { startOfLocalDay, type WorkingHours } from "../../domain/working-hours";
 import { isLiveEnrollment, LIVE_ENROLLMENT_STATUSES } from "../../domain/enrollment-status";
 import { endEnrollmentsTx } from "../../infrastructure/enrollment-end";
-import { deferUncertainCheck, giveBackAttempt, ownClaim, readAttempt, reclaimGuard, scheduleRetry, stepTaken, uncertainDue, uncertainOrder } from "../../infrastructure/send-claim-sql";
+import { deferUncertainCheck, failClaim, giveBackAttempt, markClaimUnknown, ownClaim, readAttempt, reclaimGuard, scheduleRetry, stepTaken, uncertainDue, uncertainOrder } from "../../infrastructure/send-claim-sql";
 import { isDoNotContact, isSuppressed } from "@/contexts/people/infrastructure/reachability";
+import { rowsOf } from "@/platform/db/sql-values";
+import { channelValues } from "@/contexts/tenancy/infrastructure/channel-settings";
 
 type Tx = DbTx;
 
@@ -41,14 +42,6 @@ interface CandidateRow {
   current_step: number;
   /** The mailbox this follow-up is pinned to (or last sent from) when it differs from the claiming mailbox, else null. */
   taken_over_from: string | null;
-}
-
-async function channelValues(tx: Tx, organizationId: string, channel: string): Promise<Record<string, unknown> | null> {
-  const [row] = await tx
-    .select({ values: channelSettings.values })
-    .from(channelSettings)
-    .where(and(eq(channelSettings.organizationId, organizationId), eq(channelSettings.channel, channel)));
-  return row?.values ?? null;
 }
 
 function zoneOf(general: Record<string, unknown> | null): string | null {
@@ -86,7 +79,7 @@ export const drizzleOutreachStore: OutreachStore = {
       // An owner or admin paused outreach for this organization: claim nothing, like PAUSE_OUTBOUND for one organization.
       if (readSendPause(general)) return null;
       const zone = zoneOf(general);
-      const workingHours: WorkingHours = (mailbox.workingHours as WorkingHours | null) ?? options.defaultWorkingHours(zone);
+      const workingHours: WorkingHours = (mailbox.workingHours) ?? options.defaultWorkingHours(zone);
 
       const [{ sentToday }] = await tx
         .select({ sentToday: sql<number>`count(*)::int` })
@@ -121,7 +114,7 @@ export const drizzleOutreachStore: OutreachStore = {
       let stepNumber = 0;
       for (let tries = 0; tries < 5 && !claimRow; tries++) {
         const exclude = lost.length ? sql`and e.id not in (${sql.join(lost.map((id) => sql`${id}`), sql`, `)})` : sql``;
-        const candidates = (await tx.execute(sql`
+        const candidates = rowsOf<CandidateRow>(await tx.execute(sql`
           select e.id, e.organization_id, e.campaign_id, e.person_id, e.current_step,
             case when e.status = 'active' and e.mailbox_id is distinct from ${mailbox.id}::uuid then coalesce(
               e.mailbox_id,
@@ -165,7 +158,7 @@ export const drizzleOutreachStore: OutreachStore = {
           order by (e.status = 'active') desc, e.next_send_at asc nulls last, e.current_step desc, e.created_at asc
           limit 1
           for update of e skip locked
-        `)) as unknown as CandidateRow[];
+        `));
         candidate = candidates[0];
         if (!candidate) return null;
 
@@ -180,7 +173,7 @@ export const drizzleOutreachStore: OutreachStore = {
             where ${reclaimGuard}
           returning id, attempt
         `);
-        claimRow = (claimed as unknown as Array<{ id: string; attempt: number }>)[0];
+        claimRow = rowsOf<{ id: string; attempt: number }>(claimed)[0];
         if (!claimRow) lost.push(candidate.id);
       }
       if (!claimRow || !candidate) return null;
@@ -189,7 +182,7 @@ export const drizzleOutreachStore: OutreachStore = {
       await tx
         .update(mailboxes)
         .set({ nextSendAt: new Date(options.now.getTime() + options.pickGapMinutes(emailValues) * 60_000) })
-        .where(eq(mailboxes.id, mailbox.id));
+        .where(and(eq(mailboxes.organizationId, mailbox.organizationId), eq(mailboxes.id, mailbox.id)));
 
       return buildClaim(tx, {
         sendId: claimRow.id,
@@ -207,10 +200,10 @@ export const drizzleOutreachStore: OutreachStore = {
 
   async checkBlockers(claim): Promise<BlockReason | null> {
     // A reply, unsubscribe, bounce or cancel can land between the claim and the send.
-    const [enrollment] = await db.select({ status: campaignEnrollments.status }).from(campaignEnrollments).where(eq(campaignEnrollments.id, claim.enrollmentId));
+    const [enrollment] = await db.select({ status: campaignEnrollments.status }).from(campaignEnrollments).where(and(eq(campaignEnrollments.organizationId, claim.organizationId), eq(campaignEnrollments.id, claim.enrollmentId)));
     if (!enrollment || !isLiveEnrollment(enrollment.status)) return "enrollment_stopped";
 
-    const [campaign] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, claim.campaignId));
+    const [campaign] = await db.select({ status: campaigns.status }).from(campaigns).where(and(eq(campaigns.organizationId, claim.organizationId), eq(campaigns.id, claim.campaignId)));
     if (campaign?.status !== "active") return "campaign_inactive";
 
     if (await isSuppressed(db, claim.organizationId, claim.person.email)) return "suppressed";
@@ -251,13 +244,7 @@ export const drizzleOutreachStore: OutreachStore = {
     });
   },
 
-  async markFailed(claim, error, now, retryAfterMinutes, maxAttempts, fatal) {
-    await db.transaction(async (tx) => {
-      const moved = await tx.update(sends).set({ status: "failed", error }).where(ownClaim(claim)).returning({ id: sends.id });
-      if (moved.length === 0) return;
-      await scheduleRetry(tx, claim.enrollmentId, claim.attempt, now, retryAfterMinutes, maxAttempts, error, fatal);
-    });
-  },
+  markFailed: failClaim,
 
   async releaseForMailbox(claim, error, now) {
     await db.transaction(async (tx) => {
@@ -288,9 +275,7 @@ export const drizzleOutreachStore: OutreachStore = {
       .where(and(eq(mailboxes.id, mailboxId), eq(mailboxes.status, "failed")));
   },
 
-  async markUnknown(claim, error) {
-    await db.update(sends).set({ status: "unknown", error }).where(ownClaim(claim));
-  },
+  markUnknown: markClaimUnknown,
 
   async deferUncertain(sendId, until) {
     await deferUncertainCheck(db, sendId, until);
@@ -360,7 +345,7 @@ async function advanceEnrollment(tx: Tx, enrollmentId: string, stepNumber: numbe
       currentStep: stepNumber,
       lastSentAt: now,
       status: nextWaitDays === null ? "completed" : "active",
-      nextSendAt: nextWaitDays === null ? null : new Date(now.getTime() + nextWaitDays * 24 * 60 * 60_000),
+      nextSendAt: nextWaitDays === null ? null : dueAfterDays(now, nextWaitDays),
       ...(mailboxId ? { mailboxId } : {}),
       updatedAt: now,
     })
@@ -405,7 +390,7 @@ async function buildClaim(
     .innerJoin(people, eq(people.id, campaignEnrollments.personId))
     .innerJoin(campaigns, eq(campaigns.id, campaignEnrollments.campaignId))
     .leftJoin(companies, eq(companies.id, people.companyId))
-    .where(eq(campaignEnrollments.id, input.enrollmentId));
+    .where(and(eq(campaignEnrollments.organizationId, input.organizationId), eq(campaignEnrollments.id, input.enrollmentId)));
 
   const columns = await tx
     .select({ key: entityColumns.key, name: entityColumns.name })
@@ -436,7 +421,7 @@ async function buildClaim(
   const priorRows = await tx
     .select({ subject: sends.subject, rfcMessageId: sends.rfcMessageId, providerThreadId: sends.providerThreadId, mailboxId: sends.mailboxId })
     .from(sends)
-    .where(and(eq(sends.enrollmentId, input.enrollmentId), eq(sends.status, "sent")))
+    .where(and(eq(sends.organizationId, input.organizationId), eq(sends.enrollmentId, input.enrollmentId), eq(sends.status, "sent")))
     .orderBy(asc(sends.stepNumber));
   // Another mailbox cannot continue this mailbox's thread. Keep the subject so a blank-subject follow-up still reads "Re: ...".
   const prior = priorRows.map(({ mailboxId, ...p }) => (mailboxId === input.mailbox.id ? p : { ...p, rfcMessageId: null, providerThreadId: null }));

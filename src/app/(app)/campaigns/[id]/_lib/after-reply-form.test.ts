@@ -3,7 +3,6 @@ import { FIXED_STOP_RULES } from "@/contexts/conversations/after-reply/domain/af
 import {
   blankFollowUp,
   blankReply,
-  delayText,
   delayToMinutes,
   earlierVersionNote,
   FIXED_STOPS_LINE_COVERS,
@@ -33,13 +32,6 @@ describe("delays", () => {
     expect(delayToMinutes(1.9, "days")).toBe(1440);
     expect(delayToMinutes(-4, "days")).toBe(0);
     expect(delayToMinutes(Number.NaN, "days")).toBe(0);
-  });
-  it("writes a delay in words", () => {
-    expect(delayText(0)).toBe("No wait");
-    expect(delayText(1440)).toBe("1 day");
-    expect(delayText(2880)).toBe("2 days");
-    expect(delayText(60)).toBe("1 hour");
-    expect(delayText(45)).toBe("45 minutes");
   });
 });
 
@@ -71,12 +63,12 @@ describe("validateSteps", () => {
   it("needs a goal on every step", () => {
     const issues = validateSteps([{ ...blankReply(), aiInstructions: "Answer." }, blankFollowUp(), ready({ aiInstructions: "  " })]);
     expect(issues).toEqual([
-      { step: 2, message: "Step 2 needs a goal." },
-      { step: 3, message: "Step 3 needs a goal." },
+      { step: 2, field: "goal", message: "Step 2 needs a goal." },
+      { step: 3, field: "goal", message: "Step 3 needs a goal." },
     ]);
   });
   it("needs a wait of at least a minute after step 1 and ignores the reply step's delay", () => {
-    expect(validateSteps([{ ...blankReply(), aiInstructions: "Answer." }, ready({ delayMinutes: 0 })])).toEqual([{ step: 2, message: "Step 2 must wait at least one minute." }]);
+    expect(validateSteps([{ ...blankReply(), aiInstructions: "Answer." }, ready({ delayMinutes: 0 })])).toEqual([{ step: 2, field: "delay", message: "Step 2 must wait at least one minute." }]);
     expect(validateSteps([{ ...blankReply(), aiInstructions: "Answer." }, ready()])).toEqual([]);
   });
   it("caps the list at 30 steps", () => {

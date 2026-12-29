@@ -76,8 +76,10 @@ export interface ReplayReport {
   failed: number;
 }
 
-/** Re-runs failed deliveries and ones whose worker died mid-way. Handling is idempotent. */
-/** `organizationId` limits the run to one tenant's rows (an admin's replay button). The job passes none and serves everyone. */
+/**
+ * Re-runs failed deliveries and ones whose worker died mid-way. Handling is idempotent. `organizationId` limits the run to one
+ * tenant's rows (an admin's replay button). The job passes none and serves everyone.
+ */
 export async function replayLinkedInEvents(deps: LinkedInInboundDeps, limit = 50, organizationId?: string): Promise<ReplayReport> {
   const report: ReplayReport = { stopped: await deps.store.failStoppedAtCap(deps.clock.now(), organizationId), claimed: 0, done: 0, failed: 0 };
   for (const row of await deps.store.claimReplayable(deps.clock.now(), limit, 300, organizationId)) {

@@ -1,22 +1,17 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { campaignEnrollments, campaigns } from "@/platform/db/schema";
 import type { ConversionOutreach, EnrollmentSource } from "../application/conversion";
 import { REMOVABLE_STATUSES } from "../domain/enrollment-status";
+import { chunks } from "@/shared/chunks";
 
 const CHUNK = 1_000;
-
-function chunked<T>(items: readonly T[], size = CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
 
 /** Callee-owned reads of the conversion. `haltEnrollmentsTx` (`./enrollment-end`) ends the enrollments. */
 export async function liveEnrollmentCounts(organizationId: string, personIds: string[]): Promise<Map<string, number>> {
   const ids = [...new Set(personIds)];
   const out = new Map<string, number>(ids.map((id) => [id, 0]));
-  for (const part of chunked(ids)) {
+  for (const part of chunks(ids, CHUNK)) {
     const rows = await db
       .select({ personId: campaignEnrollments.personId })
       .from(campaignEnrollments)
@@ -26,9 +21,9 @@ export async function liveEnrollmentCounts(organizationId: string, personIds: st
   return out;
 }
 
-export async function latestRepliedEnrollment(organizationId: string, personIds: string[], tx?: DbHandle): Promise<Map<string, string>> {
+export async function latestRepliedEnrollment(organizationId: string, personIds: string[], tx?: DbTx): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  for (const part of chunked([...new Set(personIds)])) {
+  for (const part of chunks([...new Set(personIds)], CHUNK)) {
     const rows = await (tx ?? db)
       .selectDistinctOn([campaignEnrollments.personId], { personId: campaignEnrollments.personId, id: campaignEnrollments.id })
       .from(campaignEnrollments)
@@ -41,7 +36,7 @@ export async function latestRepliedEnrollment(organizationId: string, personIds:
 
 export async function enrollmentSources(organizationId: string, enrollmentIds: string[]): Promise<Map<string, EnrollmentSource>> {
   const out = new Map<string, EnrollmentSource>();
-  for (const part of chunked([...new Set(enrollmentIds)])) {
+  for (const part of chunks([...new Set(enrollmentIds)], CHUNK)) {
     const rows = await db
       .select({ enrollmentId: campaignEnrollments.id, campaignId: campaigns.id, name: campaigns.name })
       .from(campaignEnrollments)

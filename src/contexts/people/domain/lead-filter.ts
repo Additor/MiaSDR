@@ -4,7 +4,9 @@
  * bookmarked and an export link reproduces what the screen shows.
  */
 
+import { formatCount } from "@/shared/format-number";
 import { isFitFilter, type FitFilter } from "./lead-fit";
+import { isUuid } from "@/shared/uuid";
 
 export interface LeadFilter {
   /** Free-text search over name, email, title, company, LinkedIn and phone. */
@@ -21,7 +23,7 @@ export interface LeadFilter {
    * inbound message of the person.
    */
   replied?: boolean;
-  /** True: the person has a conversation with a conversation (inbound or outbound). False: it has none. */
+  /** True: the person has a conversation with a message (inbound or outbound). False: it has none. */
   hasConversation?: boolean;
   /** Who the list shows. Absent means `lead` (`DEFAULT_LIFECYCLE`); `all` is the only way to list both. */
   lifecycle?: LifecycleFilter;
@@ -69,7 +71,7 @@ export const MAX_FILTER_IDS = 200;
 export function selectionExport(selected: readonly string[]): { ids: string[]; capped: boolean; label: string } {
   const ids = selected.slice(0, MAX_FILTER_IDS);
   const capped = selected.length > MAX_FILTER_IDS;
-  const label = capped ? `Export first ${MAX_FILTER_IDS} of ${selected.length.toLocaleString("en-US")}` : "Export selected";
+  const label = capped ? `Export first ${MAX_FILTER_IDS} of ${formatCount(selected.length)}` : "Export selected";
   return { ids, capped, label };
 }
 
@@ -85,7 +87,6 @@ export function matchingSelection(selectedCount: number, total: number): { canSe
   return { canSelectAll: selectedCount < reach, capped: total > MAX_MATCHING_IDS && selectedCount >= MAX_MATCHING_IDS, reach };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SOURCE = /^[\w.-]{1,60}(:[\w.-]{1,100})?$/;
 const REPLY_GROUP = /^[a-z_]{1,40}$/;
 
@@ -107,9 +108,9 @@ export function parseLeadFilter(read: Read): LeadFilter {
   const query = read("q")?.trim().slice(0, 100);
   if (query) filter.query = query;
   const campaign = read("campaign");
-  if (campaign === "any" || campaign === "none" || (campaign && UUID.test(campaign))) filter.campaign = campaign.toLowerCase();
+  if (campaign === "any" || campaign === "none" || (campaign && isUuid(campaign))) filter.campaign = campaign.toLowerCase();
   const notIn = read("notCampaign");
-  if (notIn && UUID.test(notIn)) filter.notInCampaign = notIn.toLowerCase();
+  if (notIn && isUuid(notIn)) filter.notInCampaign = notIn.toLowerCase();
   const hasEmail = tristate(read("email"));
   if (hasEmail !== undefined) filter.hasEmail = hasEmail;
   const hasLinkedin = tristate(read("linkedin"));
@@ -140,7 +141,7 @@ export function parseLeadFilter(read: Read): LeadFilter {
   const ids = (read("ids") ?? "")
     .split(",")
     .map((id) => id.trim())
-    .filter((id) => UUID.test(id));
+    .filter((id) => isUuid(id));
   if (ids.length > 0) filter.ids = [...new Set(ids)].slice(0, MAX_FILTER_IDS);
   return filter;
 }

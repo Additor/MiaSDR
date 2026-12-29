@@ -1,4 +1,4 @@
-import { db, type DbTx } from "@/platform/db/client";
+import { db } from "@/platform/db/client";
 import { CONVERSION_LOCK_TIMEOUT, setLockTimeout } from "@/platform/db/person-locks";
 import { lockPersonForConversion, personReplyHandling } from "@/contexts/conversations/infrastructure/person-handling";
 import { stopContactTx } from "@/contexts/conversations/stopping/infrastructure/stop-contact";
@@ -22,11 +22,11 @@ export const conversionDeps: ConvertDeps = {
   lockPerson: lockPersonForConversion,
   lifecycleOf: drizzleLeadLifecycle.lifecycleOf,
   markConverted: drizzleLeadLifecycle.markConverted,
-  stopContact: (tx, { organizationId, personId, now }) => stopContactTx(tx as DbTx, { organizationId, personId }, { kind: "conversion", now }),
+  stopContact: (tx, { organizationId, personId, now }) => stopContactTx(tx, { organizationId, personId }, { kind: "conversion", now }),
   appendEvent: personReplyHandling.appendPersonEvent,
 };
 
-export const convertLead: ConvertLead = (tx, input) => convertToContact(conversionDeps, tx, input);
+const convertLead: ConvertLead = (tx, input) => convertToContact(conversionDeps, tx, input);
 
 /** What `previewConvert` reads. */
 export const convertPreviewDeps = (): PreviewDeps => ({

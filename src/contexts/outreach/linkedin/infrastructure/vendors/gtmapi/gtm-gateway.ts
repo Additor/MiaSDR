@@ -3,7 +3,8 @@ import { linkedinSlug, profileUrlFor } from "../../../domain/linkedin";
 import { isBareProviderId, normalizePublicSlug } from "../../../domain/linkedin-identity";
 import { gatewayErrorFrom, type GtmErrorContext } from "./gtm-errors";
 import { GtmClient, GtmRequestError, type GtmClientOptions } from "./gtm-http";
-import { accountReadiness, itemsOf, memberIdOf, obj, str, type Row } from "./gtm-rows";
+import { accountReadiness, itemsOf, memberIdOf, str, type Row } from "./gtm-rows";
+import { asRecord } from "@/shared/record-of";
 
 const MAX_NOTE = 300;
 const MAX_MESSAGE = 8000;
@@ -73,7 +74,7 @@ export class GtmGateway implements LinkedInGateway {
           this.listed.set(ref, item);
           accounts.push({ ref, linkedinId: member, name: str(item.full_name), username: slugOf(item.nickname), status: readiness });
         }
-        cursor = str(obj(answer.pagination).next_cursor);
+        cursor = str(asRecord(answer.pagination).next_cursor);
       } while (cursor);
       return accounts;
     });
@@ -96,7 +97,7 @@ export class GtmGateway implements LinkedInGateway {
       // A lead with no stored slug arrives here as its profile URL.
       const target = isBareProviderId(input.identifier) || input.linkedinApi ? { profile_id: input.identifier } : { public_identifier: linkedinSlug(input.identifier) ?? input.identifier };
       const answer = await this.client.read("/api/linkedin-enrichment/person-lite-profile", { ...target, linkedin_account_sid: input.account });
-      const profile = obj(obj(answer.result).profile);
+      const profile = asRecord(asRecord(answer.result).profile);
       const member = memberIdOf(profile.ln_id);
       if (!member) throw new LinkedInGatewayError("gtm-api gave no LinkedIn member id for this person.", "definite", "not_found");
       return { member, publicSlug: slugOf(profile.nickname), ...splitName(str(profile.full_name)), headline: null, location: null, pictureUrl: null, networkDistance: distanceOf(profile.network_distance), isPremium: false };
@@ -113,7 +114,7 @@ export class GtmGateway implements LinkedInGateway {
         ...(input.note?.trim() ? { note: input.note } : {}),
       });
       if (answer.success !== true) throw new LinkedInGatewayError("gtm-api answered the invitation without saying it went out.", "unknown", "unavailable");
-      return { invitationId: str(obj(answer.item).invitation_id) };
+      return { invitationId: str(asRecord(answer.item).invitation_id) };
     }, INVITATION);
   }
 
@@ -126,7 +127,7 @@ export class GtmGateway implements LinkedInGateway {
       if (!isPlaceRequired(error) || !place) throw error;
       answer = await this.client.write(path, { ...key, ...place });
     }
-    return { outcome: str(obj(answer.result).outcome) ?? "", item: obj(answer.item) };
+    return { outcome: str(asRecord(answer.result).outcome) ?? "", item: asRecord(answer.item) };
   }
 
   invitationStatus(input: { account: string; member: string; since: Date; sendKey: string }): Promise<"pending" | "accepted" | "none"> {
@@ -151,7 +152,7 @@ export class GtmGateway implements LinkedInGateway {
         ...(input.unlessRepliedAfter ? { stop_if_replied_after: input.unlessRepliedAfter.toISOString() } : {}),
       });
       if (answer.success !== true) throw new LinkedInGatewayError("gtm-api answered the message without saying it went out.", "unknown", "unavailable");
-      return { chat: null, messageId: str(obj(answer.item).sid) };
+      return { chat: null, messageId: str(asRecord(answer.item).sid) };
     }, MESSAGE);
   }
 
@@ -173,13 +174,13 @@ export class GtmGateway implements LinkedInGateway {
       if (!path) throw new LinkedInGatewayError("gtm-api searches a LinkedIn or Sales Navigator people search URL.", "definite", "invalid_recipient");
       const page = input.cursor ? Number(input.cursor) : 1;
       const answer = await this.client.read(`/api/linkedin-scraping/${path}`, { linkedin_account_sid: input.account, url, page });
-      const result = obj(answer.result);
+      const result = asRecord(answer.result);
       // LinkedIn's monthly search limit may have cut this page, so the search must not read as finished.
       if (result.commercial_use_limit_hit === true) throw new LinkedInGatewayError("LinkedIn's monthly search limit stopped this search. Try Sales Navigator, or again next month.", "definite", "rejected");
       if (!Array.isArray(result.rows)) throw new LinkedInGatewayError("gtm-api answered the search without rows.", "unknown", "unavailable");
-      const paging = obj(result.paging);
+      const paging = asRecord(result.paging);
       return {
-        items: (result.rows as unknown[]).map((row) => searchItemFrom(obj(row))).filter((item) => item !== null),
+        items: (result.rows as unknown[]).map((row) => searchItemFrom(asRecord(row))).filter((item) => item !== null),
         nextCursor: paging.has_more === true ? String(page + 1) : null,
         totalEstimate: typeof paging.total === "number" ? paging.total : null,
       };

@@ -1,10 +1,11 @@
 import { ValidationError } from "@/shared/errors";
 import { isCalendarDay, shiftDay, startOfDayInZone } from "@/shared/time-zone";
 import type { SystemRole } from "../../domain/reply-type";
+import { isUuid } from "@/shared/uuid";
 
 /**
- * The Actions queue lists conversations, not source rows. A conversation is in the queue when it is `action_required`
- * or `error`, or `waiting` with `next_action_at` due. Each one sits in exactly one group, picked in this
+ * The Actions queue lists conversations, not source rows. A conversation is in the queue when it is `action_required`,
+ * or `waiting` with `next_action_at` due, or when a stop request or an agent's unconfirmed send in it waits on a person. Each one sits in exactly one group, picked in this
  * order: problem, reply, ai_pick, follow_up, next_step. The page lists the groups in `QUEUE_GROUPS` order, problems
  * first: a draft that failed or a send that may not have gone out outranks the rest, whatever its age.
  */
@@ -16,9 +17,9 @@ export const isQueueGroup = (value: string): value is QueueGroup => (QUEUE_GROUP
 export const QUEUE_GROUP_LABELS: Record<QueueGroup, { title: string; description: string }> = {
   reply: { title: "Replies to approve", description: "Drafts waiting for your review before anyone sends them." },
   follow_up: { title: "Follow-ups due", description: "Leads you waited on who are due another touch." },
-  ai_pick: { title: "AI picks", description: "Reply types the AI picked that wait for you: a held pick to accept, an applied pick to check, or a possible stop request to review." },
+  ai_pick: { title: "AI picks", description: "A reply type the AI held for you to accept, or a possible stop request to review." },
   next_step: { title: "Needs a next step", description: "No draft or AI pick waits on this reply. Write a reply, change the type or add a task." },
-  problem: { title: "Problems", description: "A draft or AI job failed, a send is unconfirmed, or reply handling hit an error." },
+  problem: { title: "Problems", description: "A draft or AI job failed, or a send is unconfirmed." },
 };
 
 /**
@@ -209,7 +210,6 @@ export interface QueueCursor {
   conversationId: string;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SORT_KEY = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?([+-]\d{2}(:?\d{2})?)?$/;
 
 const CURSOR_ORDER = "w";
@@ -226,7 +226,7 @@ export function decodeQueueCursor(value: string): QueueCursor {
       typeof parsed[1] === "string" &&
       typeof parsed[2] === "string" &&
       SORT_KEY.test(parsed[1]) &&
-      UUID.test(parsed[2])
+      isUuid(parsed[2])
     ) {
       return { sortKey: parsed[1], conversationId: parsed[2] };
     }
@@ -294,7 +294,7 @@ export function parseQueueFilter(raw: Record<string, unknown>, timeZone = "UTC")
   for (const [key, label] of [["replyTypeId", "Reply type"], ["campaignId", "Campaign"]] as const) {
     const id = text(raw[key]);
     if (id) {
-      if (!UUID.test(id)) throw new ValidationError(`${label} is not a valid id.`);
+      if (!isUuid(id)) throw new ValidationError(`${label} is not a valid id.`);
       filter[key] = id;
     }
   }

@@ -24,15 +24,6 @@ function hostAllowed(hostname: string, host: string, entries: string[]): boolean
 }
 
 /**
- * Accepts `https://api1.unipile.com:13111/` or `api1.unipile.com:13111` and returns the bare host with its port, or null.
- * The key is sent to this host, so it must be a Unipile host (or one the operator listed). IP literals, userinfo,
- * paths, non-https schemes and ports outside 1..65535 are refused.
- */
-export function normalizeDsn(input: string, policy: DsnPolicy = STRICT_DSN_POLICY): string | null {
-  return parseDsn(input, policy)?.host ?? null;
-}
-
-/**
  * What the gateway needs from stored credentials, or null when the policy does not allow the DSN. A stored DSN is checked
  * again before every use, so a row saved under an older, looser rule cannot reach the network.
  */
@@ -41,7 +32,11 @@ export function storedConnection(credentials: Record<string, string>, policy?: D
   return parsed ? { dsn: parsed.host, scheme: parsed.scheme, apiKey: credentials.apiKey ?? "" } : null;
 }
 
-/** The single parse of a DSN: the normalized host and the scheme the gateway must use. The gateway never re-derives either. */
+/**
+ * Accepts `https://api1.unipile.com:13111/` or `api1.unipile.com:13111` and returns the bare host with its port, or null.
+ * The key is sent to this host, so it must be a Unipile host (or one the operator listed). IP literals, userinfo,
+ * paths, non-https schemes and ports outside 1..65535 are refused.
+ */
 export function parseDsn(input: string, policy: DsnPolicy = STRICT_DSN_POLICY): { host: string; scheme: DsnScheme } | null {
   const trimmed = input.trim();
   if (trimmed === "" || trimmed.length > 255) return null;

@@ -51,7 +51,8 @@ describeDb("conversation invariants", () => {
   });
 
   it("accepts the same reply type on a conversation in its own pipeline", async () => {
-    await sql`update conversations set reply_type_id = ${sub}, group_key = 'interested', reply_type_source = 'ai' where id = ${conversationId}`;
+    const stored = await sql`update conversations set reply_type_id = ${sub}, group_key = 'interested', reply_type_source = 'ai' where id = ${conversationId} returning reply_type_id`;
+    expect(stored).toEqual([{ reply_type_id: sub }]);
   });
 
   it("requires group and source to be set together", async () => {

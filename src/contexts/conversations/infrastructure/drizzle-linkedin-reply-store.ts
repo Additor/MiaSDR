@@ -12,7 +12,7 @@ import { countMessagesToday, disconnectLinkedInAccount, pauseLinkedInAccount } f
 import { isUuid } from "@/shared/uuid";
 import { lockAgentSend } from "@/contexts/agent-access/infrastructure/mcp-policy-reader";
 import { attemptOrigin, checkAgentReply } from "./agent-reply-gate";
-import { attemptOfAnotherDraft, failAttempt, listUnsettledAttempts, markAttemptUncertain, noteAttemptChecked, settleAttemptSentTx, toAttempt, type LinkedInSnapshot } from "./reply-attempt-ledger";
+import { attemptOfAnotherDraft, failAttempt, listUnsettledAttempts, markAttemptUncertain, noteAttemptChecked, settleSent, toAttempt, type LinkedInSnapshot } from "./reply-attempt-ledger";
 import { checkAccountReady, checkDraftCurrent, checkNoneInFlight, checkConversationOpen, checkReplyText, checkThreadWritable, REPLY_REFUSALS, replyRefusal, staleDraftRefusal } from "../domain/reply-send";
 
 type Tx = DbTx;
@@ -42,7 +42,7 @@ async function draftWrittenMoment(tx: Tx, draft: typeof drafts.$inferSelect): Pr
   const [first] = await tx
     .select({ request: sendAttempts.request })
     .from(sendAttempts)
-    .where(and(eq(sendAttempts.draftId, draft.id), sql`(${sendAttempts.request}->>'revision')::int = ${draft.revision}`))
+    .where(and(eq(sendAttempts.organizationId, draft.organizationId), eq(sendAttempts.draftId, draft.id), sql`(${sendAttempts.request}->>'revision')::int = ${draft.revision}`))
     .orderBy(asc(sendAttempts.createdAt))
     .limit(1);
   return (first?.request as LinkedInSnapshot | undefined)?.draftWrittenAt ?? draft.updatedAt.toISOString();
@@ -210,7 +210,7 @@ export const drizzleLinkedInReplyStore: LinkedInReplyStore = {
         .insert(sendAttempts)
         .values({ organizationId: input.organizationId, draftId, idempotencyKey: input.idempotencyKey, status: "sending", actorUserId: input.actorUserId, ...attemptOrigin(input.via), provider: "linkedin", accountRef: account.id, request: snapshot })
         .returning();
-      await tx.update(drafts).set({ status: "sending", error: null }).where(and(eq(drafts.id, draftId), draftCanBecome("sending")));
+      await tx.update(drafts).set({ status: "sending", error: null }).where(and(eq(drafts.organizationId, input.organizationId), eq(drafts.id, draftId), draftCanBecome("sending")));
       return { kind: "started" as const, attempt };
     }).catch((error: unknown) => {
       // A writer that skipped the conversation lock put another draft of the chat in flight first.
@@ -224,16 +224,14 @@ export const drizzleLinkedInReplyStore: LinkedInReplyStore = {
 
   async checkBlockers(send, now) {
     if (await isDoNotContact(db, send.organizationId, send.personId)) return { reason: "do_not_contact", message: "This person is marked do not contact. The reply was not sent." };
-    const [account] = await db.select().from(linkedinAccounts).where(eq(linkedinAccounts.id, send.accountId));
+    const [account] = await db.select().from(linkedinAccounts).where(and(eq(linkedinAccounts.organizationId, send.organizationId), eq(linkedinAccounts.id, send.accountId)));
     // Pause and connection state only: the cap and the gap were applied by the claim.
     const block = account ? replyBlock(now, { status: account.status, limitReachedUntil: account.limitReachedUntil, dailyMessageLimit: Number.MAX_SAFE_INTEGER }, { usedToday: 0, lastAttemptAt: null, gapSeconds: 0 }) : { reason: "not_connected" as const, message: "This LinkedIn account no longer exists." };
     if (block && (block.reason === "not_connected" || block.reason === "paused")) return { reason: block.reason, message: `${block.message} The reply was not sent.` };
     return null;
   },
 
-  async markSent(send, sent, now, note) {
-    await db.transaction((tx) => settleAttemptSentTx(tx, send.attempt.id, sent, now, note));
-  },
+  markSent: settleSent,
 
   async markFailed(send, error) {
     await failAttempt({ id: send.attempt.id, draftId: send.draftId }, error, "awaiting_review");
@@ -244,7 +242,7 @@ export const drizzleLinkedInReplyStore: LinkedInReplyStore = {
   },
 
   async markSubmitted(send, operation) {
-    await db.update(sendAttempts).set({ providerOperationId: operation, providerOperationAccount: send.providerAccountId }).where(and(eq(sendAttempts.id, send.attempt.id), eq(sendAttempts.status, "sending")));
+    await db.update(sendAttempts).set({ providerOperationId: operation, providerOperationAccount: send.providerAccountId }).where(and(eq(sendAttempts.organizationId, send.organizationId), eq(sendAttempts.id, send.attempt.id), eq(sendAttempts.status, "sending")));
   },
 
   async listSubmitted(limit) {
@@ -261,7 +259,7 @@ export const drizzleLinkedInReplyStore: LinkedInReplyStore = {
   },
 
   async noteRead(send, now) {
-    await db.update(sendAttempts).set({ updatedAt: now }).where(and(eq(sendAttempts.id, send.attempt.id), eq(sendAttempts.status, "sending")));
+    await db.update(sendAttempts).set({ updatedAt: now }).where(and(eq(sendAttempts.organizationId, send.organizationId), eq(sendAttempts.id, send.attempt.id), eq(sendAttempts.status, "sending")));
   },
 
   async noteChecked(send, now) {
@@ -316,12 +314,12 @@ export const drizzleLinkedInReplyStore: LinkedInReplyStore = {
     const [newest] = await db
       .select()
       .from(drafts)
-      .where(and(eq(drafts.threadId, threadId), eq(drafts.channel, "linkedin"), sql`${drafts.status} <> 'discarded'`))
+      .where(and(eq(drafts.organizationId, organizationId), eq(drafts.threadId, threadId), eq(drafts.channel, "linkedin"), sql`${drafts.status} <> 'discarded'`))
       .orderBy(desc(drafts.createdAt))
       .limit(1);
     const draft = newest && ["awaiting_review", "sending", "delivery_uncertain", "stale"].includes(newest.status) ? newest : null;
     // The agent's token, named as the email panel names it, until a person edits the text.
-    const [running] = draft?.status === "sending" ? await db.select({ id: sendAttempts.id }).from(sendAttempts).where(and(eq(sendAttempts.draftId, draft.id), eq(sendAttempts.status, "sending"), isNotNull(sendAttempts.providerOperationId))).limit(1) : [];
+    const [running] = draft?.status === "sending" ? await db.select({ id: sendAttempts.id }).from(sendAttempts).where(and(eq(sendAttempts.organizationId, organizationId), eq(sendAttempts.draftId, draft.id), eq(sendAttempts.status, "sending"), isNotNull(sendAttempts.providerOperationId))).limit(1) : [];
     const [token] = draft?.writtenViaTokenId
       ? await db.select({ name: mcpTokens.name }).from(mcpTokens).where(and(eq(mcpTokens.id, draft.writtenViaTokenId), eq(mcpTokens.organizationId, organizationId)))
       : [];

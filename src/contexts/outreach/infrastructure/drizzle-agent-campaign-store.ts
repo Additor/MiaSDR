@@ -1,14 +1,15 @@
 import { and, count, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { campaignEnrollments, campaignSenders, campaigns, channelSettings, linkedinAccounts, mailboxes } from "@/platform/db/schema";
 import { readAgentSendGate } from "@/contexts/agent-access/infrastructure/mcp-policy-reader";
 import { isOutboundPaused } from "@/shared/outbound-pause";
 import type { AgentCampaignStore, AgentCampaignRow, AgentSender } from "../application/agent-campaigns";
 import { readSendPause } from "../domain/send-pause";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 const ROW = { id: campaigns.id, name: campaigns.name, channel: campaigns.channel, status: campaigns.status, steps: campaigns.steps, archivedAt: campaigns.archivedAt, personPaused: campaigns.personPaused, bouncePause: campaigns.bouncePause };
 
-async function lockCampaign(tx: DbHandle, organizationId: string, campaignId: string, mode: "update" | "share"): Promise<AgentCampaignRow | null> {
+async function lockCampaign(tx: DbTx, organizationId: string, campaignId: string, mode: "update" | "share"): Promise<AgentCampaignRow | null> {
   const [row] = await tx
     .select(ROW)
     .from(campaigns)
@@ -48,7 +49,7 @@ export const drizzleAgentCampaignStore: AgentCampaignStore = {
   },
 
   async lockAgentEnroll(tx, organizationId) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-enroll:${organizationId}`}, 0))`);
+    await advisoryLockTx(tx, lockKeys.agentEnroll(organizationId));
   },
 
   async senders(tx, organizationId, campaign) {
@@ -57,7 +58,7 @@ export const drizzleAgentCampaignStore: AgentCampaignStore = {
         .select({ id: mailboxes.id, status: mailboxes.status, name: mailboxes.emailAddress })
         .from(campaignSenders)
         .innerJoin(mailboxes, eq(mailboxes.id, campaignSenders.mailboxId))
-        .where(eq(campaignSenders.campaignId, campaign.id));
+        .where(and(eq(campaignSenders.organizationId, organizationId), eq(campaignSenders.campaignId, campaign.id)));
       const rows = assigned.length > 0 ? assigned : await tx.select({ id: mailboxes.id, status: mailboxes.status, name: mailboxes.emailAddress }).from(mailboxes).where(eq(mailboxes.organizationId, organizationId));
       return { assigned: assigned.length > 0, senders: rows.map((r): AgentSender => ({ ...r, dailyLimit: null, limitReachedUntil: null })) };
     }
@@ -68,7 +69,7 @@ export const drizzleAgentCampaignStore: AgentCampaignStore = {
       dailyLimit: linkedinAccounts.dailyInviteLimit,
       limitReachedUntil: linkedinAccounts.limitReachedUntil,
     };
-    const assigned = await tx.select(columns).from(campaignSenders).innerJoin(linkedinAccounts, eq(linkedinAccounts.id, campaignSenders.linkedinAccountId)).where(eq(campaignSenders.campaignId, campaign.id));
+    const assigned = await tx.select(columns).from(campaignSenders).innerJoin(linkedinAccounts, eq(linkedinAccounts.id, campaignSenders.linkedinAccountId)).where(and(eq(campaignSenders.organizationId, organizationId), eq(campaignSenders.campaignId, campaign.id)));
     const rows = assigned.length > 0 ? assigned : await tx.select(columns).from(linkedinAccounts).where(eq(linkedinAccounts.organizationId, organizationId));
     return { assigned: assigned.length > 0, senders: rows };
   },

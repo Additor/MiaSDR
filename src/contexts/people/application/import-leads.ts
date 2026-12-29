@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { ValidationError, type Actor } from "@/shared/errors";
 import { buildImportSummary, RESULT_EXAMPLES, type ImportSummary } from "../domain/import-summary";
@@ -64,7 +64,7 @@ export interface LeadStore {
     /** `keyMap` maps the key a label derives to the key of the column that holds it (an existing column can have another key). */
     plan: ImportPlanner;
     /** An open transaction of the caller. The import joins it instead of committing on its own. */
-    tx?: DbHandle;
+    tx?: DbTx;
   }): Promise<{ runId: string; stats: ImportStats; plan: ImportPlan }>;
   /**
    * Runs the same lookups and the same `plan` as `applyImport`, takes the same lock, and writes nothing:
@@ -103,7 +103,7 @@ export interface ImportCommand {
   /** The importer's role. An owner or admin restores an archived column a header matches; anyone else, or a system import with no role, is refused with a message. */
   role?: Actor["role"];
   /** An open transaction of the caller, so the import commits or rolls back with the caller's other writes. */
-  tx?: DbHandle;
+  tx?: DbTx;
 }
 
 type Prepared = {

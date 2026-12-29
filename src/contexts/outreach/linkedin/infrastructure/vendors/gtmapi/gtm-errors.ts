@@ -1,3 +1,4 @@
+import { DAY_MS } from "@/shared/utc-day";
 import { LinkedInGatewayError, type GatewayErrorCode } from "../../../application/linkedin-ports";
 import { GtmRequestError } from "./gtm-http";
 
@@ -24,7 +25,7 @@ const NO_ACCESS = new Set(["sales_nav_required", "recruiter_reauth_required"]);
 const NO_SUCH_PERSON = new Set(["target_unresolvable", "target_unavailable", "target_blocked"]);
 
 const MIN_RETRY_MS = 60_000;
-const MAX_RETRY_MS = 48 * 3_600_000;
+const MAX_RETRY_MS = 2 * DAY_MS;
 const HOLD_MS = 5 * 60_000;
 const BUDGET_HOLD_MS = 60 * 60_000;
 

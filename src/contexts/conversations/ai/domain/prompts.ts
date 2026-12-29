@@ -2,6 +2,7 @@ import { fence, UNTRUSTED_DATA_RULES } from "@/contexts/ai/domain/prompt-fence";
 import type { ClassifyInput, DraftInput, ThreadEntry } from "./ai-contract";
 import { MAX_LINKEDIN_REPLY } from "../../domain/linkedin-reply";
 import { CATCH_ALL_TYPE_KEY } from "../../domain/reply-handling";
+import { truncated } from "@/shared/text";
 
 /**
  * Prompt text for reply classification and drafts. Anything a stranger wrote (email bodies, names, titles) or an operator
@@ -12,15 +13,13 @@ import { CATCH_ALL_TYPE_KEY } from "../../domain/reply-handling";
 const MAX_MESSAGE_CHARS = 6000;
 const MAX_THREAD_ENTRIES = 12;
 
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n[truncated]` : text);
-
 function renderThread(thread: ThreadEntry[], nonce: string, withSubject = true): string {
   return thread
     .slice(-MAX_THREAD_ENTRIES)
     .map((entry, index) =>
       fence(
         "message",
-        `direction: ${entry.direction}\nat: ${entry.at.toISOString()}\n${withSubject ? `subject: ${entry.subject ?? ""}\n` : ""}\n${clip(entry.text, MAX_MESSAGE_CHARS)}`,
+        `direction: ${entry.direction}\nat: ${entry.at.toISOString()}\n${withSubject ? `subject: ${entry.subject ?? ""}\n` : ""}\n${truncated(entry.text, MAX_MESSAGE_CHARS)}`,
         `${nonce}_${index}`,
       ),
     )

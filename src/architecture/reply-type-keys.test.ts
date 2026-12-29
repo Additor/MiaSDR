@@ -146,7 +146,7 @@ describe("reply type behavior reads rules and roles, not keys", () => {
 
   it("allows nothing it no longer needs", () => {
     const seen = new Set(findings.filter((f) => f.rule === "do_not_contact").map((f) => f.file));
-    expect(Object.keys(ALLOWED_DNC).filter((file) => !seen.has(file))).toEqual([]);
+    expect(Object.keys(ALLOWED_DNC).filter((file) => !seen.has(file)), "The literal is gone. Remove the file from ALLOWED_DNC.").toEqual([]);
   });
 
   it("catches each rule on a sample", () => {

@@ -1,5 +1,6 @@
 // Pure rules of the "Search capacity today" display: how much of its daily search allowance an account has left, and when it returns. No I/O.
 import { searchDay, searchQuotaLeft } from "./linkedin-search";
+import { countOf } from "@/shared/format-number";
 
 export type CapacityTier = "green" | "yellow" | "red";
 
@@ -78,7 +79,7 @@ export function searchableLeft(accounts: ReadonlyArray<{ left: number; restricte
 export function capacityNote(input: { tier: CapacityTier; left: number; restricted: boolean; resetsAt: string | null }): string | null {
   if (input.tier !== "red" || input.restricted || input.resetsAt === null) return null;
   if (input.left === 0) return `Resets at ${input.resetsAt}. New searches wait until then.`;
-  return `Resets at ${input.resetsAt}. After ${input.left.toLocaleString("en-US")} more ${input.left === 1 ? "person" : "people"}, new searches wait until then.`;
+  return `Resets at ${input.resetsAt}. After ${countOf(input.left, "more person", "more people")}, new searches wait until then.`;
 }
 
 export interface RunNowInput {
@@ -94,11 +95,11 @@ export interface RunNowInput {
 /** Title and body of the Run now confirmation: what it may spend and what it leaves alone. */
 export function runNowConfirmation(input: RunNowInput): { title: string; description: string } {
   const { due, left, accounts, resetsAt } = input;
-  const searches = `${due.toLocaleString("en-US")} ${due === 1 ? "search" : "searches"}`;
+  const searches = countOf(due, "search", "searches");
   const untouched = "Running, finished and failed searches, and people already in Leads, stay as they are.";
   const spend =
     left > 0
-      ? `They can read up to ${left.toLocaleString("en-US")} more ${left === 1 ? "person" : "people"} today across ${accounts.toLocaleString("en-US")} ${accounts === 1 ? "account" : "accounts"}. The rest wait until the count resets at ${resetsAt}.`
+      ? `They can read up to ${countOf(left, "more person", "more people")} today across ${countOf(accounts, "account")}. The rest wait until the count resets at ${resetsAt}.`
       : `No account has search capacity left today, so they start when it returns at ${resetsAt}.`;
   return { title: `Run ${searches} now?`, description: `Queued and paused searches skip their wait. ${spend} ${untouched}` };
 }

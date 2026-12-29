@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 
 /**
- * Tenant-scope audit of the public schema (DB-012, PLAT-018). `auditSchema` returns one message per problem, so the
+ * Tenant-scope audit of the public schema. `auditSchema` returns one message per problem, so the
  * integration test can assert an empty list and also feed it a scratch table that breaks a rule.
  *
  * A table is scoped when it has `organization_id uuid not null`, a foreign key to `organizations (id)` and an index that

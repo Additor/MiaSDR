@@ -1,5 +1,6 @@
 import type { BrainKind } from "@/contexts/brain/domain/brain-kinds";
 import { normalizeTags } from "@/contexts/brain/domain/brain-tags";
+import { truncated } from "@/shared/text";
 
 /**
  * The Brain kinds a reply prompt may read. An ICP or a qualification is internal, and a competitor's weaknesses or a quote need
@@ -41,8 +42,6 @@ export interface PickedKnowledge {
   content: string;
 }
 
-const cut = (content: string, room: number) => (content.length > room ? `${content.slice(0, room)}\n[truncated]` : content);
-
 /**
  * Picks the documents for one prompt. Always-included documents go first, each capped, together capped, in title
  * order. The rest rank by how many step tags they share (more first, then title) and fill what is left. The result
@@ -69,7 +68,7 @@ export function selectKnowledge(candidates: readonly KnowledgeCandidate[], optio
   for (const doc of always) {
     const room = Math.min(alwaysTotal - alwaysUsed, budget - used, ALWAYS_DOCUMENT_CHARS);
     if (room < MIN_ROOM_CHARS) break;
-    const content = cut(doc.content, room);
+    const content = truncated(doc.content, room);
     picked.push({ documentVersionId: doc.documentVersionId, title: doc.title, content });
     used += content.length;
     alwaysUsed += content.length;
@@ -77,7 +76,7 @@ export function selectKnowledge(candidates: readonly KnowledgeCandidate[], optio
   for (const doc of others) {
     const room = budget - used;
     if (room < MIN_ROOM_CHARS) break;
-    const content = cut(doc.content, room);
+    const content = truncated(doc.content, room);
     picked.push({ documentVersionId: doc.documentVersionId, title: doc.title, content });
     used += content.length;
   }

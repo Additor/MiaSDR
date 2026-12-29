@@ -141,6 +141,28 @@ describeDb("inbound mail sync", () => {
     expect((await enrollment(f.enrollmentIds[1])).status).toBe("replied");
   });
 
+  it("does not match a thread id of another mailbox, or a send id of another organization", async () => {
+    const f = await sentFixture();
+    const other = await sentFixture();
+    const mine = await sendRow(f.enrollmentIds[0]);
+    // Each provider numbers its own threads, so two mailboxes can hold the same id.
+    const [{ id: secondMailbox }] = await sql`
+      insert into mailboxes (organization_id, email_address, display_name, status, working_hours)
+      values (${f.org}, ${`second-${f.address}`}, 'Second', 'connected', ${sql.json({ timeZone: "UTC", days: ALL_DAY })}) returning id`;
+    const second = new FakeMailboxProvider();
+    await sync.syncMailboxInbox(inbox(second), secondMailbox);
+    second.deliverInbound(`second-${f.address}`, { from: { email: "stranger@elsewhere.test", name: null }, providerThreadId: mine.thread_id });
+    expect(await sync.syncMailboxInbox(inbox(second), secondMailbox)).toMatchObject({ counts: { unmatched_message: 1 } });
+
+    other.provider.deliverInbound(other.address, { from: { email: "stranger@elsewhere.test", name: null }, sendId: mine.id, inReplyTo: f.provider.delivered[0].rfcMessageId });
+    expect(await sync.syncMailboxInbox(inbox(other.provider), other.mailbox)).toMatchObject({ counts: { unmatched_message: 1 } });
+
+    expect(await inboxMessages(f.org)).toHaveLength(1);
+    expect(await inboxMessages(other.org)).toHaveLength(1);
+    expect((await enrollment(f.enrollmentIds[0])).status).toBe("active");
+    expect((await enrollment(other.enrollmentIds[0])).status).toBe("active");
+  });
+
   it("matches through the References header without angle brackets", async () => {
     const f = await sentFixture();
     const id = f.provider.delivered[0].rfcMessageId.replace(/^<|>$/g, "");
@@ -234,6 +256,30 @@ describeDb("inbound mail sync", () => {
     expect(await enrollment(f.enrollmentIds[0])).toMatchObject({ status: "bounced", next_send_at: null });
   });
 
+  it("takes a bounce up to 90 days after the send, and no later", async () => {
+    for (const [days, listed] of [[89, 1], [91, 0]] as const) {
+      const f = await sentFixture();
+      current = new Date(start.getTime() + days * 86_400_000);
+      f.provider.deliverInbound(f.address, {
+        headers: authHeaders,
+        from: { email: "mailer-daemon@googlemail.com", name: null },
+        subject: "Delivery Status Notification (Failure)",
+        bodyText: `Your message wasn't delivered to ${f.emails[0]} because the address couldn't be found.`,
+      });
+      await sync.syncMailboxInbox(inbox(f.provider), f.mailbox);
+      expect(await suppressed(f.org, f.emails[0]), `${days} days`).toHaveLength(listed);
+    }
+  });
+
+  it("a sync that another one overtook does not move the cursor back", async () => {
+    const f = await fixture();
+    await inboundStore.completeSync(f.mailbox, null, "10", current, null);
+    await inboundStore.completeSync(f.mailbox, "10", "20", current, null);
+    await inboundStore.completeSync(f.mailbox, "10", "15", current, null);
+    await inboundStore.completeSync(f.mailbox, null, "5", current, null);
+    expect((await mailboxRow(f.mailbox)).gmail_history_cursor).toBe("20");
+  });
+
   it("does not suppress a spoofed bounce for an address we never contacted", async () => {
     const f = await sentFixture();
     f.provider.deliverInbound(f.address, {
@@ -304,12 +350,15 @@ describeDb("inbound mail sync", () => {
       insert into mailboxes (organization_id, email_address, display_name, status)
       values (${f.org}, ${"other-" + f.address}, 'Other', 'connected') returning id`;
     const otherAddress = (await mailboxRow(other)).email_address;
+    // The first sync only takes the cursor, and the bounce mail is real: the mailbox it arrived in is all that keeps the address off the list.
+    await sync.syncMailboxInbox(inbox(f.provider), other);
     f.provider.deliverInbound(otherAddress, {
+      headers: authHeaders,
       from: { email: "mailer-daemon@googlemail.com", name: null },
       subject: "Delivery Status Notification (Failure)",
       bodyText: `Your message wasn't delivered to ${f.emails[0]} because the address couldn't be found.`,
     });
-    await sync.syncMailboxInbox(inbox(f.provider), other);
+    expect(await sync.syncMailboxInbox(inbox(f.provider), other)).toMatchObject({ kind: "synced", counts: { unverified_bounce: 1 } });
     expect(await suppressed(f.org, f.emails[0])).toHaveLength(0);
   });
 

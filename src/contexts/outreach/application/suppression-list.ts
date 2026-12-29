@@ -3,6 +3,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Act
 import type { SuppressionStore } from "../email/application/unsubscribe";
 
 import type { SuppressionReason } from "@/contexts/people/domain/reachability";
+import { isUuid } from "@/shared/uuid";
 export type { SuppressionReason };
 
 export interface SuppressionRow {
@@ -15,7 +16,6 @@ export interface SuppressionRow {
   createdAt: Date;
 }
 
-/** Port. Reads and trims the organization's suppression list. Adding goes through `SuppressionStore.suppressEmail`. */
 export interface SuppressionAudit {
   organizationId: string;
   actorUserId: string;
@@ -24,9 +24,11 @@ export interface SuppressionAudit {
   meta: Record<string, unknown>;
 }
 
+/** Port. Reads and trims the organization's suppression list. Adding goes through `SuppressionStore.suppressEmail`. */
 export interface SuppressionListStore {
   list(organizationId: string, query: { q: string | null; limit: number; offset: number }): Promise<{ rows: SuppressionRow[]; total: number }>;
-  existing(organizationId: string, emails: readonly string[]): Promise<Set<string>>;
+  /** The addresses among `emails` listed for a reason that blocks every channel. A bounced one blocks email only, so it is not among them. */
+  blockedEverywhere(organizationId: string, emails: readonly string[]): Promise<Set<string>>;
   find(organizationId: string, id: string): Promise<SuppressionRow | null>;
   /** Removes the row and writes `audit` in one transaction. */
   remove(organizationId: string, id: string, audit: SuppressionAudit): Promise<void>;
@@ -41,7 +43,6 @@ export interface SuppressionListDeps {
 export const MAX_SUPPRESSIONS_PER_ADD = 500;
 const SUPPRESS_CONCURRENCY = 8;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function requireAdmin(actor: Actor): void {
   if (!isOwnerOrAdmin(actor.role)) throw new ForbiddenError("Only an owner or admin can change the suppression list.");
@@ -68,7 +69,8 @@ export function listSuppressions(deps: SuppressionListDeps, actor: Actor, query:
 
 /**
  * Adds addresses by hand (reason `manual`). Each one stops its unfinished sequences on every channel, as a suppression from the
- * Inbox does. An address already on the list keeps its first reason.
+ * Inbox does. An address someone unsubscribed or added before keeps its row and reason. A
+ * bounced one turns `manual`, which closes LinkedIn as well, and still counts as already listed.
  */
 export async function addSuppressions(deps: SuppressionListDeps, actor: Actor, input: { text: string; note?: string | null }): Promise<{ added: number; alreadyListed: number; stopped: number }> {
   requireAdmin(actor);
@@ -78,8 +80,8 @@ export async function addSuppressions(deps: SuppressionListDeps, actor: Actor, i
   if (emails.length > MAX_SUPPRESSIONS_PER_ADD) throw new ValidationError(`Add up to ${MAX_SUPPRESSIONS_PER_ADD} addresses at a time.`);
   const note = input.note?.trim() || null;
   if (note && note.length > 500) throw new ValidationError("The note is up to 500 characters.");
-  const listed = await deps.list.existing(actor.organizationId, emails);
-  const fresh = emails.filter((email) => !listed.has(email));
+  const blocked = await deps.list.blockedEverywhere(actor.organizationId, emails);
+  const fresh = emails.filter((email) => !blocked.has(email));
   // Each address is its own short transaction, as from the Inbox. A few run at once so 500 do not queue one by one;
   // different addresses lock different enrollments.
   let stopped = 0;
@@ -94,7 +96,7 @@ export async function addSuppressions(deps: SuppressionListDeps, actor: Actor, i
       if (result.added) added += 1;
     }
   }
-  if (added > 0) await deps.list.audit({ organizationId: actor.organizationId, actorUserId: actor.userId, action: "suppression.added", entityId: null, meta: { count: added, stopped } });
+  if (added + stopped > 0) await deps.list.audit({ organizationId: actor.organizationId, actorUserId: actor.userId, action: "suppression.added", entityId: null, meta: { count: added, stopped } });
   return { added, alreadyListed: emails.length - added, stopped };
 }
 
@@ -105,7 +107,7 @@ export async function addSuppressions(deps: SuppressionListDeps, actor: Actor, i
  */
 export async function removeSuppression(deps: SuppressionListDeps, actor: Actor, id: string): Promise<void> {
   requireAdmin(actor);
-  if (!UUID.test(id)) throw new NotFoundError("Address not found");
+  if (!isUuid(id)) throw new NotFoundError("Address not found");
   const row = await deps.list.find(actor.organizationId, id);
   if (!row) throw new NotFoundError("Address not found");
   if (!row.addedInSettings) throw new ConflictError("Only an address added on this page can be removed. Unsubscribes, stop requests and bounces stay on the list.");

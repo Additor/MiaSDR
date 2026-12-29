@@ -31,6 +31,7 @@ import { ThreadSide, ThreadSideSkeleton } from "./_components/thread-side";
 import { ThreadFollowUps, ThreadHistory } from "./_components/thread-work";
 import { TypeLine } from "./_components/type-line";
 import { RecordBody } from "@/app/(app)/_components/record/record-header";
+import { isUuid } from "@/shared/uuid";
 
 export const metadata: Metadata = { title: "Conversation" };
 
@@ -52,7 +53,7 @@ async function Conversation({ params, searchParams }: { params: PageProps<"/inbo
   await connection();
   const { id } = await params;
   // A path that is not a UUID cannot match a row, and Postgres would reject it as a server error.
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
+  if (!isUuid(id)) notFound();
   const actor = toActor(await requireOrgContext());
   let thread;
   try {

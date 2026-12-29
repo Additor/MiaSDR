@@ -1,25 +1,15 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { apiError } from "@/app/_lib/api-errors";
 import { tickObserver } from "@/platform/jobs/observe";
 import { registeredJobs } from "@/composition/job-registry";
+import { hasCronSecret } from "@/platform/jobs/cron-secret";
 import { withHeartbeat } from "@/platform/jobs/heartbeat";
 import { runTick } from "@/platform/jobs/tick";
 
 export const maxDuration = 60;
 
-function authorized(request: Request): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  const given = request.headers.get("authorization") ?? "";
-  const expected = `Bearer ${secret}`;
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 async function tick(request: Request) {
-  if (!authorized(request)) {
+  if (!hasCronSecret(request)) {
     return apiError(401, "The cron secret is missing or wrong.");
   }
   const report = await withHeartbeat(() => runTick(registeredJobs()));
@@ -31,5 +21,5 @@ async function tick(request: Request) {
 /** External scheduler entry point (cron service, Cloudflare Cron). */
 export const POST = tick;
 
-/** Vercel Cron only issues GET. It sends `Authorization: Bearer $CRON_SECRET`, which `authorized` checks. */
+/** Vercel Cron only issues GET. It sends `Authorization: Bearer $CRON_SECRET`, which `hasCronSecret` checks. */
 export const GET = tick;

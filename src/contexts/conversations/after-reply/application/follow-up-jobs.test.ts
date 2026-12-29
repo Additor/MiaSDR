@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ReplyAi } from "../../ai/application/ai-ports";
 import type { DraftContext, NewDraft } from "../../application/reply-ports";
 import { createFollowUpJobs } from "./follow-up-jobs";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 /**
  * The follow-up job writes the draft with the channel of the conversation it drafts for. The draft writer

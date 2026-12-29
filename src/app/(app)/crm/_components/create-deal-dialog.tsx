@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,6 @@ import {
   defaultTitle,
   mergeReports,
   needsSecondConfirm,
-  newIdempotencyKey,
   permanenceText,
   retryableIds,
   secondConfirmText,
@@ -29,11 +28,14 @@ import {
   type BulkReport,
   type ConvertPreview,
 } from "./deal-effects";
-import { chunks } from "@/app/(app)/_components/chunks";
+import { chunks } from "@/shared/chunks";
 import { countOf, formatCount } from "@/shared/format-number";
 import { DealFields, useDealStages } from "./deal-fields";
 import { dealHref } from "./deal-href";
 import { dealFieldsReady, dealRequestFields, firstOpenChoice, initialDealFields, type DealFieldValues, type DealMemberOption, type DealStageList } from "./deal-form";
+import { useLoad } from "@/app/_lib/use-load";
+import { randomId } from "@/app/_lib/random-id";
+import { convertPreview } from "./convert-preview";
 
 /** The person a deal is for, with the flags the dialog shows (a flagged person can still get a deal). */
 export interface CreateDealPerson {
@@ -117,22 +119,19 @@ export function CreateDealDialog({ open, onOpenChange, mode, person, members, cu
   }
 
   useEffect(() => {
-    if (!open) return;
-    key.current = "";
-    if (mode !== "lead") return;
-    let live = true;
-    // A read sent as POST: nothing changes, so nothing reloads.
-    void runApiAction(callApi<ConvertPreview>("/api/leads/convert/preview", "POST", { ids: [person.id] }), { expectData: true }).then((result) => {
-      if (!live) return;
+    if (open) key.current = "";
+  }, [open]);
+
+  const readPreview = useCallback(async () => {
+    const result = await convertPreview([person.id]);
+    return () => {
       if (result.ok) {
         setPreview(result.data);
         if (result.data.alreadyContacts > 0) setAlready({ dealId: null });
       } else setPreviewError(result.error);
-    });
-    return () => {
-      live = false;
     };
-  }, [open, mode, person.id]);
+  }, [person.id]);
+  useLoad(readPreview, { active: open && mode === "lead" });
 
   const form = { ...values, stage: values.stage ?? firstOpenChoice(stages) };
   const ready = dealFieldsReady(form, stages, true) && !already && (mode === "contact" || preview !== null);
@@ -145,7 +144,7 @@ export function CreateDealDialog({ open, onOpenChange, mode, person, members, cu
   else description = `${singleEffectsText(name, preview)} ${permanenceText(name, { withDeal: true })}`;
 
   async function create(): Promise<boolean> {
-    key.current ||= newIdempotencyKey();
+    key.current ||= randomId();
     const fields = { ...dealRequestFields(form, true), idempotencyKey: key.current };
     // A success opens the deal or hands it to `onCreated`, so nothing reloads here.
     const result = await runApiAction(
@@ -250,23 +249,16 @@ export function CreateDealsBulkDialog({ open, onOpenChange, ids, members, curren
     }
   }
 
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    void (async () => {
-      const parts: ConvertPreview[] = [];
-      for (const chunk of chunks(ids, PREVIEW_CHUNK)) {
-        const result = await runApiAction(callApi<ConvertPreview>("/api/leads/convert/preview", "POST", { ids: chunk }), { expectData: true });
-        if (!live) return;
-        if (!result.ok) return setPreviewError(result.error);
-        parts.push(result.data);
-      }
-      setPreview(sumPreviews(parts));
-    })();
-    return () => {
-      live = false;
-    };
-  }, [open, ids]);
+  const readPreview = useCallback(async () => {
+    const parts: ConvertPreview[] = [];
+    for (const chunk of chunks(ids, PREVIEW_CHUNK)) {
+      const result = await convertPreview(chunk);
+      if (!result.ok) return () => setPreviewError(result.error);
+      parts.push(result.data);
+    }
+    return () => setPreview(sumPreviews(parts));
+  }, [ids]);
+  useLoad(readPreview, { active: open });
 
   const form = { ...values, stage: values.stage ?? firstOpenChoice(stages) };
   const ready = dealFieldsReady(form, stages, false) && preview !== null && preview.people > 0 && report === null;

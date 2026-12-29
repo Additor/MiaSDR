@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { normalizeEmail } from "@/shared/email";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { canGrantRole, canManageMember, isRole, keepsAnOwner, type MemberView } from "../domain/member-rules";
@@ -25,15 +25,15 @@ export interface InvitationRow {
  */
 export interface MemberAgentAccess {
   /** Runs before any member row lock, so a role change or a removal lands between agent actions, never inside one. */
-  lock(tx: DbHandle, organizationId: string): Promise<void>;
+  lock(tx: DbTx, organizationId: string): Promise<void>;
   /** Ends what the removed member's agents hold. */
-  memberRemoved(tx: DbHandle, removal: { organizationId: string; userId: string; actorUserId: string }): Promise<void>;
+  memberRemoved(tx: DbTx, removal: { organizationId: string; userId: string; actorUserId: string }): Promise<void>;
 }
 
 /** Member changes run inside one transaction that holds the organization's member rows, so two requests cannot both pass the last-owner check. */
 export interface MemberTx {
   /** The transaction itself, for what other contexts let go of in the same commit. */
-  handle: DbHandle;
+  handle: DbTx;
   members(): Promise<MemberView[]>;
   setRole(memberId: string, role: Role): Promise<void>;
   /** Removes the member and ends their agent access; `actorUserId` is who the audit log names for the revoke. */
@@ -58,7 +58,7 @@ export interface MemberDeps {
   members: MemberStore;
   invitations: InvitationGateway;
   /** What other contexts let go of when a member is removed, such as the LinkedIn accounts they owned. Runs in the removal's transaction. */
-  released?: (tx: DbHandle, organizationId: string, userId: string) => Promise<void>;
+  released?: (tx: DbTx, organizationId: string, userId: string) => Promise<void>;
 }
 
 function requireAdmin(actor: Actor) {

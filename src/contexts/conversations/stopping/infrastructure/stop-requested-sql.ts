@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import { rowsOf, uuidList } from "@/platform/db/sql-values";
 import { stopReviewOpenSql, wordsAskToStopSql } from "./stop-review-sql";
 
@@ -37,7 +37,7 @@ export async function stopReviewOpen(exec: DbHandle, messageId: string | null): 
 const STOP_CHECK_REPLIES = 500;
 
 /** The people among `personIds` with a reply that asked to stop (`replyAskedToStopSql`). It reads every conversation of the person. */
-export async function peopleWhoAskedToStop(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<string[]> {
+export async function peopleWhoAskedToStop(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<string[]> {
   if (personIds.length === 0) return [];
   const rows = rowsOf<{ person_id: string; asked: boolean }>(
     await tx.execute(sql`

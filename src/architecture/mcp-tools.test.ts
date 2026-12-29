@@ -75,6 +75,6 @@ describe("MCP tools", () => {
       const problems = mcpToolProblems(file, readFileSync(file, "utf8"));
       if (problems.length > 0) found[path.relative(ROOT, file)] = problems;
     }
-    expect(found).toEqual({});
+    expect(found, "Take the actor from `mcpActor` in src/app/_lib/mcp.ts, which marks it as an agent, and take an input limit from the use case's schema module.").toEqual({});
   });
 });

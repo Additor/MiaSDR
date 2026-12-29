@@ -42,7 +42,6 @@ function deps(store: ReplyHandlingStore) {
   const replayed: unknown[] = [];
   const d: ReplyHandlingDeps = {
     store,
-    inbox: { list: vi.fn(), listScheduled: vi.fn(), filterOptions: vi.fn(), thread: vi.fn(), markRead: vi.fn() },
     now: () => NOW,
     replay: {
       email: async (input) => (replayed.push(input), { status: "created", threadId: id(70), messageId: id(71), personId: input.personId ?? id(0), personCreated: false }),

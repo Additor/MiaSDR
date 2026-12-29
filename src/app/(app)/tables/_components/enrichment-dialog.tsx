@@ -35,7 +35,7 @@ function CreateBody(props: EnrichmentFormProps) {
   const providerState = useProviders();
   const { catalog, providers, loading, error: loadError, refresh } = providerState;
   const usable = useMemo(() => usableProviders(providers, catalog), [providers, catalog]);
-  const [view, setView] = useState<CreateView>(() => (outcomeOf(props.outcome) ? { kind: "outcome", actionKey: props.outcome! } : { kind: "outcomes" }));
+  const [view, setView] = useState<CreateView>(() => (props.outcome && outcomeOf(props.outcome) ? { kind: "outcome", actionKey: props.outcome } : { kind: "outcomes" }));
   const connect = () => setView({ kind: "connect", back: view });
 
   if (view.kind === "connect") {

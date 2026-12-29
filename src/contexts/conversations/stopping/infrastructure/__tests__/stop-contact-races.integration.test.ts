@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { isRetryableLockError, lockRetryStats } from "@/platform/db/errors";
 import type { ConflictError } from "@/shared/errors";
@@ -171,5 +172,35 @@ describeDb("stopContactTx races", () => {
       expect(isRetryableLockError(skipped.error)).toBe(false);
     }
     for (const lead of leads) await expectEnded(f, lead);
+  }, 120_000);
+
+  it("a stop wins over any mix of replies, conversions, skips and other stops that start around it", async () => {
+    const f = await kit.organization();
+    const writers = {
+      "do not contact": (lead: Lead) => doNotContact(f, lead.personId),
+      "unsubscribe": (lead: Lead) => suppression.suppressEmail({ organizationId: f.org, email: lead.input.from.email.toLowerCase(), reason: "unsubscribed" }),
+      "reply": (lead: Lead) => reply(f, lead),
+      "conversion": (lead: Lead) => convert(f, lead.personId),
+      "skip": (lead: Lead) => skip(f, lead),
+    };
+    const names = Object.keys(writers) as Array<keyof typeof writers>;
+    const start = fc.record({ writer: fc.constantFrom(...names), afterMs: fc.nat(25) });
+    await fc.assert(
+      fc.asyncProperty(fc.array(start, { maxLength: 5 }), fc.nat(25), async (others, stopAfterMs) => {
+        const lead = await leadWithRun(f);
+        const run = async (writer: keyof typeof writers, afterMs: number) => {
+          await new Promise((resolve) => setTimeout(resolve, afterMs));
+          return { writer, ...(await settle<unknown>(writers[writer](lead))) };
+        };
+        const results = await Promise.all([run("do not contact", stopAfterMs), ...others.map((o) => run(o.writer, o.afterMs))]);
+        for (const { writer, error } of results) {
+          // Only the conversion gives way on a held lock, and a second conversion or a skip after the stop is a plain refusal.
+          if (error) expect(isRetryableLockError(error), writer).toBe(false);
+          if (writer === "do not contact" || writer === "unsubscribe" || writer === "reply") expect(error, writer).toBeNull();
+        }
+        await expectEnded(f, lead);
+      }),
+      { numRuns: 25 },
+    );
   }, 120_000);
 });

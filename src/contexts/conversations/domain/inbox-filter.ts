@@ -4,8 +4,8 @@
  * zone the list's day dividers and clock times use. Without a zone the days are UTC.
  */
 import { parsePageParam } from "@/shared/page-param";
-import { calendarDayInZone, shiftDay, startOfDayInZone } from "@/shared/time-zone";
-
+import { calendarDayInZone, isCalendarDay, shiftDay, startOfDayInZone } from "@/shared/time-zone";
+import { isUuid } from "@/shared/uuid";
 
 export const INBOX_VIEWS = ["all", "unread", "important", "sent", "replied", "ooo", "automated", "scheduled"] as const;
 export type InboxView = (typeof INBOX_VIEWS)[number];
@@ -16,11 +16,8 @@ export type DateMode = (typeof DATE_MODES)[number];
 
 export const OUT_OF_OFFICE_KEY = "out_of_office";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPLY_TYPE_KEY = /^[a-z][a-z0-9_]*$/;
-const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_VALUES = 20;
-const DAY_MS = 86_400_000;
 
 /**
  * Sender and subject patterns of machine mail. The sources stay inside the syntax both JavaScript and
@@ -38,14 +35,9 @@ export interface DateRange {
 }
 
 export function parseDay(value: string | undefined): Date | null {
-  const m = value ? DAY.exec(value.trim()) : null;
-  if (!m) return null;
-  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  // Reject 2026-02-31, which Date.UTC rolls into March.
-  return date.getUTCFullYear() === Number(m[1]) && date.getUTCMonth() === Number(m[2]) - 1 && date.getUTCDate() === Number(m[3]) ? date : null;
+  const day = value?.trim() ?? "";
+  return isCalendarDay(day) ? new Date(`${day}T00:00:00Z`) : null;
 }
-
-const startOfDay = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 
 /**
  * Whole days in `timeZone`, end day included. "Today" is the day `now` falls on there. A day is as long as the zone makes
@@ -59,36 +51,14 @@ export function resolveDateRange(input: { mode?: string; from?: string; to?: str
     return dayRange(day, day);
   }
   if (input.mode !== "custom") return { start: null, end: null };
-  let from = parseDay(input.from) ? input.from!.trim() : null;
-  let to = parseDay(input.to) ? input.to!.trim() : null;
+  let from = input.from && parseDay(input.from) ? input.from.trim() : null;
+  let to = input.to && parseDay(input.to) ? input.to.trim() : null;
   if (from && to && from > to) [from, to] = [to, from];
   return { start: from ? startOfDayInZone(from, timeZone) : null, end: to ? startOfDayInZone(shiftDay(to, 1), timeZone) : null };
 }
 
 export type DayGroup = "today" | "yesterday" | "week" | "earlier";
 export const DAY_GROUP_LABEL: Record<DayGroup, string> = { today: "Today", yesterday: "Yesterday", week: "This week", earlier: "Earlier" };
-
-/** "This week" covers the six days before yesterday. */
-export function dayGroupOf(date: Date, now: Date): DayGroup {
-  const today = startOfDay(now).getTime();
-  const t = date.getTime();
-  if (t >= today) return "today";
-  if (t >= today - DAY_MS) return "yesterday";
-  if (t >= today - 7 * DAY_MS) return "week";
-  return "earlier";
-}
-
-/** Splits rows that arrive newest first into labeled groups, keeping order and omitting empty groups. */
-export function groupByDay<T>(rows: T[], at: (row: T) => Date, now: Date): Array<{ group: DayGroup; label: string; rows: T[] }> {
-  const out: Array<{ group: DayGroup; label: string; rows: T[] }> = [];
-  for (const row of rows) {
-    const group = dayGroupOf(at(row), now);
-    const last = out.at(-1);
-    if (last && last.group === group) last.rows.push(row);
-    else out.push({ group, label: DAY_GROUP_LABEL[group], rows: [row] });
-  }
-  return out;
-}
 
 type Raw = Record<string, string | string[] | undefined>;
 
@@ -123,10 +93,10 @@ export function parseInboxParams(raw: Raw): InboxParams {
     view: INBOX_VIEWS.find((v) => v === one("view")) ?? "all",
     query: (Array.isArray(raw.q) ? raw.q[0] : raw.q)?.trim().slice(0, 200) ?? "",
     page: parsePageParam(one("page")),
-    leadIds: lead.filter((v) => UUID.test(v)).slice(0, MAX_VALUES),
-    leadQuery: (lead.find((v) => !UUID.test(v)) ?? "").slice(0, 200),
-    campaignIds: all(raw.campaign).filter((v) => UUID.test(v)).slice(0, MAX_VALUES),
-    mailboxIds: all(raw.mailbox).filter((v) => UUID.test(v)).slice(0, MAX_VALUES),
+    leadIds: lead.filter((v) => isUuid(v)).slice(0, MAX_VALUES),
+    leadQuery: (lead.find((v) => !isUuid(v)) ?? "").slice(0, 200),
+    campaignIds: all(raw.campaign).filter((v) => isUuid(v)).slice(0, MAX_VALUES),
+    mailboxIds: all(raw.mailbox).filter((v) => isUuid(v)).slice(0, MAX_VALUES),
     replyTypeKeys: all(raw.type).filter((v) => REPLY_TYPE_KEY.test(v)).slice(0, MAX_VALUES),
     groupKeys: all(raw.group).filter((v): v is (typeof INBOX_GROUPS)[number] => (INBOX_GROUPS as readonly string[]).includes(v)),
     dateMode,

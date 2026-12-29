@@ -147,7 +147,7 @@ async function runStep(deps: MiaWorkerDeps, run: ClaimedRun): Promise<StepOutcom
   try {
     result = await model.step({
       task: "mia.brain_fill",
-      system: [{ text: SYSTEM[run.capability as keyof typeof SYSTEM] }],
+      system: [{ text: SYSTEM[run.capability] }],
       messages,
       tools: step.tools,
       ...(lastStep ? { activeTools: ["suggest_item", "finish"] } : {}),
@@ -171,9 +171,9 @@ async function runStep(deps: MiaWorkerDeps, run: ClaimedRun): Promise<StepOutcom
   const finished = step.finished();
 
   const usedNow = run.usedTokens + countedTokens(result.usage);
-  const held = await deps.runs.saveStep(run, { checkpoint: nextState as unknown as Record<string, unknown>, usage: result.usage, provider: model.provider, model: model.model, suggestions: step.pending, finished, now: deps.now(), leaseMs: MIA_LEASE_MS });
+  const held = await deps.runs.saveStep(run, { checkpoint: { ...nextState }, usage: result.usage, provider: model.provider, model: model.model, suggestions: step.pending, finished, now: deps.now(), leaseMs: MIA_LEASE_MS });
   if (!held || finished) return "ended";
-  run.checkpoint = nextState as unknown as Record<string, unknown>;
+  run.checkpoint = { ...nextState };
   run.stepCount += 1;
   run.usedTokens = usedNow;
   run.suggestionCount += step.pending.length;

@@ -66,30 +66,6 @@ export function uniqueColumnName(name: string, taken: Iterable<string>): string 
   return `${base} ${n}`;
 }
 
-/**
- * Position midway between the anchor and the next item, so an insert never renumbers a neighbour.
- * `atStartWhenNoAnchor` separates "append" (new column) from "move to front" (reorder with a null anchor).
- */
-export function positionAfter(ordered: ReadonlyArray<{ id: string; position: number }>, afterId?: string | null, atStartWhenNoAnchor = false): number {
-  if (!afterId) {
-    if (ordered.length === 0) return 1;
-    return atStartWhenNoAnchor ? ordered[0].position / 2 : ordered[ordered.length - 1].position + 1;
-  }
-  const index = ordered.findIndex((c) => c.id === afterId);
-  if (index === -1) return (ordered[ordered.length - 1]?.position ?? 0) + 1;
-  const before = ordered[index].position;
-  const after = ordered[index + 1]?.position;
-  return after === undefined ? before + 1 : (before + after) / 2;
-}
-
-/** Position immediately before an existing item without renumbering the others. */
-export function positionBefore(ordered: ReadonlyArray<{ id: string; position: number }>, beforeId: string): number {
-  const index = ordered.findIndex((c) => c.id === beforeId);
-  if (index === -1) return (ordered[ordered.length - 1]?.position ?? 0) + 1;
-  if (index === 0) return ordered[0].position / 2;
-  return (ordered[index - 1].position + ordered[index].position) / 2;
-}
-
 /** Two neighbours closer than this get renumbered. A double halves about 50 times before a midpoint collides. */
 export const MIN_POSITION_GAP = 1e-6;
 
@@ -120,14 +96,17 @@ function placeAt(ordered: ReadonlyArray<{ id: string; position: number }>, slot:
   return { position: slot + 1, renumber };
 }
 
-/** Like positionAfter, with a renumber of the siblings when the gap has run out. `ordered` is sorted by position. */
+/**
+ * Right after an item. Without one, the end (a new column), or the front with `atStartWhenNoAnchor` (a reorder to the front).
+ * `ordered` is sorted by position.
+ */
 export function placeAfter(ordered: ReadonlyArray<{ id: string; position: number }>, afterId?: string | null, atStartWhenNoAnchor = false): Placement {
   if (!afterId) return placeAt(ordered, atStartWhenNoAnchor ? 0 : ordered.length);
   const index = ordered.findIndex((c) => c.id === afterId);
   return placeAt(ordered, index === -1 ? ordered.length : index + 1);
 }
 
-/** Like positionBefore, with a renumber of the siblings when the gap has run out. */
+/** Right before an item. */
 export function placeBefore(ordered: ReadonlyArray<{ id: string; position: number }>, beforeId: string): Placement {
   const index = ordered.findIndex((c) => c.id === beforeId);
   return placeAt(ordered, index === -1 ? ordered.length : index);

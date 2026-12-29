@@ -13,6 +13,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
+import { latestCall } from "@/app/_lib/latest-call";
 import { useApiAction } from "@/app/_lib/use-api-action";
 import { channelLabel } from "@/contexts/outreach/domain/campaign-view";
 
@@ -85,14 +86,17 @@ function PersonPicker({ row }: { row: Row }) {
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [chosen, setChosen] = useState<Candidate | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searches] = useState(latestCall);
   // File and Ignore settle the same message, so they share one key; the tag says which runs.
   const { isBusy, busyTag, run } = useApiAction<"settle">();
   const pending = isBusy("settle");
 
-  async function search(event: React.FormEvent) {
+  async function search(event: React.SubmitEvent) {
     event.preventDefault();
     setError(null);
+    const isLatest = searches.begin();
     const result = await callApi<{ rows: Candidate[] }>(`/api/people/search?q=${encodeURIComponent(query.trim())}`, "GET");
+    if (!isLatest()) return;
     if (!result.ok || !result.data) return setError(result.error);
     setCandidates(result.data.rows);
   }

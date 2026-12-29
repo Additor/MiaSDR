@@ -43,7 +43,7 @@ export function NotesPanel({ notes, currentUserId, isAdmin, ...target }: NotesPa
   const [deleting, setDeleting] = useState<Note | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  function add(event: React.FormEvent) {
+  function add(event: React.SubmitEvent) {
     event.preventDefault();
     if (body.trim() === "") return setError("Write the note first.");
     void run("add", async () => {

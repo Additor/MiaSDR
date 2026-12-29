@@ -31,6 +31,8 @@ import { activeFilterChips, panelFilterCount } from "./_lib/active-filters";
 import { columnsCookieName, parseColumns } from "./_lib/list-columns";
 import { LeadsFilterBar } from "./_components/leads-filter-bar";
 import { LeadsTableView } from "./_components/leads-table";
+import { firstParam } from "@/shared/page-param";
+import { must } from "@/shared/must";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -60,8 +62,6 @@ export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
   );
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
 async function LeadsContent({ searchParams }: { searchParams: PageProps<"/leads">["searchParams"] }) {
   await connection();
   const context = await requireOrgContext();
@@ -73,13 +73,13 @@ type Params = Awaited<PageProps<"/leads">["searchParams"]>;
 
 async function People({ actor, params }: { actor: Actor; params: Params }) {
   const { organizationId, userId } = actor;
-  const filter = parseLeadFilter((key) => first(params[key]));
+  const filter = parseLeadFilter((key) => firstParam(params[key]));
   // The list never takes an explicit id selection from the URL; that is for the export link.
   filter.ids = undefined;
-  const sort = parseLeadSort(first(params.sort), first(params.dir));
+  const sort = parseLeadSort(firstParam(params.sort), firstParam(params.dir));
   const mia = miaDeps();
   const [{ rows, total, page, pageCount, pageSize }, options, deals, fitBlocked, room, batch] = await Promise.all([
-    listLeads(actor, { filter, sort, page: Number(first(params.page)) || 1, pageSize: Number(first(params.size)) || undefined }),
+    listLeads(actor, { filter, sort, page: Number(firstParam(params.page)) || 1, pageSize: Number(firstParam(params.size)) || undefined }),
     leadFilterOptions(organizationId),
     dealDialogData(actor),
     fitUnavailable(mia, actor),
@@ -139,7 +139,7 @@ async function People({ actor, params }: { actor: Actor; params: Params }) {
               createdAt: r.createdAt.toISOString(),
               updatedAt: r.updatedAt.toISOString(),
               // `readLeadActivity` returns an entry for each row it was given.
-              activity: activity.get(r.id)!,
+              activity: must(activity.get(r.id), "the lead's activity"),
               fit: fits.get(r.id) ?? null,
             }))}
             userId={userId}

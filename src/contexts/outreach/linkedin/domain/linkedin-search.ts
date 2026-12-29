@@ -1,5 +1,7 @@
 // Pure rules of the LinkedIn search queue: URL validation, status moves, limits, retry pacing. No I/O.
 import { BARE_SLUG } from "@/contexts/people/domain/linkedin-slug";
+import { formatCount } from "@/shared/format-number";
+import { safeDecode } from "@/shared/text";
 
 /** Search statuses. The `linkedin_search_queries_status_ck` check in the schema is built from this list. */
 export const SEARCH_STATUSES = ["queued", "running", "paused", "paused_limit", "completed", "failed", "cancelled"] as const;
@@ -212,9 +214,9 @@ export function describeSearch(input: SearchProgressInput): SearchProgress {
   const { status, found, maxResults, pagesFetched, capacityReturns } = input;
   switch (status) {
     case "queued":
-      return { label: "Queued", detail: pagesFetched === 0 ? "Waiting for a free LinkedIn account." : `${found.toLocaleString("en-US")} found so far. Continues from the last page.` };
+      return { label: "Queued", detail: pagesFetched === 0 ? "Waiting for a free LinkedIn account." : `${formatCount(found)} found so far. Continues from the last page.` };
     case "running":
-      return { label: "Running", detail: `${found.toLocaleString("en-US")} of up to ${maxResults.toLocaleString("en-US")} found.` };
+      return { label: "Running", detail: `${formatCount(found)} of up to ${formatCount(maxResults)} found.` };
     case "paused":
       return { label: "Paused", detail: "Resume to continue from the last page." };
     case "paused_limit":
@@ -225,7 +227,7 @@ export function describeSearch(input: SearchProgressInput): SearchProgress {
           : "Every connected account has used its daily search limit. The search continues when an account has capacity again.",
       };
     case "completed":
-      return { label: "Done", detail: `${found.toLocaleString("en-US")} found.` };
+      return { label: "Done", detail: `${formatCount(found)} found.` };
     case "failed":
       return { label: "Failed", detail: "Retry to continue from the last page." };
     case "cancelled":
@@ -254,12 +256,4 @@ export function resultSlug(item: { identifier: string; profileUrl: string | null
     if (BARE_SLUG.test(text) && !MEMBER_ID.test(text)) return safeDecode(text).toLowerCase();
   }
   return null;
-}
-
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }

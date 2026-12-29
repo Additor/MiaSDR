@@ -46,10 +46,10 @@ function base64Lines(text: string): string {
   return encoded.replace(/.{1,76}/g, (line) => line + CRLF).trimEnd();
 }
 
-/** Builds the RFC 5322 message Gmail's `messages.send` takes: multipart/alternative, text first, then HTML. */
 /** Survives the Gmail send call; the Message-ID header does not. */
 export const SEND_ID_HEADER = "X-MiaSDR-Send-Id";
 
+/** Builds the RFC 5322 message Gmail's `messages.send` takes: multipart/alternative, text first, then HTML. */
 export function buildMime(email: OutgoingEmail, boundary = `miasdr_${randomBytes(12).toString("hex")}`): string {
   const address = email.mailbox.emailAddress;
   const values: Array<[string, string]> = [

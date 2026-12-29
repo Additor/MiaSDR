@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,6 +18,7 @@ import { submitSteps } from "../_lib/change-type";
 import { saveDraftEdits, unsavedEditsError } from "../_lib/draft-edits";
 import { confidenceText } from "../_lib/type-line";
 import { useStopScope, type StopTarget } from "./stop-contacting";
+import { useLoad } from "@/app/_lib/use-load";
 
 export interface TypeOption {
   id: string;
@@ -114,16 +115,14 @@ export function ChangeTypeButton({
 
   // The outcome lines depend on the conversation as it is now and on the path, so they load when the dialog opens and again
   // when the answer to What changed? moves the change to the other path.
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    void callApi<{ outcomes: Array<{ replyTypeId: string; outcome: TypeChangeOutcome }> }>(`/api/conversations/${conversationId}/reply-type/outcomes?path=${path}`, "GET", undefined, { signal: controller.signal }).then((result) => {
-      if (controller.signal.aborted) return;
+  const readOutcomes = useCallback(async () => {
+    const result = await callApi<{ outcomes: Array<{ replyTypeId: string; outcome: TypeChangeOutcome }> }>(`/api/conversations/${conversationId}/reply-type/outcomes?path=${path}`, "GET");
+    return () => {
       if (result.ok && result.data) setOutcomes({ path, lines: new Map(result.data.outcomes.map((o) => [o.replyTypeId, o.outcome])), error: null });
       else setOutcomes({ path, lines: null, error: result.error ?? "What the change does did not load." });
-    });
-    return () => controller.abort();
-  }, [open, conversationId, contextVersion, path]);
+    };
+  }, [conversationId, path]);
+  useLoad(readOutcomes, { active: open, again: contextVersion });
 
   function change(next: boolean) {
     setOpen(next);
@@ -231,7 +230,7 @@ export function ChangeTypeButton({
               )}
               <Field>
                 <FieldLabel htmlFor={`type-${conversationId}`}>New type</FieldLabel>
-                <Combobox items={groups} value={target} onValueChange={(next) => setTarget((next as Option | null) ?? null)} itemToStringLabel={(o: Option) => `${o.label} · ${groupLabel(o.type.groupKey)}`} autoHighlight>
+                <Combobox items={groups} value={target} onValueChange={(next) => setTarget((next) ?? null)} itemToStringLabel={(o: Option) => `${o.label} · ${groupLabel(o.type.groupKey)}`} autoHighlight>
                   <ComboboxInput id={`type-${conversationId}`} placeholder="Search reply types" className="w-full" />
                   <ComboboxContent>
                     <ComboboxEmpty>No reply type matches.</ComboboxEmpty>

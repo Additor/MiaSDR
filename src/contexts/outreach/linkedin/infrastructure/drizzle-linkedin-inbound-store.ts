@@ -8,7 +8,7 @@ import { MAX_EVENT_ATTEMPTS, linkedinSlug, withKnownOwner, type LinkedInInboundE
 import { applyAcceptance } from "./linkedin-enrollment-progress";
 import { LIVE_ENROLLMENT_STATUSES } from "../../domain/enrollment-status";
 import { SEND_COUNTED } from "../../domain/send-status";
-import { sqlValues } from "@/platform/db/sql-values";
+import { sqlValues, rowsOf } from "@/platform/db/sql-values";
 
 type Tx = DbTx;
 
@@ -140,7 +140,7 @@ export function createDrizzleLinkedInInboundStore(inbox: InboxFiling): LinkedInI
          where provider <> 'gmail' and status = 'processing' and lease_until < ${nowIso}::timestamptz and attempts >= ${MAX_EVENT_ATTEMPTS}
            ${organizationId ? sql`and organization_id = ${organizationId}` : sql``}
         returning id`);
-      return (rows as unknown as unknown[]).length;
+      return rowsOf<unknown>(rows).length;
     },
 
     async claimReplayable(now, limit, leaseSeconds, organizationId) {
@@ -162,7 +162,7 @@ export function createDrizzleLinkedInInboundStore(inbox: InboxFiling): LinkedInI
          )
         returning ev.id, ev.organization_id as "organizationId", ev.payload, ev.attempts, ev.claim_token as "claimToken"
       `);
-      return (rows as unknown as Array<{ id: string; organizationId: string | null; payload: unknown; attempts: number; claimToken: string }>).map(toLedger);
+      return rowsOf<{ id: string; organizationId: string | null; payload: unknown; attempts: number; claimToken: string }>(rows).map(toLedger);
     },
 
     async apply(organizationId, delivered, now) {

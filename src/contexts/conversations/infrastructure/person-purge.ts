@@ -1,10 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { AI_JOB_LEASE_MS } from "../ai/application/ai-jobs";
 import { rowsOf } from "@/platform/db/sql-values";
 
 /**
- * Step 10 of a contact delete ("Contacts and Companies CRUD" in docs/decisions.md): removes everything this context holds
+ * The conversations part of a contact delete ("Contacts and Companies CRUD" in docs/decisions.md): removes everything this context holds
  * about one person. The leads use case calls it inside its transaction after `lockPersonForDelete`, the people row lock,
  * the do not contact row lock and the blockers, so no reply, draft or AI job of the person lands while it runs.
  *
@@ -23,10 +23,10 @@ export interface PersonHandlingPurge {
   events: number;
 }
 
-const deleted = async (tx: DbHandle, statement: SQL) =>
+const deleted = async (tx: DbTx, statement: SQL) =>
   rowsOf<{ n: number }>(await tx.execute(sql`with d as (${statement} returning 1) select count(*)::int as n from d`))[0].n;
 
-export async function purgePersonHandling(tx: DbHandle, organizationId: string, personId: string): Promise<PersonHandlingPurge> {
+export async function purgePersonHandling(tx: DbTx, organizationId: string, personId: string): Promise<PersonHandlingPurge> {
   const org = organizationId;
   const recs = sql`(select r.id from conversations r where r.organization_id = ${org} and r.person_id = ${personId}::uuid)`;
   const convs = sql`(select c.id from threads c where c.organization_id = ${org} and c.conversation_id in ${recs})`;
@@ -58,10 +58,4 @@ export async function purgePersonHandling(tx: DbHandle, organizationId: string, 
   const conversations = await deleted(tx, sql`delete from conversations where organization_id = ${org} and person_id = ${personId}::uuid`);
   await tx.execute(sql`select set_config('miasdr.allow_purge', 'off', true)`);
   return { conversations, threads, messages, events };
-}
-
-/** The purge switch as the transaction sees it, for callers and tests that check it is off. */
-export async function purgeSwitchIsOn(tx: DbHandle): Promise<boolean> {
-  const [row] = rowsOf<{ on: boolean }>(await tx.execute(sql`select coalesce(current_setting('miasdr.allow_purge', true), '') = 'on' as on`));
-  return row.on;
 }

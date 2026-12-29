@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { callApi } from "@/app/_lib/api-client";
+import { useLoad } from "@/app/_lib/use-load";
 
 /**
  * The Website or domain field with its live lookup, shared by Add contact, Add company and the person form. 300 ms
@@ -46,23 +47,18 @@ export function useCompanyDomainLookup(value: string): DomainLookup {
   const query = value.trim();
   const [settled, setSettled] = useState<{ query: string; lookup: Settled } | null>(null);
 
-  useEffect(() => {
-    if (!query) return;
-    let live = true;
-    const timer = setTimeout(async () => {
+  const look = useCallback(
+    async () => {
       const result = await callApi<{ company: ResolvedCompany | null }>(`/api/companies/resolve?domain=${encodeURIComponent(query)}`, "GET");
-      if (!live) return;
       let lookup: Settled;
       if (result.ok) lookup = result.data?.company ? { status: "found", company: result.data.company } : { status: "new" };
       else if (isValidationAnswer(result.details)) lookup = { status: "invalid", message: result.error ?? "Type a company domain or website." };
       else lookup = { status: "unavailable", message: result.error ?? "MiaSDR could not check this domain." };
-      setSettled({ query, lookup });
-    }, LOOKUP_DELAY_MS);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [query]);
+      return () => setSettled({ query, lookup });
+    },
+    [query],
+  );
+  useLoad(look, { active: query !== "", delayMs: LOOKUP_DELAY_MS });
 
   if (!query) return { status: "empty" };
   if (settled?.query !== query) return { status: "checking" };

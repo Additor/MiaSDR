@@ -5,7 +5,8 @@ import type { InterruptReason } from "../../after-reply/domain/follow-ups";
 /**
  * Everything that stops contact with a person goes through `stopContactTx` (`../infrastructure/stop-contact.ts`), and this
  * table says what each trigger ends. A difference between two rows is a behavior someone relies on or a gap someone should
- * read, so a new trigger gets its own row. `stop-contact.integration.test.ts` walks the table against real rows.
+ * read, so a new trigger gets its own row. `stop-contact.integration.test.ts` holds what each
+ * trigger must end, written out by hand, so a changed row fails until someone changes both.
  */
 export const STOP_TRIGGERS = ["reply", "bounce", "unsubscribe", "suppression", "sender_suppressed", "do_not_contact", "conversion"] as const;
 export type StopTriggerKind = (typeof STOP_TRIGGERS)[number];
@@ -34,11 +35,10 @@ export interface StopRow {
   /** The reason stored on each ended run. */
   runReason: InterruptReason;
   /**
-   * Which drafts retire. `run_drafts`: the unsent drafts of the ended runs. `run_drafts_and_review`: also the conversation's
-   * drafts in `awaiting_review`. `all_open`: every retirable draft of every conversation of the person.
+   * The `error` of the drafts that retire besides those of the ended runs, which carry the run's own message
+   * (`endRunCountingTx`). `sender_suppressed`: the conversation's drafts in `awaiting_review`. `do_not_contact`: every retirable
+   * draft of every conversation of the person. Null: only the ended runs' drafts retire.
    */
-  drafts: "run_drafts" | "run_drafts_and_review" | "all_open";
-  /** The `error` a retired non-run draft carries. A run's drafts carry the run's own message (`endRunCountingTx`). */
   draftError: string | null;
   /**
    * Every conversation of the person bumps its context, returns to a person (`afterPersonDecision`), loses its next
@@ -56,7 +56,6 @@ const ADDRESS_STOP = {
   marksDoNotContact: false,
   enrollments: "every_channel",
   runs: "every_channel",
-  drafts: "run_drafts",
   draftError: null,
   settlesConversations: false,
   eventType: null,
@@ -72,7 +71,6 @@ export const STOP_TABLE: Record<StopTriggerKind, StopRow> = {
     halt: "replied",
     runs: "every_channel",
     runReason: "reply",
-    drafts: "run_drafts",
     draftError: null,
     settlesConversations: false,
     eventType: "outreach.stopped_by_reply",
@@ -86,7 +84,6 @@ export const STOP_TABLE: Record<StopTriggerKind, StopRow> = {
     suppressionReason: "unsubscribed",
     halt: "unsubscribed",
     runReason: "unsubscribed",
-    drafts: "run_drafts_and_review",
     draftError: "The sender was suppressed.",
     eventType: "contact.suppressed",
   },
@@ -98,7 +95,6 @@ export const STOP_TABLE: Record<StopTriggerKind, StopRow> = {
     halt: "do_not_contact",
     runs: "every_channel",
     runReason: "do_not_contact",
-    drafts: "all_open",
     draftError: "The person was marked do not contact.",
     settlesConversations: true,
     eventType: "contact_policy.dnc_set",
@@ -112,7 +108,6 @@ export const STOP_TABLE: Record<StopTriggerKind, StopRow> = {
     halt: "converted",
     runs: "every_channel",
     runReason: "converted",
-    drafts: "run_drafts",
     draftError: null,
     settlesConversations: false,
     eventType: null,

@@ -6,6 +6,7 @@ import { aiOffMessage, type AiStatus } from "@/contexts/integrations/domain/ai-s
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { errorText } from "@/shared/error-text";
 import { ConflictError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { isUuid } from "@/shared/uuid";
 import { aboutPersonNote, CHAT_SYSTEM } from "../domain/chat-prompts";
 import { CHAT_MAX_STEPS, CHAT_MESSAGE_CHARS, CHAT_SAVE_MS, CHAT_THREADS_PAGE, CHAT_TIMEOUT_MS, CHAT_TITLE_CHARS, CHAT_TURN_TOKENS, CHAT_TURNS_PER_HOUR, partsText, shownStatus, type ChatPart, type MiaMessageStatus } from "../domain/mia-chat";
@@ -119,7 +120,7 @@ async function beginTurn(deps: MiaChatDeps, actor: Actor, threadId: string, star
 export function askMia(deps: MiaChatDeps, actor: Actor, threadId: string, input: { clientId: string; text: string }, listener: TurnListener): Promise<TurnHandle> {
   const text = input.text.trim();
   if (text === "") return Promise.reject(new ValidationError("Write a question."));
-  if (text.length > CHAT_MESSAGE_CHARS) return Promise.reject(new ValidationError(`A question is at most ${CHAT_MESSAGE_CHARS.toLocaleString("en-US")} characters.`));
+  if (text.length > CHAT_MESSAGE_CHARS) return Promise.reject(new ValidationError(`A question is at most ${formatCount(CHAT_MESSAGE_CHARS)} characters.`));
   const clientId = input.clientId.trim();
   if (clientId === "" || clientId.length > 100) return Promise.reject(new ValidationError("The question needs an id."));
   return beginTurn(deps, actor, threadId, () => deps.chats.startTurn(actor.organizationId, actor.userId, threadId, { clientId, text, now: deps.now() }), listener);

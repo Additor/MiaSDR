@@ -1,5 +1,5 @@
 import { mergeFieldKey } from "@/contexts/people/domain/custom-fields";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { ValidationError, type Actor } from "@/shared/errors";
 import { standardFieldNames, unknownFields, unresolvedTokens, type UnknownField, type UnresolvedToken } from "../domain/variables";
 
@@ -13,7 +13,7 @@ export interface MergeFieldSource {
    * fills them, custom values, source data of any
    * person or company, enrollment overrides. Unlike `sourceKeys` it samples nothing, so a name missing here is missing.
    */
-  fieldNames(organizationId: string, tx?: DbHandle): Promise<string[]>;
+  fieldNames(organizationId: string, tx?: DbTx): Promise<string[]>;
 }
 
 export interface MergeFieldItem {
@@ -63,7 +63,7 @@ export async function listMergeFields(deps: { source: MergeFieldSource }, actor:
 type StepFields = Parameters<typeof unknownFields>[0];
 
 /** The tokens in these steps that no lead of the organization can fill. Reads the organization's fields only for a token the standard ones miss. */
-export async function findUnknownFields(source: MergeFieldSource, organizationId: string, steps: StepFields, tx?: DbHandle): Promise<UnknownField[]> {
+export async function findUnknownFields(source: MergeFieldSource, organizationId: string, steps: StepFields, tx?: DbTx): Promise<UnknownField[]> {
   const standard = standardFieldNames();
   if (unknownFields(steps, standard).length === 0) return [];
   return unknownFields(steps, [...standard, ...(await source.fieldNames(organizationId, tx))]);

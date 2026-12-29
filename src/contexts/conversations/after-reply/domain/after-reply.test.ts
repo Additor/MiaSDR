@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AFTER_REPLY_MODES,
-  AFTER_REPLY_MODE_LABELS,
   AFTER_REPLY_OFF,
-  DEFAULT_AFTER_REPLY_MODE,
   FIXED_STOP_RULES,
   INTERRUPT_REASON_LABELS,
   RUN_STATUS_LABELS,
@@ -25,12 +22,6 @@ const ALL_RUN_STATUSES: RunStatus[] = ["active", "paused", "interrupted", "compl
 const ALL_INTERRUPT_REASONS: InterruptReason[] = ["reply", "do_not_contact", "unsubscribed", "bounce", "suppressed", "terminal_stage", "conversation_closed", "converted", AFTER_REPLY_OFF];
 
 describe("after a reply mode", () => {
-  it("defaults to handing the conversation to the Inbox", () => {
-    expect(DEFAULT_AFTER_REPLY_MODE).toBe("handoff");
-    expect(AFTER_REPLY_MODES).toEqual(["handoff", "ai_drafts"]);
-    expect(Object.keys(AFTER_REPLY_MODE_LABELS).sort()).toEqual([...AFTER_REPLY_MODES].sort());
-  });
-
   it("recognizes only the two modes", () => {
     expect(isAfterReplyMode("handoff")).toBe(true);
     expect(isAfterReplyMode("ai_drafts")).toBe(true);

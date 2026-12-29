@@ -9,7 +9,7 @@ const patch = z.object({
   /** YYYY-MM-DD, or null to clear the due date. */
   dueDay: z.string().max(10).nullable().optional(),
   timeZone: z.string().max(64).nullable().optional(),
-  assigneeId: z.string().uuid().nullable().optional(),
+  assigneeId: z.uuid().nullable().optional(),
   completed: z.boolean().optional(),
 });
 

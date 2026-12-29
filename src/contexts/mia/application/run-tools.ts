@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { AgentTool } from "@/contexts/ai/application/agent-ports";
+import { agentTool, type AgentTool } from "@/contexts/ai/application/agent-ports";
 import { fence } from "@/contexts/ai/domain/prompt-fence";
 import { BRAIN_FIELDS, brainFieldValue } from "@/contexts/brain/domain/brain-fields";
 import { BRAIN_ITEM_KINDS, SINGLE_ITEM_KIND, type BrainItemKind } from "@/contexts/brain/domain/brain-kinds";
@@ -25,7 +25,7 @@ export interface RunState {
 }
 
 export interface StepTools {
-  tools: AgentTool<never>[];
+  tools: AgentTool[];
   /** Filled while the tools run, and stored with the step in one transaction, so a retried step writes nothing twice. */
   pending: NewSuggestion[];
   finished: () => boolean;
@@ -56,10 +56,8 @@ const SUGGEST = z.object({
   fields: z.array(FIELD).max(40),
 });
 
-const asTool = <I,>(tool: AgentTool<I>) => tool as unknown as AgentTool<never>;
-
 function fetchPageTool(ctx: ToolContext) {
-  return asTool<{ url: string }>({
+  return agentTool({
     name: "fetch_page",
     description: "Reads one page. It takes the address you were given, or a link listed in an earlier result.",
     input: z.object({ url: z.string() }),
@@ -91,7 +89,7 @@ function fetchPageTool(ctx: ToolContext) {
 }
 
 function suggestTool(ctx: ToolContext, pending: NewSuggestion[]) {
-  return asTool<z.infer<typeof SUGGEST>>({
+  return agentTool({
     name: "suggest_item",
     description: "Offers one Brain item to a person, who reviews it before anything is saved.",
     input: SUGGEST,
@@ -145,7 +143,7 @@ export function runTools(ctx: ToolContext): StepTools {
     fetch_page: () => fetchPageTool(ctx),
     suggest_item: () => suggestTool(ctx, pending),
     finish: () =>
-      asTool<Record<string, never>>({
+      agentTool({
         name: "finish",
         description: "Ends the job. Call it when you have suggested what you found.",
         input: z.object({}),

@@ -12,7 +12,6 @@ const aiOff = {
 };
 
 /** Needs TEST_DATABASE_URL pointing at a migrated Postgres. Uses the fake provider and a stubbed AI answerer, no network. */
-
 describeDb("grid enrichment runs", () => {
   const sql = testSql({ max: 4 });
   const SECRET = "sk-test-secret-0123456789";

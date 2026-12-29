@@ -61,7 +61,7 @@ describe("documentation links", () => {
         if (anchor && path.endsWith(".md") && !anchors(path).has(anchor)) broken.push(`${relative(root, file)} -> ${link} (missing heading)`);
       }
     }
-    expect(broken).toEqual([]);
+    expect(broken, "Point the link at a file and heading that exist.").toEqual([]);
   });
 
   it("links the responsible-use page from the README", () => {

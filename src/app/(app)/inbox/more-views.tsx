@@ -5,6 +5,7 @@ import Link from "next/link";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/components/ui/utils";
+import { nounFor } from "@/shared/format-number";
 
 export interface MoreView {
   href: string;
@@ -51,7 +52,7 @@ export function MoreViews({ items }: { items: MoreView[] }) {
  * the tooltip names what counts as automated.
  */
 export function HiddenAutomated({ count, href }: { count: number; href: string }) {
-  const noun = count === 1 ? "conversation" : "conversations";
+  const noun = nounFor(count, "conversation");
   return (
     <Tooltip>
       <TooltipTrigger

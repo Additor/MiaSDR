@@ -75,7 +75,7 @@ function headerMap(headers: GmailPart["headers"]): Map<string, string> {
 
 /** Every value of a header that may repeat (Resent-Cc appears once per resend). */
 function headerValues(headers: GmailPart["headers"], name: string): string[] {
-  return (headers ?? []).filter((h) => h.name?.toLowerCase() === name && h.value).map((h) => h.value!);
+  return (headers ?? []).flatMap((h) => (h.name?.toLowerCase() === name && h.value ? [h.value] : []));
 }
 
 function stripAngles(value: string | undefined): string | null {
@@ -97,7 +97,7 @@ function parseAddress(raw: string): { email: string; name: string | null } {
   const angle = /<([^<>]*)>\s*$/.exec(text);
   if (angle) {
     const name = decodeEncodedWords(text.slice(0, angle.index).trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1")).trim();
-    return { email: angle[1]!.trim().toLowerCase(), name: name || null };
+    return { email: angle[1].trim().toLowerCase(), name: name || null };
   }
   return { email: text.replace(/^"|"$/g, "").toLowerCase(), name: null };
 }
@@ -111,10 +111,10 @@ export function decodeEncodedWords(value: string): string {
   for (const m of value.matchAll(word)) {
     const gap = value.slice(last, m.index);
     out += previousWasWord && /^\s*$/.test(gap) ? "" : gap;
-    const charset = m[1]!.replace(/\*.*$/, "");
-    const bytes = m[2]!.toLowerCase() === "b" ? Buffer.from(m[3]!, "base64") : qDecode(m[3]!);
+    const charset = m[1].replace(/\*.*$/, "");
+    const bytes = m[2].toLowerCase() === "b" ? Buffer.from(m[3], "base64") : qDecode(m[3]);
     out += decodeBytes(bytes, charset);
-    last = m.index! + m[0].length;
+    last = m.index + m[0].length;
     previousWasWord = true;
   }
   return out + value.slice(last);
@@ -123,7 +123,7 @@ export function decodeEncodedWords(value: string): string {
 function qDecode(text: string): Buffer {
   const bytes: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+    const ch = text[i];
     if (ch === "_") bytes.push(0x20);
     else if (ch === "=" && /^[0-9a-fA-F]{2}$/.test(text.slice(i + 1, i + 3))) {
       bytes.push(parseInt(text.slice(i + 1, i + 3), 16));
@@ -161,7 +161,7 @@ export function htmlToText(html: string): string {
     .replace(/<[^>]*>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
       if (body[0] === "#") {
-        const code = body[1]!.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        const code = body[1].toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
         return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
       }
       return ENTITIES[body.toLowerCase()] ?? whole;

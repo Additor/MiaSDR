@@ -10,3 +10,9 @@
 export function testHelpersBuilt(): boolean {
   return process.env.NODE_ENV !== "production" || process.env.E2E_BUILD === "1";
 }
+
+/** The fake providers' controls and the resettable rate limits: E2E_FAKE_CONTROLS=1 in a build with test helpers. */
+export const fakeControlsOn = (): boolean => testHelpersBuilt() && process.env.E2E_FAKE_CONTROLS === "1";
+
+/** The route that puts a message in a fake inbox: E2E_DEV_HELPERS=1 in a build with test helpers. */
+export const devHelpersOn = (): boolean => testHelpersBuilt() && process.env.E2E_DEV_HELPERS === "1";

@@ -1,12 +1,13 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { ConflictError, ValidationError } from "@/shared/errors";
-import { db, type DbTx } from "@/platform/db/client";
+import { db } from "@/platform/db/client";
 import { gridCellRuns, gridColumns, gridJobs, gridRows, gridTables } from "@/platform/db/schema";
 import { GRID_LIMITS } from "../../application/limits";
 import type { ColumnRow, GridRunStore, JobCounts } from "../application/enrichment-ports";
 import { CHUNK, DUE_SKEW_MS, enqueueIn, markQueued, markSkippedIn, pendingIn, requeuedState, toColumn } from "./enrichment-store-shared";
+import { rowsOf } from "@/platform/db/sql-values";
+import { sqlState } from "@/platform/db/errors";
 
-type Tx = DbTx;
 
 export const drizzleGridRunStore: GridRunStore = {
   async fillOutputFromLedger(organizationId, tableId, { runnerKey, outputKey, columnKey }) {
@@ -83,7 +84,7 @@ export const drizzleGridRunStore: GridRunStore = {
         return { inserted, updated };
       });
     } catch (error) {
-      if ((error as { code?: string; cause?: { code?: string } })?.code === "23505" || (error as { cause?: { code?: string } })?.cause?.code === "23505") {
+      if (sqlState(error) === "23505") {
         throw new ConflictError("A column with that key already exists. Try again.");
       }
       throw error;
@@ -96,7 +97,7 @@ export const drizzleGridRunStore: GridRunStore = {
   },
 
   async pendingCells(organizationId) {
-    return pendingIn(db as unknown as Tx, organizationId);
+    return pendingIn(db, organizationId);
   },
 
   async markSkipped(organizationId, tableId, cells, now) {
@@ -133,7 +134,7 @@ export const drizzleGridRunStore: GridRunStore = {
         .update(gridJobs)
         // The state of the failed tries stays, so a retry does not pay again for the steps that already missed. The
         // fresh flag goes, so the retry reuses the answers the failed run paid for, and the cell gets its free waits back.
-        .set({ status: "queued", attempts: 0, error: null, providerState: requeuedState, lockedAt: null, runAfter: new Date(options.now.getTime() - DUE_SKEW_MS), updatedAt: new Date() })
+        .set({ status: "queued", attempts: 0, error: null, providerState: requeuedState, lockedAt: null, claimToken: null, runAfter: new Date(options.now.getTime() - DUE_SKEW_MS), updatedAt: new Date() })
         .where(and(...where))
         .returning({ rowId: gridJobs.rowId, columnKey: gridJobs.columnKey });
       await markQueued(tx, organizationId, tableId, rows);
@@ -167,18 +168,18 @@ export const drizzleGridRunStore: GridRunStore = {
       .orderBy(asc(gridTables.name), asc(gridColumns.name));
     let pendingCells = 0;
     if (columns.length > 0) {
-      const [row] = (await db.execute(sql`
+      const [row] = rowsOf<{ n: number }>(await db.execute(sql`
         select count(*)::int as n from ${gridJobs}
         where organization_id = ${organizationId} and status in ('queued', 'running', 'waiting')
           and (table_id, column_key) in (${sql.join(columns.map((c) => sql`(${c.tableId}::uuid, ${c.key})`), sql`, `)})
-      `)) as unknown as Array<{ n: number }>;
+      `));
       pendingCells = row?.n ?? 0;
     }
     return { columns: columns.map((c) => ({ tableId: c.tableId, tableName: c.tableName, columnName: c.columnName, waterfall: c.type === "waterfall" })), pendingCells };
   },
 
   async providerUsage(organizationId, since) {
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<{ provider: string; calls: number; hits: number; misses: number; errors: number; reused: number; credits: number; cost_cents: number; p50: number | null }>(await db.execute(sql`
       select provider,
         count(*) filter (where not reused and outcome in ('hit', 'miss', 'error'))::int as calls,
         count(*) filter (where not reused and outcome = 'hit')::int as hits,
@@ -192,7 +193,7 @@ export const drizzleGridRunStore: GridRunStore = {
       where organization_id = ${organizationId} and provider is not null and created_at > ${since.toISOString()}::timestamptz
       group by provider
       order by provider
-    `)) as unknown as Array<{ provider: string; calls: number; hits: number; misses: number; errors: number; reused: number; credits: number; cost_cents: number; p50: number | null }>;
+    `));
     return rows.map((r) => ({
       provider: r.provider,
       calls: r.calls,

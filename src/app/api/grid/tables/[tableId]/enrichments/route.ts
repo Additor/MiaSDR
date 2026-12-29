@@ -4,7 +4,7 @@ import { MAX_COST_CENTS, MAX_CREDITS, MAX_DELAY_SECONDS, MAX_REUSE_DAYS } from "
 import { gridColumnDeps } from "@/contexts/grid/enrichment/infrastructure/enrichment-composition";
 import { withActor } from "@/app/_lib/api";
 
-const placement = { afterColumnId: z.string().uuid().optional(), autoRun: z.boolean().optional(), delaySeconds: z.number().int().min(0).max(MAX_DELAY_SECONDS).optional(), reuseDays: z.number().int().min(0).max(MAX_REUSE_DAYS).optional(),
+const placement = { afterColumnId: z.uuid().optional(), autoRun: z.boolean().optional(), delaySeconds: z.number().int().min(0).max(MAX_DELAY_SECONDS).optional(), reuseDays: z.number().int().min(0).max(MAX_REUSE_DAYS).optional(),
   settledStatuses: z.array(z.enum(["valid", "invalid", "catch_all", "unknown", "disposable"])).min(1).max(5).optional(),
 };
 
@@ -35,7 +35,7 @@ export const POST = async (request: Request, { params }: RouteContext<"/api/grid
 
 // Strict: a field this route does not change is refused, never dropped with a 200.
 const patch = z.strictObject({
-  columnId: z.string().uuid(),
+  columnId: z.uuid(),
   inputs: z.record(z.string(), z.string()).optional(),
   autoRun: z.boolean().optional(),
   delaySeconds: z.number().int().min(0).max(MAX_DELAY_SECONDS).optional(),

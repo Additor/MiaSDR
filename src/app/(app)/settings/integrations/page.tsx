@@ -11,6 +11,7 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { IntegrationsPanel } from "./integrations-panel";
 import { AdminNotice } from "../admin-notice";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Integrations" };
 
@@ -30,5 +31,5 @@ async function Integrations() {
   if (!isOwnerOrAdmin(ctx.role)) return <AdminNotice action="see or change integrations" replacesPage />;
   const [accounts, status] = await Promise.all([listIntegrations(integrationDeps(), toActor(ctx)), aiStatus(toActor(ctx).organizationId)]);
   const providers = MANAGED_PROVIDERS.map((p) => ({ key: p.key, label: p.label, description: p.description, fields: p.fields }));
-  return <IntegrationsPanel accounts={JSON.parse(JSON.stringify(accounts))} providers={providers} aiOn={aiIsOn(status)} />;
+  return <IntegrationsPanel accounts={toJson(accounts)} providers={providers} aiOn={aiIsOn(status)} />;
 }

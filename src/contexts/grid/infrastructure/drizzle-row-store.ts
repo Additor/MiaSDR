@@ -2,7 +2,8 @@ import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { gridColumns, gridJobs, gridRows, gridTables } from "@/platform/db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "@/shared/errors";
-import type { CellEdit, ColumnRecord, RowRecord, RowStore, SkippedCell } from "../application/ports";
+import { asColumn } from "./drizzle-column-store";
+import type { CellEdit, RowRecord, RowStore, SkippedCell } from "../application/ports";
 import { sameCellValue } from "../domain/cell-compare";
 import { isInitialPlaceholderRow, isInitialSeedColumn } from "../domain/import-plan";
 import { formatChangeCursor, parseChangeCursor } from "../domain/change-cursor";
@@ -11,6 +12,8 @@ import { drizzleColumnStore } from "./drizzle-column-store";
 import { pasteBlock } from "./drizzle-paste-store";
 import { asRow, mergeEdits, patchCells, type Tx } from "./row-sql";
 import { buildOrderBy, buildWhere } from "./view-sql";
+import { chunks } from "@/shared/chunks";
+import { formatCount } from "@/shared/format-number";
 
 /**
  * The changes feed (see domain/change-cursor.ts for the cursor). A version comes from nextval() when a
@@ -35,12 +38,6 @@ async function snapshotHorizon(): Promise<number> {
   const rows = await db.execute<{ x: string }>(sql`select pg_snapshot_xmin(pg_current_snapshot())::text as x`);
   return Number(rows[0].x);
 }
-
-const chunked = <T>(items: readonly T[], size: number): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-};
 
 const inTable = (organizationId: string, tableId: string) => and(eq(gridRows.organizationId, organizationId), eq(gridRows.tableId, tableId));
 
@@ -74,7 +71,7 @@ export const drizzleRowStore: RowStore = {
 
   async listByIds(organizationId, tableId, ids) {
     const out: RowRecord[] = [];
-    for (const part of chunked([...new Set(ids)], ID_CHUNK)) {
+    for (const part of chunks([...new Set(ids)], ID_CHUNK)) {
       const rows = await db.select().from(gridRows).where(and(inTable(organizationId, tableId), inArray(gridRows.id, part)));
       out.push(...rows.map(asRow));
     }
@@ -83,7 +80,7 @@ export const drizzleRowStore: RowStore = {
 
   async countByIds(organizationId, tableId, ids) {
     let total = 0;
-    for (const part of chunked([...new Set(ids)], ID_CHUNK)) {
+    for (const part of chunks([...new Set(ids)], ID_CHUNK)) {
       const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(gridRows).where(and(inTable(organizationId, tableId), inArray(gridRows.id, part)));
       total += row?.n ?? 0;
     }
@@ -161,7 +158,7 @@ export const drizzleRowStore: RowStore = {
     return db.transaction(async (tx) => {
       if (!(await lockTable(tx, organizationId, tableId))) throw new NotFoundError("Table not found");
       const existing = await rowCount(tx, organizationId, tableId);
-      if (existing + count > maxRows) throw new ConflictError(`A table can hold at most ${maxRows.toLocaleString("en-US")} rows.`);
+      if (existing + count > maxRows) throw new ConflictError(`A table can hold at most ${formatCount(maxRows)} rows.`);
       const start = await maxPosition(tx, organizationId, tableId);
       const rows = await tx
         .insert(gridRows)
@@ -192,7 +189,8 @@ export const drizzleRowStore: RowStore = {
         const current = byId.get(edit.rowId);
         if (!current) {
           // A row that is gone (deleted by someone else) skips the cells that asked for a compare-and-set.
-          if (edit.expected && Object.keys(edit.set).every((key) => key in edit.expected!)) {
+          const { expected } = edit;
+          if (expected && Object.keys(edit.set).every((key) => key in expected)) {
             for (const key of Object.keys(edit.set)) skipped.push({ rowId: edit.rowId, columnKey: key, current: null });
             continue;
           }
@@ -257,11 +255,11 @@ export const drizzleRowStore: RowStore = {
         .limit(2);
       const placeholder = isInitialPlaceholderRow(firstRows) ? firstRows[0] : null;
 
-      const write = build({ columns: columns as ColumnRecord[], canReuseSeed: placeholder !== null && isInitialSeedColumn(columns) });
+      const write = build({ columns: columns, canReuseSeed: placeholder !== null && isInitialSeedColumn(columns) });
       const created = write.newColumns.filter((c) => !c.reuseExisting).length;
       if (columns.length + created > limits.maxColumns) throw new ConflictError(`A table can have at most ${limits.maxColumns} columns.`);
       const existing = await rowCount(tx, organizationId, tableId);
-      if (existing + write.records.length > limits.maxRows) throw new ConflictError(`A table can hold at most ${limits.maxRows.toLocaleString("en-US")} rows. Delete rows or import into another table.`);
+      if (existing + write.records.length > limits.maxRows) throw new ConflictError(`A table can hold at most ${formatCount(limits.maxRows)} rows. Delete rows or import into another table.`);
 
       let position = columns.reduce((max, c) => Math.max(max, c.position), 0);
       for (const column of write.newColumns) {
@@ -278,7 +276,7 @@ export const drizzleRowStore: RowStore = {
 
       const start = await maxPosition(tx, organizationId, tableId);
       let inserted = 0;
-      for (const part of chunked(write.records, INSERT_CHUNK)) {
+      for (const part of chunks(write.records, INSERT_CHUNK)) {
         await tx.insert(gridRows).values(part.map((cells, j) => ({ organizationId, tableId, position: start + inserted + j + 1, cells, cellMeta: {} })));
         inserted += part.length;
       }
@@ -337,9 +335,9 @@ export const drizzleRowStore: RowStore = {
         .where(inTable(organizationId, tableId))
         .orderBy(asc(gridRows.position), asc(gridRows.id))
         .for("update");
-      const ids = pick(rows, column as unknown as ColumnRecord);
+      const ids = pick(rows, asColumn(column));
       const deleted: string[] = [];
-      for (const part of chunked(ids, ID_CHUNK)) {
+      for (const part of chunks(ids, ID_CHUNK)) {
         const removed = await tx.delete(gridRows).where(and(inTable(organizationId, tableId), inArray(gridRows.id, part))).returning({ id: gridRows.id });
         deleted.push(...removed.map((r) => r.id));
       }

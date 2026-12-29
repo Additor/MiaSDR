@@ -1,3 +1,5 @@
+import { COUNTED_SEND_STATUSES } from "@/contexts/outreach/domain/counted-sends";
+
 /**
  * Allowed status transitions of a `send_attempts` row (email and LinkedIn replies).
  * `sent`, `reconciled` and `failed` are final. Only the worker that made the call writes `sent`, from `sending`.
@@ -29,4 +31,4 @@ export function canMoveAttempt(from: AttemptStatus, to: AttemptStatus): boolean 
 }
 
 /** Attempts that sent or may have sent. A definite refusal used no quota. */
-export const ATTEMPT_COUNTED: readonly AttemptStatus[] = ["sending", "sent", "delivery_uncertain", "reconciled"];
+export const ATTEMPT_COUNTED: readonly AttemptStatus[] = COUNTED_SEND_STATUSES;

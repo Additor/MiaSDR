@@ -1,12 +1,13 @@
 "use client";
 
 import { FlaskConicalIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useAfterRender } from "@/app/_lib/use-after-render";
 import type { AiStatus } from "@/contexts/integrations/domain/ai-status";
 import { gridRequest, gridUrl } from "../_lib/data/client";
 import { useCellRequest } from "../_lib/data/cell-request";
@@ -15,6 +16,7 @@ import { delaySecondsOf } from "../_lib/data/run-request";
 import type { GridColumn } from "../_lib/data/types";
 import { ItemSelect } from "./form-bits";
 import { CreateFooter, createColumn, RunTiming } from "./runner-form-parts";
+import { useLoad } from "@/app/_lib/use-load";
 
 interface Props {
   tableId: string;
@@ -124,18 +126,15 @@ export function AiDialog({ tableId, columns, column, afterColumnId, firstRowId, 
   const [ai, setAi] = useState<{ status: AiStatus; off: string | null } | null>(null);
   const [preview, setPreview] = useState<{ draft: string; result: Preview | null; error: string | null } | null>(null);
   const [testing, setTesting] = useState(false);
+  const afterRender = useAfterRender();
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   // What the column runs on, so the person knows which model answers before anything spends.
-  useEffect(() => {
-    let cancelled = false;
-    void gridRequest<{ status: AiStatus; off: string | null }>("/api/grid/ai-status", "GET").then((res) => {
-      if (!cancelled && res.ok && res.data) setAi(res.data);
-    });
-    return () => {
-      cancelled = true;
-    };
+  const readAi = useCallback(async () => {
+    const res = await gridRequest<{ status: AiStatus; off: string | null }>("/api/grid/ai-status", "GET");
+    return res.ok ? () => setAi(res.data) : null;
   }, []);
+  useLoad(readAi);
 
   const sources = columns.filter((c) => c.id !== column?.id);
   const keysOk = outputs.every((o) => /^[a-z][A-Za-z0-9_]{0,39}$/.test(o.key)) && new Set(outputs.map((o) => o.key)).size === outputs.length;
@@ -185,7 +184,7 @@ export function AiDialog({ tableId, columns, column, afterColumnId, firstRowId, 
     const next = `${before}${pad}${token}${prompt.slice(end)}`;
     setPrompt(next);
     const caret = start + pad.length + token.length;
-    requestAnimationFrame(() => {
+    afterRender(() => {
       el?.focus();
       el?.setSelectionRange(caret, caret);
     });

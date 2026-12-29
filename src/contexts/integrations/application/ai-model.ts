@@ -2,6 +2,7 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { ForbiddenError, ValidationError, type Actor } from "@/shared/errors";
 import type { AiStatus } from "../domain/ai-status";
 import { aiConnection, effectiveAiModel, pickActiveAiConnection, type AiConnectionKey, type AiConnectionSpec } from "../domain/ai-connections";
+import { must } from "@/shared/must";
 
 export { DEFAULT_AI_MODEL, KNOWN_AI_MODELS } from "../domain/ai-connections";
 
@@ -125,12 +126,12 @@ async function load(deps: AiModelDeps, actor: Actor, connection?: string) {
 export async function getAiModel(deps: AiModelDeps, actor: Actor, query: { connection?: string } = {}): Promise<AiModelView> {
   requireAdmin(actor);
   const { accounts, active, target } = await load(deps, actor, query.connection);
-  const connections = accounts.map((a) => ({ key: a.key, label: aiConnection(a.key)!.label }));
+  const connections = accounts.map((a) => ({ key: a.key, label: must(aiConnection(a.key), "a known AI connection").label }));
   const status: AiStatus = deps.skipLive ? { state: "demo" } : aiStatusOf(accounts, deps.envModel, deps.decrypt);
   if (!target) {
     return { status, connected: false, connections, active: null, connection: null, model: null, effective: null, defaultModel: null, choices: [], live: false, keyRejected: false, notice: "Connect an AI provider above, then choose a model here." };
   }
-  const spec = aiConnection(target.key)!;
+  const spec = must(aiConnection(target.key), "a known AI connection");
   const effective = effectiveAiModel(spec, target.model, deps.envModel);
   const base = { status, connected: true, connections, active: active?.key ?? null, connection: target.key, model: target.model, effective, defaultModel: effectiveAiModel(spec, null, deps.envModel) };
   const result = await liveChoices(deps, spec, target);
@@ -149,7 +150,7 @@ export async function setAiModel(deps: AiModelDeps, actor: Actor, input: { conne
   requireAdmin(actor);
   const { active, target } = await load(deps, actor, input.connection);
   if (!target) throw new ValidationError("Connect an AI provider before you choose a model.");
-  const spec = aiConnection(target.key)!;
+  const spec = must(aiConnection(target.key), "a known AI connection");
   const model = input.model?.trim() || null;
   if (model === null && !spec.defaultModel) throw new ValidationError(`${spec.label} has no default model. Pick one from the list.`);
   if (model !== null && !MODEL_ID.test(model)) throw new ValidationError("That is not a valid model ID. Pick one from the list.");

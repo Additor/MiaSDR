@@ -5,16 +5,16 @@ import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
 import { suppressionList } from "@/platform/db/schema";
 import { removeSettingsSuppression } from "@/contexts/people/infrastructure/reachability";
 import type { SuppressionListStore, SuppressionReason, SuppressionRow } from "../application/suppression-list";
+import { suppressionReasonsBlocking } from "@/contexts/people/domain/reachability";
+import { likeContains } from "@/shared/like";
 
 const columns = { id: suppressionList.id, email: suppressionList.email, reason: suppressionList.reason, note: suppressionList.note, addedInSettings: suppressionList.addedInSettings, createdAt: suppressionList.createdAt };
 const toRow = (row: { id: string; email: string; reason: string; note: string | null; addedInSettings: boolean; createdAt: Date }): SuppressionRow => ({ ...row, reason: row.reason as SuppressionReason });
 
-/** `%` and `_` in a search are literal. */
-const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export const drizzleSuppressionListStore: SuppressionListStore = {
   async list(organizationId, { q, limit, offset }) {
-    const where = and(eq(suppressionList.organizationId, organizationId), q ? like(suppressionList.email, `%${escapeLike(q)}%`) : undefined);
+    const where = and(eq(suppressionList.organizationId, organizationId), q ? like(suppressionList.email, likeContains(q)) : undefined);
     const [rows, [{ total }]] = await Promise.all([
       db.select(columns).from(suppressionList).where(where).orderBy(desc(suppressionList.createdAt), suppressionList.email).limit(limit).offset(offset),
       db.select({ total: sql<number>`count(*)::int` }).from(suppressionList).where(where),
@@ -22,12 +22,12 @@ export const drizzleSuppressionListStore: SuppressionListStore = {
     return { rows: rows.map(toRow), total };
   },
 
-  async existing(organizationId, emails) {
+  async blockedEverywhere(organizationId, emails) {
     if (emails.length === 0) return new Set();
     const rows = await db
       .select({ email: suppressionList.email })
       .from(suppressionList)
-      .where(and(eq(suppressionList.organizationId, organizationId), inArray(suppressionList.email, [...emails])));
+      .where(and(eq(suppressionList.organizationId, organizationId), inArray(suppressionList.email, [...emails]), inArray(suppressionList.reason, suppressionReasonsBlocking("linkedin"))));
     return new Set(rows.map((r) => r.email));
   },
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -95,7 +95,7 @@ function AmountEditor({ deal, save, close }: EditorProps & { deal: SummaryDeal; 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function onSubmit(event: FormEvent) {
+  async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     const typed = amount.trim();
     if (typed === initial && (typed === "" || currency === deal.currency)) return close(false);
@@ -141,7 +141,7 @@ function OwnerEditor({ value, items, save, close }: EditorProps & { value: strin
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function onSubmit(event: FormEvent) {
+  async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     if (owner === value) return close(false);
     setPending(true);

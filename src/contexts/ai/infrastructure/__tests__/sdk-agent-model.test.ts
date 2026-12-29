@@ -2,7 +2,7 @@ import { APICallError } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { AgentChatRequest, AgentTool } from "../../application/agent-ports";
+import { agentTool, type AgentChatRequest, type AgentTool } from "../../application/agent-ports";
 import { buildAgentModel, SdkAgentModel } from "../sdk-agent-model";
 import { AI_CONNECTIONS } from "@/contexts/integrations/domain/ai-connections";
 
@@ -11,7 +11,8 @@ const usage = { inputTokens: { total: 130, noCache: 100, cacheRead: 20, cacheWri
 const answer = (content: unknown[], unified: string) => ({ content, finishReason: { unified, raw: undefined }, usage, warnings: [] });
 
 const called = vi.fn(async (input: { name: string }) => `read ${input.name}`);
-const lookup: AgentTool<{ name: string }> = { name: "lookup", description: "Reads one thing.", input: z.object({ name: z.string() }), execute: called };
+const named = (execute: (input: { name: string }, signal?: AbortSignal) => Promise<string>, name = "lookup"): AgentTool => agentTool({ name, description: "Reads one thing.", input: z.object({ name: z.string() }), execute });
+const lookup = named(called);
 
 const modelWith = (doGenerate: () => unknown) => new SdkAgentModel({ sdkModel: new MockLanguageModelV4({ doGenerate: doGenerate as never }), provider: "anthropic", model: "m", label: "Anthropic", cacheProvider: "anthropic" });
 
@@ -19,7 +20,7 @@ const request = {
   task: "mia.brain_fill" as const,
   system: [{ text: "Be careful." }],
   messages: [{ role: "user", content: "Start." }],
-  tools: [lookup as unknown as AgentTool<never>],
+  tools: [lookup],
   maxTokens: 1000,
   timeoutMs: 5000,
 };
@@ -50,10 +51,10 @@ describe("SdkAgentModel", () => {
 
   it("marks system text cacheable and sends only the tools a step allows", async () => {
     const doGenerate = vi.fn(async () => answer([{ type: "text", text: "Hi" }], "stop"));
-    const other: AgentTool<{ name: string }> = { ...lookup, name: "other" };
+    const other = named(called, "other");
     await new SdkAgentModel({ sdkModel: new MockLanguageModelV4({ doGenerate: doGenerate as never }), provider: "anthropic", model: "m", label: "Anthropic", cacheProvider: "anthropic" }).step({
       ...request,
-      tools: [lookup, other] as unknown as AgentTool<never>[],
+      tools: [lookup, other],
       activeTools: ["other"],
     });
     const options = (doGenerate.mock.calls as unknown as Array<[{ prompt: Array<{ role: string; providerOptions?: unknown }>; tools: Array<{ name: string }> }]>)[0][0];
@@ -62,36 +63,32 @@ describe("SdkAgentModel", () => {
   });
 
   it("returns a tool's failure to the model and says the call failed", async () => {
-    const failing: AgentTool<{ name: string }> = { ...lookup, execute: async () => { throw new Error("nope"); } };
+    const failing = named(async () => { throw new Error("nope"); });
     const model = modelWith(async () => answer([{ type: "tool-call", toolCallId: "c1", toolName: "lookup", input: '{"name":"x"}' }], "tool-calls"));
-    const result = await model.step({ ...request, tools: [failing as unknown as AgentTool<never>] });
+    const result = await model.step({ ...request, tools: [failing] });
     expect(result.toolCalls).toEqual([{ name: "lookup", failed: true }]);
     expect(JSON.stringify(result.messages)).toContain("nope");
   });
 
   it("marks only the call that failed when a tool runs twice in one step", async () => {
-    const once: AgentTool<{ name: string }> = {
-      ...lookup,
-      execute: async ({ name }) => {
-        if (name === "bad") throw new Error("nope");
-        return "ok";
-      },
-    };
+    const once = named(async ({ name }) => {
+      if (name === "bad") throw new Error("nope");
+      return "ok";
+    });
     const model = modelWith(async () => answer([{ type: "tool-call", toolCallId: "c1", toolName: "lookup", input: '{"name":"good"}' }, { type: "tool-call", toolCallId: "c2", toolName: "lookup", input: '{"name":"bad"}' }], "tool-calls"));
-    const result = await model.step({ ...request, tools: [once as unknown as AgentTool<never>] });
+    const result = await model.step({ ...request, tools: [once] });
     expect(result.toolCalls).toEqual([{ name: "lookup", failed: false }, { name: "lookup", failed: true }]);
   });
 
   it("ends a tool's wait when the step's time is up, so the step cannot outlast its timeout", async () => {
-    const waits: AgentTool<{ name: string }> = {
-      ...lookup,
-      execute: (_input, signal) =>
+    const waits = named(
+      (_input, signal) =>
         new Promise((_resolve, reject) => {
           signal?.addEventListener("abort", () => reject(new Error("stopped")));
         }),
-    };
+    );
     const model = modelWith(async () => answer([{ type: "tool-call", toolCallId: "c1", toolName: "lookup", input: '{"name":"x"}' }], "tool-calls"));
-    const result = await model.step({ ...request, tools: [waits as unknown as AgentTool<never>], timeoutMs: 20 });
+    const result = await model.step({ ...request, tools: [waits], timeoutMs: 20 });
     expect(result.toolCalls).toEqual([{ name: "lookup", failed: true }]);
   });
 
@@ -135,7 +132,7 @@ describe("SdkAgentModel.chat", () => {
     task: "mia.chat",
     system: [{ text: "Be careful." }],
     messages: [{ role: "user", content: "Who is Ana?" }],
-    tools: [lookup as unknown as AgentTool<never>],
+    tools: [lookup],
     maxSteps: 6,
     maxTokens: 1000,
     turnTokens: 60_000,

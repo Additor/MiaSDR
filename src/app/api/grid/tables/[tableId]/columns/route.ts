@@ -17,10 +17,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/grid/tables
       name: body.name,
       type: body.type,
       config: body.config ?? undefined,
-      autoRun: body.autoRun as boolean | undefined,
+      autoRun: body.autoRun,
       afterColumnId: body.afterColumnId === undefined ? undefined : idField(body.afterColumnId, "afterColumnId"),
       beforeColumnId: body.beforeColumnId === undefined ? undefined : idField(body.beforeColumnId, "beforeColumnId"),
-      copyValuesFrom: body.copyValuesFrom as string | undefined,
+      copyValuesFrom: body.copyValuesFrom,
     });
   }, 201);
 }

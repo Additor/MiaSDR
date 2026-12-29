@@ -33,7 +33,8 @@ const MEMBER_PATHS: Array<[RegExp, "sales_navigator" | "recruiter"]> = [
   [/^\/talent\/(?:profile\/|hire\/[^/]+\/profile\/)([^?/#]+)/i, "recruiter"],
 ];
 
-function segmentId(segment: string): string {
+/** The member id of a path segment: percent-decoded, cut at the first comma. */
+export function segmentId(segment: string): string {
   let decoded = segment;
   try {
     decoded = decodeURIComponent(segment);
@@ -43,7 +44,7 @@ function segmentId(segment: string): string {
   return decoded.split(",")[0];
 }
 
-const isLinkedinHost = (host: string) => host === "linkedin.com" || host.endsWith(".linkedin.com");
+export const isLinkedinHost = (host: string) => host === "linkedin.com" || host.endsWith(".linkedin.com");
 
 /**
  * Reads a LinkedIn value from an import cell or a form. A profile URL (or a

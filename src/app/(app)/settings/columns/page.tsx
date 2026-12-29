@@ -8,6 +8,7 @@ import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { ColumnsPanel } from "./columns-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Custom fields" };
 
@@ -29,5 +30,5 @@ async function Columns() {
     listCustomColumns(customColumnStore, actor, { entity: "people", includeArchived: true }),
     listCustomColumns(customColumnStore, actor, { entity: "companies", includeArchived: true }),
   ]);
-  return <ColumnsPanel canManage={isOwnerOrAdmin(actor.role)} initial={JSON.parse(JSON.stringify({ people, companies }))} />;
+  return <ColumnsPanel canManage={isOwnerOrAdmin(actor.role)} initial={toJson({ people, companies })} />;
 }

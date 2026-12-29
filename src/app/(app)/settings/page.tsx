@@ -13,7 +13,7 @@ import type { Actor } from "@/shared/errors";
 import { loadSettingsAttention, type AttentionMap } from "./settings-attention";
 import { visibleGroups } from "./settings-nav-config";
 import { openSetupLinks, type SetupLink } from "./settings-setup";
-import { formatCount } from "@/shared/format-number";
+import { countOf } from "@/shared/format-number";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -35,7 +35,7 @@ async function Overview() {
     <div className="stack-section max-w-3xl">
       {setup.length > 0 && <SetupBlock links={setup} />}
       <p role="status" className="text-sm text-muted-foreground">
-        {flagged === 0 ? "Nothing needs attention." : `${formatCount(flagged)} ${flagged === 1 ? "area needs" : "areas need"} attention.`}
+        {flagged === 0 ? "Nothing needs attention." : `${countOf(flagged, "area needs", "areas need")} attention.`}
       </p>
       {visibleGroups(isAdmin).map((group) => (
         <section key={group.label} aria-labelledby={`settings-${group.label}`} className="stack-group">

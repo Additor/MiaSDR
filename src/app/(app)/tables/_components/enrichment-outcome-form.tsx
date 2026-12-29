@@ -17,6 +17,8 @@ import { outcomeOf } from "../_lib/data/outcomes";
 import { guessColumn, lookupCents, lookupPrice, type ActionSpec, type CatalogEntry, type ProviderView } from "../_lib/data/providers";
 import { ColumnChips, ConnectProviders, SetupRow } from "./enrichment-setup";
 import { blockerOf, CheckField, createColumn, CreateFooter, ExtraOutputs, InputFields, SpendAndTiming, type EnrichmentFormProps } from "./runner-form-parts";
+import { must } from "@/shared/must";
+import { columnNameOf } from "@/contexts/grid/domain/column-config";
 
 /** "A, B and C". */
 const listText = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -28,7 +30,7 @@ const listText = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `$
  */
 export function EnrichmentOutcomeForm({ tableId, columns, afterColumnId, onClose, onSaved, actionKey, usable, providers, catalog, loadError, refresh, onBack, backLabel }: EnrichmentFormProps & { actionKey: string; usable: ProviderView[]; providers: ProviderView[]; catalog: CatalogEntry[]; loadError: string | null; refresh: () => Promise<void>; onBack: () => void; backLabel: string }) {
   const cellRequest = useCellRequest();
-  const outcome = outcomeOf(actionKey)!;
+  const outcome = must(outcomeOf(actionKey), "a known outcome");
   const offering = usable.filter((p) => p.actions.some((a) => a.key === actionKey));
   const actionOf = (key: string) => offering.find((p) => p.key === key)?.actions.find((a) => a.key === actionKey);
   // Every vendor that offers this outcome, connected or not.
@@ -81,12 +83,11 @@ export function EnrichmentOutcomeForm({ tableId, columns, afterColumnId, onClose
     [next[i], next[j]] = [next[j], next[i]];
     setPicked(next);
   };
-  const ordered = [...picked.map((k) => offering.find((p) => p.key === k)!).filter(Boolean), ...offering.filter((p) => !picked.includes(p.key))];
+  const ordered = [...picked.flatMap((k) => offering.find((p) => p.key === k) ?? []), ...offering.filter((p) => !picked.includes(p.key))];
 
   const columnName = name.trim() || outcome.column;
   const extraNames = outputSpecs.filter((o) => o.key !== contract.primaryOutput && outputs.includes(o.key)).map((o) => o.name);
   const mapped = inputSpecs.filter((i) => inputs[i.key]);
-  const columnNameOf = (key: string) => columns.find((c) => c.key === key)?.name ?? key;
   const pickedNames = chosen.length > 0 ? picked.map((k) => offering.find((p) => p.key === k)?.name ?? k) : [];
 
   async function save(run: boolean) {
@@ -161,7 +162,7 @@ export function EnrichmentOutcomeForm({ tableId, columns, afterColumnId, onClose
             open={open === "provider"}
             onToggle={() => toggleOpen("provider")}
             summary={pickedNames.length === 0 ? "None ticked" : pickedNames.length === 1 ? <span className="font-medium">{pickedNames[0]}</span> : <span className="font-medium">{pickedNames.join(", then ")}</span>}
-            detail={pickedNames.length === 1 ? lookupPrice(offering.find((p) => p.key === picked[0])!.defaultCostCents, chosen[0]) : pickedNames.length > 1 ? "Tried in order. The first that finds an answer fills the row, and the rest are not asked." : undefined}
+            detail={pickedNames.length === 1 ? lookupPrice(must(offering.find((p) => p.key === picked[0]), "the ticked provider").defaultCostCents, chosen[0]) : pickedNames.length > 1 ? "Tried in order. The first that finds an answer fills the row, and the rest are not asked." : undefined}
           >
             <p className="text-xs text-muted-foreground">{offering.length > 1 ? "Tick another provider to try it when the first finds nothing." : "Connect a second provider to try it when this one finds nothing."}</p>
             <ul className="grid divide-y rounded-lg border">
@@ -205,7 +206,7 @@ export function EnrichmentOutcomeForm({ tableId, columns, afterColumnId, onClose
             open={open === "inputs" || !!uncovered || !!missingInput}
             onToggle={uncovered || missingInput ? undefined : () => toggleOpen("inputs")}
             summary={mapped.length === 0 ? "Nothing mapped yet" : <span className="font-medium">{mapped.map((i) => i.name).join(" + ")}</span>}
-            detail={mapped.length === 0 ? undefined : `From ${listText(mapped.map((i) => columnNameOf(inputs[i.key])))}${preview && !uncovered ? ` · ${coverageText(preview)}` : ""}`}
+            detail={mapped.length === 0 ? undefined : `From ${listText(mapped.map((i) => columnNameOf(columns, inputs[i.key])))}${preview && !uncovered ? ` · ${coverageText(preview)}` : ""}`}
           >
             <InputFields specs={inputSpecs} inputs={inputs} setInputs={setInputs} columns={columns} uncovered={uncovered} missingInput={missingInput} samples={preview?.samples} />
           </SetupRow>

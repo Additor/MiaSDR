@@ -40,9 +40,9 @@ import type {
   ReplyTypeCatalog,
 } from "../application/reply-handling-ports";
 import { byGroupThenOrder, checkReplyTypeChange, lockBeforePick, type ReplyTypeGroup } from "../domain/reply-handling";
-import { afterPersonDecision, afterReopen, afterTypeChange, type WorkflowState } from "../domain/workflow-state";
+import { afterPersonDecision, afterReopen, afterTypeChange } from "../domain/workflow-state";
 import { MARKED_DONE } from "../domain/reply-send";
-import { holdReasonOf, typeRulesOf, type TypeRules } from "../domain/reply-type";
+import { holdReasonOf, typeRulesOf } from "../domain/reply-type";
 import { replyTypeOption, typeChangeFactsOf } from "./type-change-facts-read";
 import { defaultReplyTypeSetId, type Tx } from "./drizzle-thread-store";
 import { advanceConversationContextTx } from "./conversation-context";
@@ -61,8 +61,8 @@ async function replyTypeSetFor(organizationId: string) {
 }
 
 /** The AI instructions of a set. `replyTypeSetFor` makes sure the row exists. */
-async function settingsOf(replyTypeSetId: string): Promise<ReplyHandlingSettingsRow> {
-  const [settings] = await db.select().from(replyHandlingSettings).where(eq(replyHandlingSettings.replyTypeSetId, replyTypeSetId));
+async function settingsOf(organizationId: string, replyTypeSetId: string): Promise<ReplyHandlingSettingsRow> {
+  const [settings] = await db.select().from(replyHandlingSettings).where(and(eq(replyHandlingSettings.organizationId, organizationId), eq(replyHandlingSettings.replyTypeSetId, replyTypeSetId)));
   return {
     draftInstructions: settings.draftInstructions,
     classificationInstructions: settings.classificationInstructions,
@@ -189,7 +189,7 @@ export const drizzleReplyHandlingStore: ReplyHandlingStore = {
         reasoning: c.reasoning,
         error: c.error,
         provider: c.provider,
-        rules: (c.rules as TypeRules | null) ?? null,
+        rules: (c.rules) ?? null,
         proposedSystemRole: subs.find((s) => s.id === c.proposedReplyTypeId)?.systemRole ?? null,
         holdReason: holdReasonOf(response.holdReason),
         stopRequested: response.stopRequested === true,
@@ -294,7 +294,7 @@ export const drizzleReplyHandlingStore: ReplyHandlingStore = {
           replyTypeId: input.replyTypeId,
           replyTypeSource: "human",
           replyTypeLocked,
-          workflowState: afterTypeChange(before.workflowState as WorkflowState, { wantsDraft: decision?.wantsDraft ?? false }),
+          workflowState: afterTypeChange(before.workflowState, { wantsDraft: decision?.wantsDraft ?? false }),
           nextActionAt: null,
         })
         .where(eq(conversations.id, before.id));
@@ -333,7 +333,7 @@ export const drizzleReplyHandlingStore: ReplyHandlingStore = {
         .where(and(eq(replyTypePicks.id, input.replyTypePickId), eq(replyTypePicks.organizationId, input.organizationId)));
       if (!candidate) throw new NotFoundError("AI pick not found");
       const conversation = await lockConversation(tx, input.organizationId, candidate.conversationId);
-      const [cls] = await tx.select().from(replyTypePicks).where(eq(replyTypePicks.id, input.replyTypePickId)).for("update");
+      const [cls] = await tx.select().from(replyTypePicks).where(and(eq(replyTypePicks.organizationId, input.organizationId), eq(replyTypePicks.id, input.replyTypePickId))).for("update");
       if (cls.messageId !== conversation.latestInboundMessageId) throw new ConflictError("Only the pick of the latest inbound message can be undone.");
       if (!cls.appliedGroupKey || !isAppliedPick(cls.status)) throw new ConflictError("This AI pick has no applied change to undo.");
       if (conversation.groupKey !== cls.appliedGroupKey || conversation.replyTypeId !== cls.appliedReplyTypeId) {
@@ -530,12 +530,8 @@ export const drizzleReplyHandlingStore: ReplyHandlingStore = {
           sortOrder: r.sortOrder,
         }))
         .sort(byGroupThenOrder),
-      settings: await settingsOf(replyTypeSetId),
+      settings: await settingsOf(organizationId, replyTypeSetId),
     };
-  },
-
-  async replySettings(organizationId) {
-    return settingsOf(await replyTypeSetFor(organizationId));
   },
 
   async updateSettings(organizationId, patch) {

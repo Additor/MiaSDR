@@ -37,7 +37,6 @@ export const SYSTEM_ROLE_REASONS: Record<SystemRole, string> = {
 };
 
 export const isFollowUpsRule = (value: unknown): value is FollowUpsRule => FOLLOW_UPS_RULES.includes(value as FollowUpsRule);
-export const isSystemRole = (value: unknown): value is SystemRole => SYSTEM_ROLES.includes(value as SystemRole);
 
 /** The rules of a stored type, read from the `reply_types` columns. */
 export const typeRulesOf = (row: { replyDraft: boolean; followUps: string }): TypeRules => ({

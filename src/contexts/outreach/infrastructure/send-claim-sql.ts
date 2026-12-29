@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
-import type { DbHandle, DbTx } from "@/platform/db/client";
+import { db, type DbHandle, type DbTx } from "@/platform/db/client";
 import { campaignEnrollments, sends } from "@/platform/db/schema";
 import { sqlValues } from "@/platform/db/sql-values";
 import { failedOutcome, LIVE_ENROLLMENT_STATUSES } from "../domain/enrollment-status";
@@ -46,8 +46,8 @@ export async function deferUncertainCheck(handle: DbHandle, sendId: string, unti
 }
 
 /** Settles the worker's own claim as failed without counting it: nothing reached the provider. */
-export async function giveBackAttempt(tx: DbHandle, claim: { sendId: string; attempt: number }, error: string) {
-  return tx
+export async function giveBackAttempt(handle: DbHandle, claim: { sendId: string; attempt: number }, error: string) {
+  return handle
     .update(sends)
     .set({ status: "failed", attempt: sql`greatest(${sends.attempt} - 1, 0)`, error })
     .where(ownClaim(claim))
@@ -76,4 +76,20 @@ export async function scheduleRetry(
     .update(campaignEnrollments)
     .set({ nextSendAt: new Date(now.getTime() + retryAfterMinutes * 60_000), updatedAt: now })
     .where(and(eq(campaignEnrollments.id, enrollmentId), inArray(campaignEnrollments.status, [...LIVE_ENROLLMENT_STATUSES])));
+}
+
+type OwnClaim = { sendId: string; attempt: number; enrollmentId: string };
+
+/** The provider refused the claim's send. A claim another worker took over since changes nothing. */
+export async function failClaim(claim: OwnClaim, error: string, now: Date, retryAfterMinutes: number, maxAttempts: number, fatal?: boolean): Promise<void> {
+  await db.transaction(async (tx) => {
+    const moved = await tx.update(sends).set({ status: "failed", error }).where(ownClaim(claim)).returning({ id: sends.id });
+    if (moved.length === 0) return;
+    await scheduleRetry(tx, claim.enrollmentId, claim.attempt, now, retryAfterMinutes, maxAttempts, error, fatal);
+  });
+}
+
+/** The provider took the call and gave no answer, so the send may have gone out. The reconciler or a person settles it. */
+export async function markClaimUnknown(claim: OwnClaim, error: string): Promise<void> {
+  await db.update(sends).set({ status: "unknown", error }).where(ownClaim(claim));
 }

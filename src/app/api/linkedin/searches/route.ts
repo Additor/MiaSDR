@@ -7,7 +7,7 @@ const body = z.object({
   name: z.string(),
   url: z.string(),
   maxResults: z.number().int().optional(),
-  campaignId: z.string().uuid().nullish(),
+  campaignId: z.uuid().nullish(),
 });
 
 export const POST = (request: Request) => withActor(async (actor) => createLinkedInSearch(linkedinSearchDeps(), actor, body.parse(await request.json())), 201);

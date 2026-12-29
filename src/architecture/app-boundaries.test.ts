@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { specifiers, target } from "./context-layers";
 
 /**
  * The public surface of a context for UI code: `src/app` and `src/components`. Pages and route handlers import a context's `domain/` and
@@ -30,12 +31,12 @@ function appFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** The private infrastructure modules `source` imports, as `<context>[/<subdomain>]/infrastructure/<module>`. */
-export function privateImports(source: string): string[] {
+/** The private infrastructure modules `source` imports, by alias or relative path, as `<context>[/<subdomain>]/infrastructure/<module>`. */
+export function privateImports(file: string, source: string): string[] {
   const found = new Set<string>();
-  for (const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)["']@\/contexts\/([a-z]+(?:\/[a-z-]+)?\/infrastructure\/[a-z0-9/-]+)["']/g)) {
-    const imported = m[1];
-    if (/(^|-)composition$/.test(imported.split("/").pop() ?? "") || PUBLIC_INFRASTRUCTURE.has(imported)) continue;
+  for (const specifier of specifiers(source)) {
+    const imported = target(file, specifier)?.match(/^contexts\/((?:[^/]+\/)+infrastructure\/.+)$/)?.[1];
+    if (!imported || /(^|-)composition$/.test(imported.split("/").pop() ?? "") || PUBLIC_INFRASTRUCTURE.has(imported)) continue;
     found.add(imported);
   }
   return [...found].sort();
@@ -45,10 +46,10 @@ describe("app boundaries", () => {
   it("imports private infrastructure only where the shrink-only list allows it", () => {
     const found: Record<string, string[]> = {};
     for (const file of ["src/app", "src/components"].flatMap((dir) => appFiles(path.join(ROOT, dir)))) {
-      const hits = privateImports(readFileSync(file, "utf8"));
+      const hits = privateImports(file, readFileSync(file, "utf8"));
       if (hits.length > 0) found[path.relative(ROOT, file).split(path.sep).join("/")] = hits;
     }
-    expect(found).toEqual(PRIVATE_IMPORTS);
+    expect(found, "Pages and routes take wired deps from the context's composition file. Export what is missing there.").toEqual(PRIVATE_IMPORTS);
   });
 
   it("tells a composition and an entry point from a private module", () => {
@@ -59,7 +60,15 @@ describe("app boundaries", () => {
       'import { drizzleLeadStore } from "@/contexts/people/infrastructure/drizzle-lead-store";',
       'const q = await import("@/contexts/people/infrastructure/queries");',
       'import { VENDORS } from "@/contexts/grid/enrichment/infrastructure/vendors/index";',
+      'import { usage } from "@/contexts/agent-access/infrastructure/drizzle-agent-usage-store";',
+      'import { fit } from "../../contexts/people/infrastructure/lead-fit-store";',
     ].join("\n");
-    expect(privateImports(source)).toEqual(["grid/enrichment/infrastructure/vendors/index", "people/infrastructure/drizzle-lead-store", "people/infrastructure/queries"]);
+    expect(privateImports(path.join(ROOT, "src/app/api/example.ts"), source)).toEqual([
+      "agent-access/infrastructure/drizzle-agent-usage-store",
+      "grid/enrichment/infrastructure/vendors/index",
+      "people/infrastructure/drizzle-lead-store",
+      "people/infrastructure/lead-fit-store",
+      "people/infrastructure/queries",
+    ]);
   });
 });

@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { createTestOrg, describeDb, dropOrgs, TEST_DATABASE_URL, testSql, useTestEnv } from "@/test-support/db";
 
 /**
@@ -70,7 +70,7 @@ describeDb("contacts and campaign enrollment", () => {
   type F = Awaited<ReturnType<typeof fixture>>;
 
   /** The picked enroll of email, in the shape the search sink answers for LinkedIn. */
-  const enrollEmail = async (org: string, campaignId: string, ids: string[], tx?: DbHandle) => {
+  const enrollEmail = async (org: string, campaignId: string, ids: string[], tx?: DbTx) => {
     const { added, skippedContact } = await admin.enrollPicked(org, campaignId, "email", ids, { viaTokenId: null }, tx);
     return { added, skippedContact };
   };

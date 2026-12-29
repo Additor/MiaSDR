@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { heldBy, NEW_CLAIM_TOKEN } from "@/platform/db/claim";
 import { db, type DbTx } from "@/platform/db/client";
 import { gridCellRuns, gridColumns, gridJobs, gridRows, gridTables } from "@/platform/db/schema";
 import { cascadeTargets } from "../domain/enrichment-cascade";
@@ -6,6 +7,8 @@ import { DEFAULT_CASCADE_LIMITS, ORG_MAX_PENDING_CELLS, ORG_MAX_RUNNING_CELLS, p
 import { sanitizeOutput, sanitizeOutputString } from "../../domain/output-sanitize";
 import type { CellJob, GridWorkerStore, LedgerRun } from "../application/enrichment-ports";
 import { enqueueIn, jsonb, markSkippedIn, patchRow, pendingIn, toColumn } from "./enrichment-store-shared";
+import { rowsOf } from "@/platform/db/sql-values";
+import { errorText } from "@/shared/error-text";
 
 type Tx = DbTx;
 
@@ -34,26 +37,24 @@ async function writeRuns(tx: Tx, job: Pick<CellJob, "organizationId" | "tableId"
           costCents: String(r.costCents),
           credits: typeof r.credits === "number" ? String(r.credits) : null,
           lookupKey: r.lookupKey ?? null,
-          answer: r.answer ? (sanitizeOutput(r.answer) as never) : null,
+          answer: r.answer ? sanitizeOutput(r.answer) : null,
           reused: r.reused === true,
           latencyMs: r.latencyMs ?? null,
           provider: r.provider === null ? null : sanitizeOutputString(r.provider, 200),
-          request: sanitizeOutput(r.request ?? null) as never,
-          response: sanitizeOutput(r.response ?? null) as never,
+          request: sanitizeOutput(r.request ?? null),
+          response: sanitizeOutput(r.response ?? null),
         })),
       );
     });
   } catch (error) {
-    console.warn("Could not record a grid cell run:", error instanceof Error ? error.message : error);
+    console.warn("Could not record a grid cell run:", errorText(error));
   }
 }
 
-/** Fences a finishing write by the lease token: a worker whose lease was taken over changes nothing. */
+/** Fences a finishing write by the claim: a worker whose lease was taken over changes nothing. */
 function fenced(job: CellJob) {
-  return and(eq(gridJobs.id, job.id), eq(gridJobs.organizationId, job.organizationId), eq(gridJobs.status, "running"), eq(gridJobs.lockedAt, job.lockedAt));
+  return and(eq(gridJobs.id, job.id), eq(gridJobs.organizationId, job.organizationId), eq(gridJobs.status, "running"), heldBy("grid_jobs", job));
 }
-
-const isoOf = (value: unknown) => new Date(String(value));
 
 export const drizzleGridWorkerStore: GridWorkerStore = {
   async claim(now, leaseMs, limit, _workerId, options) {
@@ -65,7 +66,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
       const message = "The worker stopped during the last attempt.";
       await db.execute(sql`
         with exhausted as (
-          update grid_jobs set status = 'failed', locked_at = null, updated_at = now(), error = ${message}
+          update grid_jobs set status = 'failed', locked_at = null, claim_token = null, updated_at = now(), error = ${message}
           where (status = 'running' and locked_at < ${expired}::timestamptz and attempts >= max_attempts) or (status = 'queued' and attempts >= max_attempts)
           returning organization_id, table_id, row_id, column_key
         ),
@@ -81,7 +82,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
     // One organization runs at most ORG_MAX_RUNNING_CELLS cells at once. A full organization's due jobs are passed over,
     // so another organization's queue is not starved behind a large paste. Below that cap the claim takes one job per
     // organization before a second job of any (`order by rn`), so a single cell waits one slot cycle behind a large run.
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<{ id: string; organization_id: string; table_id: string; row_id: string; column_key: string; attempts: number; max_attempts: number; provider_state: CellJob["providerState"]; claim_token: string }>(await db.execute(sql`
       with running as (
         select organization_id, count(*)::int as n from grid_jobs
         where status = 'running' and locked_at >= ${expired}::timestamptz
@@ -112,11 +113,11 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
         for update of j skip locked
       )
       update grid_jobs j
-      set status = 'running', locked_at = ${stamp}::timestamptz, attempts = j.attempts + 1, updated_at = now()
+      set status = 'running', locked_at = ${stamp}::timestamptz, claim_token = ${NEW_CLAIM_TOKEN}, attempts = j.attempts + 1, updated_at = now()
       from candidate
       where j.id = candidate.id
-      returning j.id, j.organization_id, j.table_id, j.row_id, j.column_key, j.attempts, j.max_attempts, j.provider_state
-    `)) as unknown as Array<{ id: string; organization_id: string; table_id: string; row_id: string; column_key: string; attempts: number; max_attempts: number; provider_state: CellJob["providerState"] }>;
+      returning j.id, j.organization_id, j.table_id, j.row_id, j.column_key, j.attempts, j.max_attempts, j.provider_state, j.claim_token
+    `));
     const jobs: CellJob[] = rows.map((r) => ({
       id: r.id,
       organizationId: r.organization_id,
@@ -126,7 +127,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
       attempts: r.attempts,
       maxAttempts: r.max_attempts,
       providerState: r.provider_state,
-      lockedAt: isoOf(stamp),
+      claimToken: r.claim_token,
     }));
     // The grid shows progress while the call runs. Losing this write costs a spinner, nothing else.
     await Promise.all(
@@ -176,7 +177,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
 
   async succeed(job, write, runs, cascade) {
     return db.transaction(async (tx) => {
-      const done = await tx.update(gridJobs).set({ status: "succeeded", lockedAt: null, error: null, providerState: null, updatedAt: new Date() }).where(fenced(job)).returning({ id: gridJobs.id });
+      const done = await tx.update(gridJobs).set({ status: "succeeded", lockedAt: null, claimToken: null, error: null, providerState: null, updatedAt: new Date() }).where(fenced(job)).returning({ id: gridJobs.id });
       if (done.length === 0) return false;
       // Only keys that are still columns: an output column deleted while the job ran must not keep receiving values.
       const live = new Set((await tx.select({ key: gridColumns.key }).from(gridColumns).where(and(eq(gridColumns.organizationId, job.organizationId), eq(gridColumns.tableId, job.tableId)))).map((c) => c.key));
@@ -206,7 +207,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
             if (plan.skipped.length > 0) await markSkippedIn(savepoint, job.organizationId, job.tableId, plan.skipped, new Date());
           });
         } catch (error) {
-          console.error(`Grid cascade after ${job.columnKey} failed:`, error instanceof Error ? error.message : error);
+          console.error(`Grid cascade after ${job.columnKey} failed:`, errorText(error));
         }
       }
       return true;
@@ -219,7 +220,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
         .update(gridJobs)
         .set({
           status: "queued",
-          lockedAt: null,
+          lockedAt: null, claimToken: null,
           error: sanitizeOutputString(options.error, 1000),
           runAfter: options.runAfter,
           attempts: options.consumeAttempt ? job.attempts : Math.max(0, job.attempts - 1),
@@ -241,7 +242,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
     return db.transaction(async (tx) => {
       const done = await tx
         .update(gridJobs)
-        .set({ status: "failed", lockedAt: null, error: sanitizeOutputString(error, 1000), ...(state ? { providerState: state } : {}), updatedAt: new Date() })
+        .set({ status: "failed", lockedAt: null, claimToken: null, error: sanitizeOutputString(error, 1000), ...(state ? { providerState: state } : {}), updatedAt: new Date() })
         .where(fenced(job))
         .returning({ id: gridJobs.id });
       if (done.length === 0) return false;
@@ -253,7 +254,7 @@ export const drizzleGridWorkerStore: GridWorkerStore = {
 
   async skip(job, reason) {
     return db.transaction(async (tx) => {
-      const done = await tx.update(gridJobs).set({ status: "succeeded", lockedAt: null, error: null, providerState: null, updatedAt: new Date() }).where(fenced(job)).returning({ id: gridJobs.id });
+      const done = await tx.update(gridJobs).set({ status: "succeeded", lockedAt: null, claimToken: null, error: null, providerState: null, updatedAt: new Date() }).where(fenced(job)).returning({ id: gridJobs.id });
       if (done.length === 0) return false;
       await removeMeta(tx, job.organizationId, job.tableId, job.rowId, job.columnKey);
       await writeRuns(tx, job, [{ provider: null, outcome: "skipped", costCents: 0, response: { reason } }]);

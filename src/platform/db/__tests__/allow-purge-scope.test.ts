@@ -4,13 +4,13 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import { purgePersonHandling } from "@/contexts/conversations/infrastructure/person-purge";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 
 /**
  * `events` and `messages` are append-only; `ledger_reject_delete()` lets a delete through only while the
  * transaction has `miasdr.allow_purge` on. The contact delete's `purgePersonHandling` is the one product path that turns
  * it on ("Contacts and Companies CRUD" in docs/decisions.md), and it turns it off before it returns. The integration tests
- * of the guards themselves also set it.
+ * of the guards themselves also set it, and `purge-switch.ts` reads it for a test that checks it is off.
  */
 
 const ROOT = path.resolve(__dirname, "../../../..");
@@ -23,6 +23,7 @@ const ALLOWED = [
   "src/platform/db/__tests__/foreign-keys-checks.integration.test.ts",
   "src/platform/db/__tests__/immutability.integration.test.ts",
   "src/platform/db/__tests__/validators.integration.test.ts",
+  "src/test-support/purge-switch.ts",
 ];
 const SETTING = ["miasdr", "allow_purge"].join(".");
 
@@ -54,7 +55,7 @@ describe("miasdr.allow_purge scope", () => {
         statements.push(dialect.sqlToQuery(query).sql.replace(/\s+/g, " ").trim());
         return [{ n: 0 }];
       },
-    } as unknown as DbHandle;
+    } as unknown as DbTx;
     await purgePersonHandling(tx, "org", "person");
     const switches = statements.map((s, i) => [s.match(/set_config\('miasdr\.allow_purge', '(on|off)', true\)/)?.[1], i] as const).filter(([value]) => value);
     const deletes = statements.flatMap((s, i) => (/\bdelete from\b/.test(s) ? [i] : []));

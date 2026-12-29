@@ -12,14 +12,10 @@ import { campaigns, people, suppressionList } from "@/platform/db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "@/shared/errors";
 import type { CampaignHandoff, HandoffFailure } from "../application/ports";
 import { buildLeadImport } from "../domain/campaign-rows";
+import { must } from "@/shared/must";
+import { chunks } from "@/shared/chunks";
 
 const CHUNK = 1_000;
-
-function chunked<T>(items: readonly T[], size = CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
 
 const textOf = (value: unknown): string | null => (typeof value === "string" ? value : typeof value === "number" ? String(value) : null);
 
@@ -88,21 +84,21 @@ async function pushInTransaction(tx: DbTx, input: Parameters<CampaignHandoff["pu
   );
 
   // Find each row's person by the identity the import used.
-  const slugs = [...new Set(importable.flatMap((r) => (identity.get(r.id)?.slug ? [identity.get(r.id)!.slug as string] : [])))];
-  const importEmails = [...new Set(importable.flatMap((r) => (identity.get(r.id)?.email ? [identity.get(r.id)!.email as string] : [])))];
+  const slugs = [...new Set(importable.flatMap((r) => identity.get(r.id)?.slug || []))];
+  const importEmails = [...new Set(importable.flatMap((r) => identity.get(r.id)?.email || []))];
   const byEmail = new Map<string, { id: string; email: string | null; slug: string | null }>();
   const bySlug = new Map<string, { id: string; email: string | null; slug: string | null }>();
-  for (const part of chunked(importEmails)) {
+  for (const part of chunks(importEmails, CHUNK)) {
     for (const p of await tx.select({ id: people.id, email: people.email, slug: people.linkedinSlug }).from(people).where(and(eq(people.organizationId, org), inArray(sql`lower(${people.email})`, part)))) byEmail.set((p.email as string).toLowerCase(), p);
   }
-  for (const part of chunked(slugs)) {
+  for (const part of chunks(slugs, CHUNK)) {
     for (const p of await tx.select({ id: people.id, email: people.email, slug: people.linkedinSlug }).from(people).where(and(eq(people.organizationId, org), inArray(people.linkedinSlug, part)))) bySlug.set(p.slug as string, p);
   }
 
   const seenPerson = new Set<string>();
   const personRows: Array<{ rowId: string; person: { id: string; email: string | null; slug: string | null } }> = [];
   for (const row of importable) {
-    const ident = identity.get(row.id)!;
+    const ident = must(identity.get(row.id), "the row's identity");
     const byMail = ident.email ? byEmail.get(ident.email) : undefined;
     const byLink = ident.slug ? bySlug.get(ident.slug) : undefined;
     if (byMail && byLink && byMail.id !== byLink.id) {
@@ -159,7 +155,7 @@ async function pushInTransaction(tx: DbTx, input: Parameters<CampaignHandoff["pu
 /** The addresses among `emails` whose suppression reason blocks the channel. */
 async function addressesBlocked(tx: DbTx, organizationId: string, emails: readonly string[], channel: "email" | "linkedin"): Promise<Set<string>> {
   const out = new Set<string>();
-  for (const part of chunked(emails)) {
+  for (const part of chunks(emails, CHUNK)) {
     const rows = await tx
       .select({ email: suppressionList.email, reason: suppressionList.reason })
       .from(suppressionList)

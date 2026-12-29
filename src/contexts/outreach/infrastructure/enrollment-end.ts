@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, type SQL } from "drizzle-orm";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { campaignEnrollments, linkedinEnrollmentDetails } from "@/platform/db/schema";
 import { ENROLLMENT_FROM, haltOutcome, LIVE_ENROLLMENT_STATUSES, type EnrollmentOutcome, type OutreachHalt } from "../domain/enrollment-status";
 
@@ -14,7 +14,7 @@ export interface EndedEnrollment {
  * (`ENROLLMENT_FROM`), clears the next send and stamps `updated_at`, so a late writer never overwrites an outcome that
  * landed first. Returns the rows it moved.
  */
-export async function endEnrollmentsTx(tx: DbHandle, scope: SQL | undefined, outcome: EnrollmentOutcome, now: Date): Promise<EndedEnrollment[]> {
+export async function endEnrollmentsTx(tx: DbTx, scope: SQL | undefined, outcome: EnrollmentOutcome, now: Date): Promise<EndedEnrollment[]> {
   return tx
     .update(campaignEnrollments)
     .set({ status: outcome.status, stopReason: outcome.reason, nextSendAt: null, updatedAt: now })
@@ -31,7 +31,7 @@ export async function endEnrollmentsTx(tx: DbHandle, scope: SQL | undefined, out
  * resolve retry time, as removing one does. The status condition repeats in the write, so a writer that raced this one
  * keeps its outcome.
  */
-export async function haltEnrollmentsTx(tx: DbHandle, input: { organizationId: string; personIds: readonly string[]; channels: "every_channel" | "email_only"; halt: OutreachHalt; now: Date }): Promise<EndedEnrollment[]> {
+export async function haltEnrollmentsTx(tx: DbTx, input: { organizationId: string; personIds: readonly string[]; channels: "every_channel" | "email_only"; halt: OutreachHalt; now: Date }): Promise<EndedEnrollment[]> {
   const { organizationId, personIds, channels, halt, now } = input;
   if (personIds.length === 0) return [];
   const ofPeople = and(eq(campaignEnrollments.organizationId, organizationId), inArray(campaignEnrollments.personId, [...personIds]), inArray(campaignEnrollments.status, [...LIVE_ENROLLMENT_STATUSES]));

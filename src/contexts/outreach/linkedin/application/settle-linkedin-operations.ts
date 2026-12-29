@@ -7,6 +7,7 @@ import { LinkedInGatewayError, type LinkedInEngineDeps, type LinkedInGateway, ty
 import type { LinkedInSearchEngineDeps } from "./linkedin-search-ports";
 import { handleSearchError, recordSearchRead } from "./run-linkedin-search";
 import { fallsBackToApi, handleLookupError, handleReplyCheckError, handleSendError, lookupInput, lookupWithoutAccess, writeLookup } from "./send-next-linkedin";
+import { must } from "@/shared/must";
 
 export interface LinkedInSettleDeps {
   operations: LinkedInOpenOperationStore;
@@ -75,7 +76,7 @@ async function settleOne(deps: LinkedInSettleDeps, operation: OpenLinkedInOperat
 
   let answer: "cancelled" | "already_finished";
   try {
-    answer = await (gateway as LinkedInGateway).operations!.cancel({ account: operation.providerAccountRef, operation: operation.operation });
+    answer = await must(gateway?.operations, "a gateway with operations").cancel({ account: operation.providerAccountRef, operation: operation.operation });
   } catch {
     // Not confirmed, so it may still run. It stays open, and after a day it closes by its kind.
     return operationGone(operation.submittedAt, now) ? closeAfterTimeout(deps, operation) : false;
@@ -161,7 +162,7 @@ async function finishReplyCheck(deps: LinkedInSettleDeps, gateway: LinkedInGatew
   const { engine } = deps;
   const claim = operation.subject as NonNullable<typeof operation.subject>;
   const filed = await retryWhileOpen(deps, operation, async () => {
-    const deliveries = await gateway.operations!.readThread({ account: operation.providerAccountRef, to: claim.to, since: claim.since });
+    const deliveries = await must(gateway.operations, "a gateway with operations").readThread({ account: operation.providerAccountRef, to: claim.to, since: claim.since });
     const results = [];
     for (const payload of deliveries) results.push(await receiveLinkedInWebhook(deps.inbound, { organizationId: claim.organizationId, provider: operation.provider, payload }));
     return results.every((result) => result.status === "done" || result.status === "skipped" || result.status === "duplicate");

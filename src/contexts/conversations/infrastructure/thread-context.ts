@@ -22,8 +22,7 @@ import { KNOWLEDGE_BUDGET_CHARS, PROMPT_KINDS, selectKnowledge } from "../ai/dom
 import { groupLabel } from "../domain/reply-handling";
 import { replySubject } from "../domain/reply-policy";
 import { drizzleInboxStore } from "./drizzle-inbox-store";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { isUuid } from "@/shared/uuid";
 
 /** Reads for prompts. Shared by the job store and the reply store so both build the same context. */
 
@@ -44,7 +43,7 @@ const KNOWLEDGE_CANDIDATES = 200;
 export async function knowledgeFor(organizationId: string, options: { alwaysOnly: boolean; stepTags?: readonly string[]; includeUnmatched?: boolean }) {
   // Stored tags are lowercase and trimmed, so the step's tags get the same treatment before the SQL compares them.
   const wantedTags = normalizeTags(options.stepTags ?? []);
-  const tagList = wantedTags.length > 0 ? sql`${sql.raw("ARRAY[")}${sql.join(wantedTags.map((t) => sql`${t}`), sql`, `)}${sql.raw("]::text[]")}` : null;
+  const tagList = wantedTags.length > 0 ? sql`array[${sql.join(wantedTags.map((t) => sql`${t}`), sql`, `)}]::text[]` : null;
   const rows = await db
     .select({
       documentVersionId: knowledgeDocumentVersions.id,
@@ -95,7 +94,7 @@ export async function threadEntries(organizationId: string, threadId: string): P
  * it, when it happened and what they wrote. Null when there is none. A move before the last inbound is history.
  */
 export async function replyTypeChangeFor(organizationId: string, conversationId: string, latestInboundMessageId: string | null): Promise<ReplyTypeChange | null> {
-  const [inbound] = latestInboundMessageId ? await db.select({ at: messages.createdAt }).from(messages).where(eq(messages.id, latestInboundMessageId)) : [];
+  const [inbound] = latestInboundMessageId ? await db.select({ at: messages.createdAt }).from(messages).where(and(eq(messages.organizationId, organizationId), eq(messages.id, latestInboundMessageId))) : [];
   const [moved] = await db
     .select({ toData: events.toData, meta: events.meta, createdAt: events.createdAt })
     .from(events)
@@ -138,7 +137,7 @@ export async function buildDraftContext(organizationId: string, threadId: string
   const senderName =
     channel === "email"
       ? ((await db.select({ displayName: mailboxes.displayName }).from(mailboxes).where(and(eq(mailboxes.organizationId, organizationId), sql`lower(${mailboxes.emailAddress}) = ${head.accountRef}`)))[0]?.displayName ?? null)
-      : UUID.test(head.accountRef)
+      : isUuid(head.accountRef)
         ? ((await db.select({ name: linkedinAccounts.name }).from(linkedinAccounts).where(and(eq(linkedinAccounts.organizationId, organizationId), eq(linkedinAccounts.id, head.accountRef))))[0]?.name ?? null)
         : null;
 

@@ -6,6 +6,7 @@ import { AUTOMATED_SENDER_PATTERN, AUTOMATED_SUBJECT_PATTERN } from "@/contexts/
 import { fitChanged, type FitCriterion, type FitVerdict } from "@/contexts/people/domain/lead-fit";
 import { fitProfileHash } from "@/contexts/people/domain/lead-fit-hash";
 import { FIT_MAX_BRAIN_ITEMS, MIA_ACTIVE_STATUSES } from "@/contexts/mia/domain/mia-run";
+import { rowsOf } from "@/platform/db/sql-values";
 
 /**
  * A lead's fit as the Leads list and the lead page show it, with whether what the judgment read has changed since:
@@ -51,7 +52,7 @@ async function storedFits(organizationId: string, personIds: readonly string[]):
     personIds.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
-  return (await db.execute(sql`
+  return rowsOf<StoredRow>(await db.execute(sql`
     select a.person_id, a.verdict, a.criteria, a.missing, a.brain_revisions, a.profile_hash, a.latest_inbound_message_id, a.assessed_at,
       k.title as icp_title, p.full_name, p.title, p.custom, c.name as company_name, c.domain as company_domain, c.custom as company_custom,
       (select m.id from messages m
@@ -65,7 +66,7 @@ async function storedFits(organizationId: string, personIds: readonly string[]):
     left join companies c on c.id = p.company_id and c.organization_id = p.organization_id
     left join knowledge_documents k on k.id = a.icp_item_id and k.organization_id = a.organization_id
     where a.organization_id = ${organizationId}::uuid and a.person_id in (${ids})
-  `)) as unknown as StoredRow[];
+  `));
 }
 
 /** The ICP and qualification items a check would read now, by id, with their revision: the same first ones by title. */

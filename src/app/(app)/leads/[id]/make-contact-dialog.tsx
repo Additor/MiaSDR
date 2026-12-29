@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { runApiAction } from "@/app/_lib/api-action";
 import { apiMessage, callApi } from "@/app/_lib/api-client";
 import { permanenceText, singleEffectsText, type ConvertPreview } from "../../crm/_components/deal-effects";
+import { useLoad } from "@/app/_lib/use-load";
+import { convertPreview } from "@/app/(app)/crm/_components/convert-preview";
 
 /**
  * Make contact without a deal, from the lead page's More menu: the lead becomes a contact without a deal. The dialog says first what the conversion
@@ -28,19 +30,11 @@ export function MakeContactDialog({ personId, name, open, onOpenChange: setOpen 
     }
   }
 
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    // A read sent as POST: nothing changes, so nothing reloads.
-    void runApiAction(callApi<ConvertPreview>("/api/leads/convert/preview", "POST", { ids: [personId] }), { expectData: true }).then((result) => {
-      if (!live) return;
-      if (result.ok) setPreview(result.data);
-      else setPreviewError(result.error);
-    });
-    return () => {
-      live = false;
-    };
-  }, [open, personId]);
+  const readPreview = useCallback(async () => {
+    const result = await convertPreview([personId]);
+    return () => (result.ok ? setPreview(result.data) : setPreviewError(result.error));
+  }, [personId]);
+  useLoad(readPreview, { active: open });
 
   const done = () => {
     router.replace(`/crm/contacts/${personId}`);

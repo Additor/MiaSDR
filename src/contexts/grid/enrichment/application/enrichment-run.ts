@@ -1,9 +1,12 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { autoRunDescendants, cascadeTargets, inputsReady, RUNNABLE_TYPES, runRoots } from "../domain/enrichment-cascade";
 import { assertWithinLimits, DEFAULT_CASCADE_LIMITS, MAX_SCAN_ROWS, ORG_MAX_PENDING_CELLS, planCascade, resolveFirstN, resolveMaxRows, SCAN_PAGE_ROWS, type CascadeCandidate, type RunRequest } from "../domain/enrichment-run-limits";
 import { cellText, hasCellValue, ownCell } from "../domain/enrichment-templates";
 import type { AdapterRegistry, CellRunView, EnqueueTarget, GridRunStore, JobCounts, ProviderImpact, ProviderStore, ProviderUsage } from "./enrichment-ports";
 import { cellEstimate, estimateColumn, type ColumnEstimate, type ProviderEstimate } from "./enrichment-cost";
+import { DAY_MS } from "@/shared/utc-day";
+import { must } from "@/shared/must";
 
 export interface RunDeps {
   store: GridRunStore;
@@ -72,7 +75,7 @@ export async function requestRun(deps: RunDeps, actor: Actor, tableId: string, r
     if (!one) throw new ValidationError(`"${request.columnKey}" is not a runnable column.`);
     targets = [one];
   } else {
-    targets = runRoots(columns).map((root) => runnable.find((c) => c.key === root.key)!);
+    targets = runRoots(columns).map((root) => must(runnable.find((c) => c.key === root.key), "the root column"));
   }
 
   const perCell = new Map<string, ColumnEstimate>();
@@ -81,7 +84,7 @@ export async function requestRun(deps: RunDeps, actor: Actor, tableId: string, r
   const dependents = tableAutoRun ? autoRunDescendants(columns, targets.map((c) => c.key)) : [];
   const dependentEstimates: ColumnEstimate[] = [];
   for (const column of dependents) {
-    const estimate = await cellEstimate(deps, org, columns.find((c) => c.key === column.key)!);
+    const estimate = await cellEstimate(deps, org, must(columns.find((c) => c.key === column.key), "the dependent column"));
     if (estimate.reachable) dependentEstimates.push(estimate);
   }
 
@@ -89,13 +92,13 @@ export async function requestRun(deps: RunDeps, actor: Actor, tableId: string, r
   // Duplicate ids count once: pressing a cell twice is still one row.
   const rowIds = request.rowIds ? [...new Set(request.rowIds)] : undefined;
   if (rowIds !== undefined && rowIds.length > maxRows && firstN === undefined) {
-    throw new ValidationError(`This run covers ${rowIds.length.toLocaleString("en-US")} rows and the row limit is ${maxRows.toLocaleString("en-US")}. Select fewer rows or raise the row limit.`);
+    throw new ValidationError(`This run covers ${formatCount(rowIds.length)} rows and the row limit is ${formatCount(maxRows)}. Select fewer rows or raise the row limit.`);
   }
 
   // A runner counts as filled only when every output column it fills has been written by a run too: a field added as a
   // column later has no run on rows the ledger could not fill, and "only empty cells" must still reach them.
   const outputsWritten = (column: (typeof targets)[number], meta: Record<string, unknown> | undefined) =>
-    Object.values(((column.config as { outputs?: Record<string, string> }).outputs ?? {}) as Record<string, string>).every((key) => !meta || meta[key] !== undefined);
+    Object.values(((column.config as { outputs?: Record<string, string> }).outputs ?? {})).every((key) => !meta || meta[key] !== undefined);
   // The cells one row adds to the queue: inputs ready, and empty when the run skips filled cells.
   const cellsOf = (row: { id: string; cells: Record<string, unknown>; cellMeta?: Record<string, unknown> }): EnqueueTarget[] => {
     const cells: EnqueueTarget[] = [];
@@ -269,7 +272,7 @@ export async function cascadeFromEdits(deps: RunDeps, organizationId: string, ta
   for (const row of rows) {
     for (const column of cascadeTargets(columns, row.cells, changes.get(row.id) ?? [])) {
       if (!centsByColumn.has(column.key)) {
-        const estimate = await cellEstimate(deps, organizationId, byKey.get(column.key)!);
+        const estimate = await cellEstimate(deps, organizationId, must(byKey.get(column.key), "the dependent column"));
         centsByColumn.set(column.key, estimate.reachable ? estimate.cents : -1);
       }
       // Every provider of the column is disconnected or lacks its key: queuing it would only fail.
@@ -288,7 +291,6 @@ export async function cascadeFromEdits(deps: RunDeps, organizationId: string, ta
   return { queued, skippedByCap: plan.skipped.length };
 }
 
-/** Run ledger of one cell, newest first. Output columns resolve to the column that produced them. */
 /** What turning a provider off or disconnecting it touches, for the confirmation. */
 export async function providerImpact(deps: RunDeps, actor: Actor, providerId: string): Promise<ProviderImpact> {
   const provider = await deps.providers.get(actor.organizationId, providerId);
@@ -301,9 +303,10 @@ export const USAGE_DAYS = 30;
 /** Each provider's calls, results, credits and cost in the organization over the last `days` days. */
 export async function providerUsage(deps: RunDeps, actor: Actor, days = USAGE_DAYS): Promise<{ days: number; usage: ProviderUsage[] }> {
   const span = Math.max(1, Math.min(365, Math.floor(days)));
-  return { days: span, usage: await deps.store.providerUsage(actor.organizationId, new Date(deps.now().getTime() - span * 86_400_000)) };
+  return { days: span, usage: await deps.store.providerUsage(actor.organizationId, new Date(deps.now().getTime() - span * DAY_MS)) };
 }
 
+/** Run ledger of one cell, newest first. Output columns resolve to the column that produced them. */
 export async function cellRuns(deps: RunDeps, actor: Actor, tableId: string, rowId: string, columnKey: string): Promise<{ sourceColumnKey: string; runs: CellRunView[] }> {
   await requireTable(deps, actor, tableId);
   const columns = await deps.store.listColumns(actor.organizationId, tableId);

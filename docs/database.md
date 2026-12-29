@@ -7,7 +7,7 @@ MiaSDR supports **PostgreSQL 17 or newer**. The bundled Compose file runs Postgr
 Two schema features need PostgreSQL 15, so the schema itself would apply on 15 and 16. The floor is a support statement, and the startup check enforces it:
 
 - `UNIQUE NULLS NOT DISTINCT` on `job_runs_job_slot_org_uq`, added in PostgreSQL 15.
-- `ON DELETE SET NULL (column)` on twenty-six composite foreign keys, added in PostgreSQL 15. It nulls one column of a composite foreign key and keeps `organization_id` set.
+- `ON DELETE SET NULL (column)` on composite foreign keys, added in PostgreSQL 15. It nulls one column of a composite foreign key and keeps `organization_id` set.
 
 On PostgreSQL 14 or older the first migration fails with a bare syntax error. The app reads `server_version_num` when the server starts. It prints the detected and required versions and exits with code 1 on a server older than 17. `src/platform/db/postgres-version.ts` holds the check. It runs before migrations and whether or not `RUN_MIGRATIONS` is on.
 
@@ -25,7 +25,7 @@ Migrations live in `drizzle/` and run at boot under an advisory lock (`src/platf
 
 `0000_baseline.sql` creates the whole schema in one file. The part above its marker comes from `drizzle-kit generate` over `src/platform/db/schema.ts`, with two kinds of edit: `ON DELETE SET NULL (column)` on composite foreign keys and the deferred unique key on `deal_stages`. Below the marker sits SQL that Drizzle cannot express: three foreign keys that would make the table types circular, and the functions and triggers that the sections below describe.
 
-A database built before this baseline holds the same tables under older migration conversations, so the baseline fails on it with `already exists`. Start that one from an empty database.
+A database built before this baseline holds the same tables under older migration records, so the baseline fails on it with `already exists`. Start that one from an empty database.
 
 ### Adding a migration
 
@@ -46,9 +46,9 @@ The trigger allows one exit: a `failed` send may move back to `sending` when the
 
 ## Claims and drafts in flight
 
-`ai_jobs`, `follow_up_step_runs`, `inbound_events` and `mia_runs` carry a nullable `claim_token`. A worker writes a new token on each claim, and a settle filters on it with `heldBy` (`src/platform/db/claim.ts`), so a worker that lost its claim changes nothing. A settle, a stop, a pause and the expiry sweep clear the token. The writes that take no claim (a stop, a pause, a resume, a skip, the reconcile of drafts, the expiry sweep) sit in `FENCE_EXEMPT` in `src/architecture/claim-fences.test.ts` with their reason.
+`ai_jobs`, `follow_up_step_runs`, `inbound_events`, `mia_runs`, `grid_jobs`, `linkedin_search_queries` and `job_runs` carry a nullable `claim_token`. A worker writes a new token on each claim, and a settle filters on it with `heldBy` (`src/platform/db/claim.ts`), so a worker that lost its claim changes nothing. `heldBy` also compares the attempt counter. `linkedin_search_queries` and `job_runs` have none, so `heldSince` compares the time the claim wrote (`lease_until`, `started_at`). A settle, a stop, a pause and the expiry sweep clear the token. The writes that take no claim (a stop, a pause, a resume, a skip, the reconcile of drafts, the expiry sweep) sit in `FENCE_EXEMPT` in `src/architecture/claim-fences.test.ts` with their reason.
 
-`drafts_one_in_flight_uq` holds at most one draft per conversation in `sending` or `delivery_uncertain` (`IN_FLIGHT_DRAFT_STATUSES`). A second one raises SQLSTATE 23505.
+`drafts_one_in_flight_uq` holds at most one draft per thread in `sending` or `delivery_uncertain` (`IN_FLIGHT_DRAFT_STATUSES`). A second one raises SQLSTATE 23505.
 
 ## Lock modes
 
@@ -111,7 +111,7 @@ The campaign setting Follow-ups after a reply (`after-reply` in code) lives in t
 
 ## Reply type rules
 
-`reply_types.reply_draft` (boolean, default true) and `follow_ups` (`continue` or `stop`, default `continue`) hold the type rules, and `system_role` (`stop_request`, `customer` or null) marks the stop request and customer types. `reply_types_rules_ck` and `reply_types_system_role_ck` hold the allowed values, and `reply_types_keys_trg` makes `system_role` immutable. Checks hold the fixed parts. `reply_types_stop_request_ck` keeps the stop request type checked before, without a draft, with follow-ups stopped, and active. `reply_types_customer_ck` keeps the customer type in the customer group. `reply_types_set_system_role_uq` allows one type per role in a set.
+`reply_types.reply_draft` (boolean, default true) and `follow_ups` (`continue` or `stop`, default `continue`) hold the type rules, and `system_role` (`stop_request`, `customer` or null) marks the stop request and customer types. `reply_types_rules_ck` and `reply_types_system_role_ck` hold the allowed values, and `reply_types_keys_trg` makes `system_role` immutable. Checks hold the fixed parts. `reply_types_stop_request_ck` keeps the stop request type without a draft and with follow-ups stopped. `reply_types_customer_ck` keeps the customer type in the customer group. `reply_types_set_system_role_uq` allows one type per role in a set.
 
 `reply_type_picks.rules` is a JSON object with the rules the pick used (`replyDraft`, `followUps`), or null for a pick that names no type.
 
@@ -146,14 +146,14 @@ Five triggers hold rules a foreign key cannot express. Each raises SQLSTATE 2300
 - `reply_type_picks.message_id` is an inbound message of the pick's own conversation.
 - `reply_type_picks.previous_`, `proposed_` and `applied_reply_type_id` belong to the conversation's reply type set and to the matching `*_group_key`. A null key accepts any group.
 - `drafts.channel` equals the channel of the draft's conversation.
-- `drafts.reply_for_message_id` is an inbound message of the draft's own conversation, in the same organization. It may live in another conversation of that conversation, because the reply target is the conversation's latest inbound message. The update trigger also checks when `conversation_id` changes.
+- `drafts.reply_for_message_id` is an inbound message of the draft's own conversation, in the same organization. It may live in another thread of that conversation, because the reply target is the conversation's latest inbound message. The update trigger also checks when `conversation_id` changes.
 - `send_attempts.account_ref` equals the account of the draft's conversation, compared with `lower()` on both sides. A blank value goes to `send_attempts_refs_ck`.
 
 A reference to a row that does not exist is left to the foreign key, so its own constraint name appears in the error. The update triggers fire only when a checked column changes, so the `ON DELETE SET NULL` actions never trip them.
 
 ## Organization-scoped indexes
 
-`grid_jobs_org_status_idx`, `sends_org_status_idx`, `ai_jobs_org_failed_idx` (partial, `status = 'failed'`), `contact_policies_org_dnc_idx` (partial, `do_not_contact`), `linkedin_search_batches_org_created_idx` and `linkedin_search_queries_org_created_idx` each serve a query that filters one organization without a parent key. The 12 tables in `INDEX_DEBT` (`src/platform/db/schema-audit.ts`) are reached through an indexed parent key. Only an organization delete would scan them, and organization deletion is disabled in `auth.ts`. The audit test pins that list. `send_attempts` left it with the agent limit indexes (`send_attempts_agent_org_idx`, `_user_idx`, `_account_idx`, partial on `origin = 'agent'`), which count one organization's agent sends of the day.
+`grid_jobs_org_status_idx`, `sends_org_status_idx`, `ai_jobs_org_failed_idx` (partial, `status = 'failed'`), `contact_policies_org_dnc_idx` (partial, `do_not_contact`), `linkedin_search_batches_org_created_idx` and `linkedin_search_queries_org_created_idx` each serve a query that filters one organization without a parent key. The tables in `INDEX_DEBT` (`src/platform/db/schema-audit.ts`) are reached through an indexed parent key. Only an organization delete would scan them, and organization deletion is disabled in `auth.ts`. The audit test pins that list. `send_attempts` left it with the agent limit indexes (`send_attempts_agent_org_idx`, `_user_idx`, `_account_idx`, partial on `origin = 'agent'`), which count one organization's agent sends of the day.
 
 Write cost: each index adds one btree insert per row written. `sends` and `grid_jobs` take the most writes. The two partial indexes touch only rows in the matching state.
 
@@ -172,13 +172,13 @@ Every table that holds customer data carries `organization_id uuid not null` wit
 
 Each context declares its tables in `src/contexts/<context>/infrastructure/schema.ts`. Analytics owns no tables and reads the others through its read model.
 
-- identity: `users`, `sessions`, `accounts`, `verifications`
+- identity: `users`, `sessions`, `accounts`, `verifications`, `jwks`, and the OAuth server's `oauth_clients`, `oauth_resources`, `oauth_client_resources`, `oauth_refresh_tokens`, `oauth_access_tokens`, `oauth_consents`, `oauth_client_assertions`
 - tenancy: `organizations`, `members`, `invitations`, `channel_settings`, `audit_log`
 - agent-access: `mcp_tokens`, `mcp_rate_limits`, `mcp_tool_calls`, `mcp_agent_usage`
 - people: `companies`, `company_domain_aliases`, `people`, `entity_columns`, `import_runs`, `contact_policies`, `suppression_list`, `lead_fit_assessments`
-- outreach: `mailboxes`, `linkedin_accounts`, `linkedin_connect_links`, `campaigns`, `campaign_senders`, `campaign_enrollments`, `linkedin_enrollment_details`, `sends`, `linkedin_connections`, `linkedin_search_batches`, `linkedin_search_queries`, `linkedin_search_results`, `inbound_events`
+- outreach: `mailboxes`, `linkedin_accounts`, `linkedin_connect_links`, `campaigns`, `campaign_senders`, `campaign_enrollments`, `linkedin_enrollment_details`, `sends`, `linkedin_connections`, `linkedin_search_batches`, `linkedin_search_queries`, `linkedin_search_results`, `linkedin_open_operations`, `inbound_events`
 - brain: `knowledge_documents`, `knowledge_document_versions` (Brain items; the tables keep their older name)
-- conversations: `reply_type_sets`, `reply_types`, `reply_handling_settings`, `conversations`, `threads`, `messages`, `identity_exceptions`, `lead_ccs`, `events`, `reply_type_picks`, `drafts`, `send_attempts`, `ai_jobs`, `notes`, `tasks`
+- conversations: `reply_type_sets`, `reply_types`, `reply_handling_settings`, `conversations`, `threads`, `messages`, `identity_exceptions`, `lead_ccs`, `events`, `reply_type_picks`, `stop_reviews`, `drafts`, `send_attempts`, `ai_jobs`, `notes`, `tasks`
 - conversations, follow-ups (`follow-ups-schema.ts`): `follow_up_flows`, `follow_up_versions`, `follow_up_steps`, `follow_up_runs`, `follow_up_step_runs`
 - deals: `deal_stages`, `deals`
 - mia: `mia_runs`, `mia_suggestions`, `mia_usage_daily`, `mia_threads`, `mia_messages`, `mia_thread_people`

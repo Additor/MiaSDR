@@ -3,6 +3,7 @@
 import type { ReactNode, Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/utils";
+import { formatCount } from "@/shared/format-number";
 
 /**
  * The selection bar under a list or a table. It sticks to the bottom of the viewport, in the thumb zone on a phone, and
@@ -47,7 +48,7 @@ export function BulkBar({
         <div role="status" className="max-md:order-1 max-md:min-h-11 max-md:flex-1 max-md:content-center md:mr-1">
           {on && (
             <>
-              {status ?? `${count.toLocaleString("en-US")} selected.`}
+              {status ?? `${formatCount(count)} selected.`}
               {note && <span className="block text-xs text-muted-foreground">{note}</span>}
             </>
           )}

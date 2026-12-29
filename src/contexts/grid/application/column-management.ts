@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { convertStoredValue } from "../domain/cell-values";
 import { prepareColumnConfig } from "../domain/column-config";
 import { isColumnType, isStaticColumnType, type ColumnType } from "../domain/column-types";
@@ -97,7 +98,7 @@ export async function updateColumn(deps: Deps, actor: Actor, tableId: string, co
 
     if (input.type !== undefined || input.config !== undefined) {
       if (input.type !== undefined && (typeof input.type !== "string" || !isColumnType(input.type))) throw new ValidationError("Unknown column type");
-      const type = (input.type as ColumnType | undefined) ?? current.type;
+      const type = (input.type) ?? current.type;
       update.type = type;
       update.config = prepare(type, input.config ?? current.config);
       update.dependsOn = [];
@@ -186,7 +187,7 @@ export async function textToColumns(deps: Deps, actor: Actor, tableId: string, c
     const outputCount = Math.max(0, ...splitRows.map(({ parts }) => parts.length));
     if (outputCount < 2) throw new ValidationError("No values in this column contain that separator");
     if (outputCount > MAX_SPLIT_COLUMNS) throw new ValidationError(`Text to columns can create at most ${MAX_SPLIT_COLUMNS} columns at a time`);
-    if (rows.length * outputCount > MAX_SPLIT_CELLS) throw new ValidationError(`Text to columns is limited to ${MAX_SPLIT_CELLS.toLocaleString("en-US")} output cells at a time`);
+    if (rows.length * outputCount > MAX_SPLIT_CELLS) throw new ValidationError(`Text to columns is limited to ${formatCount(MAX_SPLIT_CELLS)} output cells at a time`);
     if (siblings.length + outputCount > GRID_LIMITS.columnsPerTable) throw new ValidationError(`A table can have at most ${GRID_LIMITS.columnsPerTable} columns`);
 
     const ordered = [...siblings].sort((a, b) => a.position - b.position);

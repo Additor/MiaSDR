@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, sql } from "drizzle-orm";
-import { db, type DbHandle, type DbTx } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { violatedConstraint } from "@/platform/db/errors";
 import { miaMessages, miaThreadPeople, miaThreads } from "@/platform/db/schema";
 import { cleanJson, cleanString } from "@/contexts/grid/domain/cell-values";
 import { CHAT_HISTORY, partsText, threadTitle, TURN_STALE_MS, type ChatPart } from "../domain/mia-chat";
 import { countedTokens } from "../domain/mia-settings";
-import type { ClaimedTurn, MessageRow, MiaChatStore, ThreadRow, TurnStart } from "../application/chat-ports";
+import type { ClaimedTurn, MiaChatStore, TurnStart } from "../application/chat-ports";
 import { addUsage } from "./drizzle-mia-store";
+import { rowsOf } from "@/platform/db/sql-values";
 
 const threadColumns = {
   id: miaThreads.id,
@@ -28,10 +29,10 @@ interface LockedThread {
 }
 
 async function lockThread(tx: DbTx, organizationId: string, userId: string, threadId: string): Promise<LockedThread | null> {
-  const rows = (await tx.execute(sql`
+  const rows = rowsOf<LockedThread>(await tx.execute(sql`
     select id, person_id, turn_token, turn_started_at from mia_threads
     where id = ${threadId}::uuid and organization_id = ${organizationId}::uuid and user_id = ${userId}::uuid
-    for update`)) as unknown as LockedThread[];
+    for update`));
   return rows[0] ?? null;
 }
 
@@ -55,11 +56,11 @@ async function historyBefore(tx: DbTx, threadId: string, turnId: string): Promis
   return turns;
 }
 
-async function claimTurn(tx: DbTx, thread: LockedThread, now: Date): Promise<string> {
+async function claimTurn(tx: DbTx, organizationId: string, thread: LockedThread, now: Date): Promise<string> {
   const token = randomUUID();
   // An answer left streaming by a turn that died now reads as what it is.
-  await tx.update(miaMessages).set({ status: "interrupted" }).where(and(eq(miaMessages.threadId, thread.id), eq(miaMessages.status, "streaming")));
-  await tx.update(miaThreads).set({ turnToken: token, turnStartedAt: now, lastMessageAt: now }).where(eq(miaThreads.id, thread.id));
+  await tx.update(miaMessages).set({ status: "interrupted" }).where(and(eq(miaMessages.organizationId, organizationId), eq(miaMessages.threadId, thread.id), eq(miaMessages.status, "streaming")));
+  await tx.update(miaThreads).set({ turnToken: token, turnStartedAt: now, lastMessageAt: now }).where(and(eq(miaThreads.organizationId, organizationId), eq(miaThreads.id, thread.id)));
   return token;
 }
 
@@ -92,7 +93,7 @@ export const drizzleMiaChatStore: MiaChatStore = {
 
   async thread(organizationId, userId, id) {
     const [row] = await db.select(threadColumns).from(miaThreads).where(owned(organizationId, userId, id));
-    return (row as ThreadRow | undefined) ?? null;
+    return (row) ?? null;
   },
 
   messages: (organizationId, threadId) =>
@@ -100,7 +101,7 @@ export const drizzleMiaChatStore: MiaChatStore = {
       .select({ id: miaMessages.id, turnId: miaMessages.turnId, role: miaMessages.role, status: miaMessages.status, parts: miaMessages.parts, error: miaMessages.error, createdAt: miaMessages.createdAt, updatedAt: miaMessages.updatedAt })
       .from(miaMessages)
       .where(and(eq(miaMessages.organizationId, organizationId), eq(miaMessages.threadId, threadId)))
-      .orderBy(asc(miaMessages.createdAt), asc(miaMessages.id)) as Promise<MessageRow[]>,
+      .orderBy(asc(miaMessages.createdAt), asc(miaMessages.id)),
 
   async rename(organizationId, userId, id, title) {
     const rows = await db.update(miaThreads).set({ title: cleanString(title) }).where(owned(organizationId, userId, id)).returning({ id: miaThreads.id });
@@ -127,16 +128,16 @@ export const drizzleMiaChatStore: MiaChatStore = {
         const thread = await lockThread(tx, organizationId, userId, threadId);
         if (!thread) return { kind: "gone" };
         // Before the turn check: a second click on Send while the first answers is the same question, not a busy chat.
-        const [seen] = (await tx.execute(sql`
+        const [seen] = rowsOf<{ id: string }>(await tx.execute(sql`
           select a.id from mia_messages q join mia_messages a on a.thread_id = q.thread_id and a.turn_id = q.turn_id and a.role = 'assistant'
-          where q.thread_id = ${threadId}::uuid and q.client_id = ${question.clientId}
-          order by a.created_at desc limit 1`)) as unknown as Array<{ id: string }>;
+          where q.organization_id = ${organizationId} and q.thread_id = ${threadId}::uuid and q.client_id = ${question.clientId}
+          order by a.created_at desc limit 1`));
         if (seen) return { kind: "duplicate", answerId: seen.id };
         if (busy(thread, question.now)) return { kind: "busy" };
-        const turnToken = await claimTurn(tx, thread, question.now);
+        const turnToken = await claimTurn(tx, organizationId, thread, question.now);
         // Postgres text holds no NUL, so the name and the question are cleaned before either is written.
         const text = cleanString(question.text);
-        await tx.update(miaThreads).set({ title: sql`coalesce(${miaThreads.title}, ${threadTitle(text) || null})` }).where(eq(miaThreads.id, threadId));
+        await tx.update(miaThreads).set({ title: sql`coalesce(${miaThreads.title}, ${threadTitle(text) || null})` }).where(and(eq(miaThreads.organizationId, organizationId), eq(miaThreads.id, threadId)));
         const turnId = randomUUID();
         const history = await historyBefore(tx, threadId, turnId);
         await tx.insert(miaMessages).values({ organizationId, threadId, turnId, role: "user", clientId: question.clientId, status: "complete", parts: [{ type: "text", text }], createdAt: question.now });
@@ -161,14 +162,14 @@ export const drizzleMiaChatStore: MiaChatStore = {
       const [question] = await tx
         .select({ id: miaMessages.id, turnId: miaMessages.turnId, parts: miaMessages.parts })
         .from(miaMessages)
-        .where(and(eq(miaMessages.threadId, threadId), eq(miaMessages.role, "user")))
+        .where(and(eq(miaMessages.organizationId, organizationId), eq(miaMessages.threadId, threadId), eq(miaMessages.role, "user")))
         .orderBy(desc(miaMessages.createdAt), desc(miaMessages.id))
         .limit(1);
       if (!question) return { kind: "nothing" as const };
-      const answers = await tx.select({ id: miaMessages.id, status: miaMessages.status }).from(miaMessages).where(and(eq(miaMessages.threadId, threadId), eq(miaMessages.turnId, question.turnId), eq(miaMessages.role, "assistant")));
+      const answers = await tx.select({ id: miaMessages.id, status: miaMessages.status }).from(miaMessages).where(and(eq(miaMessages.organizationId, organizationId), eq(miaMessages.threadId, threadId), eq(miaMessages.turnId, question.turnId), eq(miaMessages.role, "assistant")));
       if (answers.some((a) => a.status === "complete")) return { kind: "nothing" as const };
-      const turnToken = await claimTurn(tx, thread, now);
-      await tx.delete(miaMessages).where(and(eq(miaMessages.threadId, threadId), eq(miaMessages.turnId, question.turnId), eq(miaMessages.role, "assistant")));
+      const turnToken = await claimTurn(tx, organizationId, thread, now);
+      await tx.delete(miaMessages).where(and(eq(miaMessages.organizationId, organizationId), eq(miaMessages.threadId, threadId), eq(miaMessages.turnId, question.turnId), eq(miaMessages.role, "assistant")));
       const history = await historyBefore(tx, threadId, question.turnId);
       const answerId = await newAnswer(tx, organizationId, threadId, question.turnId, now);
       const turn: ClaimedTurn = { organizationId, userId, threadId, turnId: question.turnId, turnToken, answerId, personId: thread.person_id, history: [...history, { role: "user", content: partsText(question.parts) }] };
@@ -178,8 +179,8 @@ export const drizzleMiaChatStore: MiaChatStore = {
   async saveAnswer(turn, parts) {
     const rows = await db
       .update(miaMessages)
-      .set({ parts: cleanJson(parts) as ChatPart[] })
-      .where(and(eq(miaMessages.id, turn.answerId), eq(miaMessages.status, "streaming")))
+      .set({ parts: cleanJson<ChatPart[]>(parts) })
+      .where(and(eq(miaMessages.organizationId, turn.organizationId), eq(miaMessages.id, turn.answerId), eq(miaMessages.status, "streaming")))
       .returning({ id: miaMessages.id });
     return rows.length > 0;
   },
@@ -190,11 +191,11 @@ export const drizzleMiaChatStore: MiaChatStore = {
       await tx
         .update(miaThreads)
         .set({ turnToken: null, turnStartedAt: null, lastMessageAt: end.now })
-        .where(and(eq(miaThreads.id, turn.threadId), eq(miaThreads.turnToken, turn.turnToken)));
+        .where(and(eq(miaThreads.organizationId, turn.organizationId), eq(miaThreads.id, turn.threadId), eq(miaThreads.turnToken, turn.turnToken)));
       const rows = await tx
         .update(miaMessages)
         .set({
-          parts: cleanJson(end.parts) as ChatPart[],
+          parts: cleanJson<ChatPart[]>(end.parts),
           // A Stop that came first keeps its word.
           status: sql`case when ${miaMessages.status} = 'stopped' then 'stopped' else ${end.status} end`,
           usage: end.usage,
@@ -202,7 +203,7 @@ export const drizzleMiaChatStore: MiaChatStore = {
           model: end.model,
           error: end.error === null ? null : cleanString(end.error),
         })
-        .where(and(eq(miaMessages.id, turn.answerId), sql`${miaMessages.status} in ('streaming', 'stopped')`))
+        .where(and(eq(miaMessages.organizationId, turn.organizationId), eq(miaMessages.id, turn.answerId), sql`${miaMessages.status} in ('streaming', 'stopped')`))
         .returning({ id: miaMessages.id });
       // The provider charged for the call whatever happened to the answer since.
       if (countedTokens(end.usage) > 0 || (end.usage.cacheReadTokens ?? 0) > 0) await addUsage(tx, turn.organizationId, end.now, end.usage);
@@ -210,13 +211,13 @@ export const drizzleMiaChatStore: MiaChatStore = {
     }),
 
   async stop(organizationId, userId, threadId) {
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<{ id: string }>(await db.execute(sql`
       update mia_messages m set status = 'stopped', updated_at = now()
       from mia_threads t
       where t.id = m.thread_id and t.organization_id = m.organization_id
         and t.id = ${threadId}::uuid and t.organization_id = ${organizationId}::uuid and t.user_id = ${userId}::uuid
         and m.role = 'assistant' and m.status = 'streaming'
-      returning m.id`)) as unknown as Array<{ id: string }>;
+      returning m.id`));
     return rows[0]?.id ?? null;
   },
 
@@ -242,9 +243,9 @@ export const drizzleMiaChatStore: MiaChatStore = {
       if (!violatedConstraint(error, "23503")) throw error;
       await link();
     }
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<{ person_id: string }>(await db.execute(sql`
       select tp.person_id from mia_thread_people tp join people p on p.id = tp.person_id and p.organization_id = tp.organization_id
-      where tp.thread_id = ${turn.threadId}::uuid and tp.person_id in (${list})`)) as unknown as Array<{ person_id: string }>;
+      where tp.organization_id = ${turn.organizationId}::uuid and tp.thread_id = ${turn.threadId}::uuid and tp.person_id in (${list})`));
     return new Set(rows.map((r) => r.person_id));
   },
 };
@@ -255,7 +256,7 @@ export const drizzleMiaChatStore: MiaChatStore = {
  * delete's transaction, after the people are locked and before they are deleted; `mia_thread_people` has no cascade, so a
  * delete path that skips this fails.
  */
-export async function purgePeopleMiaTx(tx: DbHandle, organizationId: string, personIds: readonly string[]): Promise<void> {
+export async function purgePeopleMiaTx(tx: DbTx, organizationId: string, personIds: readonly string[]): Promise<void> {
   if (personIds.length === 0) return;
   const list = sql.join(
     [...personIds].map((id) => sql`${id}::uuid`),
@@ -295,7 +296,7 @@ export async function purgePeopleMiaTx(tx: DbHandle, organizationId: string, per
 }
 
 /** A member who leaves takes their chats with them, and their Mia jobs that have not started stop. Runs inside the removal. */
-export async function releaseMiaOfMemberTx(tx: DbHandle, organizationId: string, userId: string): Promise<void> {
+export async function releaseMiaOfMemberTx(tx: DbTx, organizationId: string, userId: string): Promise<void> {
   await tx.execute(sql`delete from mia_threads where organization_id = ${organizationId}::uuid and user_id = ${userId}::uuid`);
   await tx.execute(sql`
     update mia_runs set

@@ -1,3 +1,5 @@
+import { errorText } from "@/shared/error-text";
+
 export interface CellChange {
   rowId: string;
   columnKey: string;
@@ -43,7 +45,7 @@ export async function notifyCellsChanged(event: CellsChangedEvent): Promise<Cell
         total.skippedByCap += result.skippedByCap;
       }
     } catch (error) {
-      console.error("[grid] a cell change listener failed:", error instanceof Error ? error.message : error);
+      console.error("[grid] a cell change listener failed:", errorText(error));
     }
   }
   return total;

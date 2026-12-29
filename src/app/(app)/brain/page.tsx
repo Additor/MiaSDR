@@ -21,7 +21,7 @@ import { brainStore } from "@/contexts/brain/infrastructure/composition";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
 import { miaUnavailable, openSuggestionCount, openSuggestions, recentRuns } from "@/contexts/mia/application/mia-use-cases";
 import { miaDeps } from "@/contexts/mia/infrastructure/composition";
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { AddBrainItemButton } from "./_components/brain-buttons";
 import { FillWithMiaButton, MiaRunLines } from "./_components/mia-controls";
 import { MiaSuggestions } from "./_components/mia-suggestions";
@@ -65,7 +65,6 @@ async function HeaderAdd() {
   );
 }
 
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 const GROUPS = Object.keys(BRAIN_GROUP_LABELS) as BrainGroup[];
 type PageView = BrainView | "suggestions";
 const VIEWS: readonly PageView[] = ["all", ...GROUPS, "needs_sorting", "suggestions"];
@@ -92,14 +91,14 @@ async function BrainList({ searchParams }: { searchParams: PageProps<"/brain">["
   await connection();
   const actor = toActor(await requireOrgContext());
   const params = await searchParams;
-  const asked = first(params.view) as PageView | undefined;
+  const asked = firstParam(params.view) as PageView | undefined;
   const picked: PageView = asked && VIEWS.includes(asked) ? asked : "all";
   const view: BrainView = picked === "suggestions" ? "all" : picked;
-  const archived = first(params.status) === "archived";
-  const q = first(params.q)?.trim().slice(0, 100) ?? "";
+  const archived = firstParam(params.status) === "archived";
+  const q = firstParam(params.q)?.trim().slice(0, 100) ?? "";
   const deps = miaDeps();
   const [{ rows, total, page, pageSize, needsSorting }, hasCompanyProfile, suggestions, runs, unavailable] = await Promise.all([
-    listBrainItems(brainStore, actor, { view, q, archived, page: parsePageParam(first(params.page)) }),
+    listBrainItems(brainStore, actor, { view, q, archived, page: parsePageParam(firstParam(params.page)) }),
     hasCompanyProfileNow(),
     // Building the list reads each item a suggestion changes, and the page refreshes while a job runs. The other views show only the number.
     picked === "suggestions" ? openSuggestions(deps, actor) : openSuggestionCount(deps, actor).then((total) => ({ rows: [], total })),

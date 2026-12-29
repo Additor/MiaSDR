@@ -1,6 +1,7 @@
-import { GtmRequestError, obj } from "./gtm-http";
+import { GtmRequestError } from "./gtm-http";
+import { asRecord } from "@/shared/record-of";
 
-export { obj };
+export { asRecord };
 export type Row = Record<string, unknown>;
 
 export const str = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -14,7 +15,7 @@ export const memberIdOf = (value: unknown): string | null => {
 /** A search's rows. A missing list is a changed answer and throws: a read must not take it for nothing new. */
 export function itemsOf(answer: Row): Array<{ item: Row; included: Row }> {
   if (!Array.isArray(answer.items) || !answer.pagination) throw new GtmRequestError(0, "gtm-api answered a search without its rows.");
-  return (answer.items as unknown[]).map((entry) => ({ item: obj(obj(entry).item), included: obj(obj(entry).included) }));
+  return (answer.items as unknown[]).map((entry) => ({ item: asRecord(asRecord(entry).item), included: asRecord(asRecord(entry).included) }));
 }
 
 const ON_FIRST_SYNC = new Set(["new", "initial_syncing"]);
@@ -26,6 +27,6 @@ export function accountReadiness(item: Row, included: Row): "connected" | "disco
   if (status && ON_FIRST_SYNC.has(status)) return "not_yet";
   if (status !== "active") return "disconnected";
   const raw = included.antidetect_browser;
-  const browser = obj(Array.isArray(raw) ? raw[0] : raw);
+  const browser = asRecord(Array.isArray(raw) ? raw[0] : raw);
   return SIGNED_OUT.has(str(browser.status) ?? "") ? "disconnected" : "connected";
 }

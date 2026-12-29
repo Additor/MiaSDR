@@ -48,7 +48,7 @@ const inboundMessage = sql`exists (select 1 from ${conversations} inner join ${t
  */
 const replied = sql`(${repliedEnrollment} or ${inboundMessage})`;
 
-/** The person has a conversation with a conversation, inbound or outbound. */
+/** The person has a conversation with a message, inbound or outbound. */
 const hasAnyConversation = sql`exists (select 1 from ${conversations} inner join ${threads} on ${threads.conversationId} = ${conversations.id} and ${threads.organizationId} = ${conversations.organizationId} where ${conversations.personId} = ${people.id} and ${conversations.organizationId} = ${people.organizationId})`;
 
 /**
@@ -168,7 +168,7 @@ export const readLeadStatuses: ReadLeadStatuses = async (organizationId, personI
  * from the lead repository; `src/composition/leads.ts` joins the two.
  */
 export async function readLeadDetailActivity(organizationId: string, personId: string) {
-  const campaignSends = () =>
+  const campaignSends = (where: SQL | undefined) =>
     db
       .select({
         id: sends.id,
@@ -184,12 +184,13 @@ export async function readLeadDetailActivity(organizationId: string, personId: s
       })
       .from(sends)
       .innerJoin(campaignEnrollments, and(eq(campaignEnrollments.id, sends.enrollmentId), eq(campaignEnrollments.organizationId, sends.organizationId)))
-      .innerJoin(campaigns, and(eq(campaigns.id, campaignEnrollments.campaignId), eq(campaigns.organizationId, campaignEnrollments.organizationId)));
-  const ofPerson = and(eq(sends.organizationId, organizationId), eq(sends.kind, "campaign"), eq(campaignEnrollments.personId, personId));
+      .innerJoin(campaigns, and(eq(campaigns.id, campaignEnrollments.campaignId), eq(campaigns.organizationId, campaignEnrollments.organizationId)))
+      .where(and(eq(sends.organizationId, organizationId), where));
+  const ofPerson = and(eq(sends.kind, "campaign"), eq(campaignEnrollments.personId, personId));
 
   const [enrollments, sendRows, [thread]] = await Promise.all([
     enrollmentsOfPeople(organizationId, [personId]),
-    campaignSends().where(ofPerson).orderBy(desc(sends.claimedAt)).limit(100),
+    campaignSends(ofPerson).orderBy(desc(sends.claimedAt)).limit(100),
     db
       .select({ id: threads.id })
       .from(threads)

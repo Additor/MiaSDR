@@ -266,13 +266,13 @@ describe("copy vocabulary in source", () => {
       .map((found) => ({ ...found, rules: broken(found.file, found.text) }))
       .filter((found) => found.rules.length > 0 && !isAllowed(found))
       .map((found) => `${found.file}:${found.line} [${found.rules.join(", ")}] ${JSON.stringify(found.text)}`);
-    expect(offenders).toEqual([]);
+    expect(offenders, "Write the word the rule in brackets asks for (RULES in this file, and docs/decisions.md, Vocabulary).").toEqual([]);
   });
 
   it("uses the reply type words the screens show", () => {
     const texts = strings.filter((found) => !PROMPT_FILES.some((re) => re.test(found.file))).map((found) => found.text);
     const missing = REPLY_TYPE_TERMS.filter((term) => !texts.some((text) => usesTerm(text, term)));
-    expect(missing).toEqual([]);
+    expect(missing, "No screen says this term any more. Update REPLY_TYPE_TERMS with the word it shows now.").toEqual([]);
   });
 
   it("catches the retired words and matches terms as words on a sample", () => {
@@ -290,7 +290,7 @@ describe("copy vocabulary in source", () => {
 
   it("keeps every allowlist entry in use", () => {
     const unused = ALLOWED.filter((entry) => !strings.some((found) => found.file === entry.file && found.text === entry.text && broken(found.file, found.text).length > 0));
-    expect(unused).toEqual([]);
+    expect(unused, "Nothing uses this exception any more. Remove it.").toEqual([]);
   });
 });
 
@@ -342,7 +342,7 @@ describe("copy vocabulary in error messages", () => {
       .map((found) => ({ ...found, rules: broken(found.file, found.text) }))
       .filter((found) => found.rules.length > 0 && !isAllowed(found))
       .map((found) => `${found.file}:${found.line} [${found.rules.join(", ")}] ${JSON.stringify(found.text)}`);
-    expect(offenders).toEqual([]);
+    expect(offenders, "Write the word the rule in brackets asks for (RULES in this file, and docs/decisions.md, Vocabulary).").toEqual([]);
   });
 });
 
@@ -377,7 +377,7 @@ describe("copy punctuation", () => {
     const offenders = files
       .flatMap(userStrings)
       .flatMap((found) => PUNCTUATION.filter((rule) => rule.pattern.test(found.text)).map((rule) => `${found.file}:${found.line} [${rule.name}] ${JSON.stringify(found.text)}`));
-    expect(offenders).toEqual([]);
+    expect(offenders, "Write the word the rule in brackets asks for (RULES in this file, and docs/decisions.md, Vocabulary).").toEqual([]);
   });
 });
 
@@ -463,7 +463,7 @@ describe("copy vocabulary in rendered labels", () => {
 
   it("uses no record, CRM rules or stray stage and pipeline wording", () => {
     const offenders = labels.map((label) => ({ ...label, rules: broken(label.file, label.text) })).filter((label) => label.rules.length > 0 && !isAllowed(label)).map((label) => `${label.file} [${label.rules.join(", ")}] ${JSON.stringify(label.text)}`);
-    expect(offenders).toEqual([]);
+    expect(offenders, "Write the word the rule in brackets asks for (RULES in this file, and docs/decisions.md, Vocabulary).").toEqual([]);
   });
 });
 
@@ -566,21 +566,21 @@ describe("stored values have labels", () => {
   it("labels every stop reason that cancels or ends an enrollment", () => {
     const written = [...new Set(writtenStopReasons())];
     expect(written).toEqual(expect.arrayContaining(["converted", "replied", "removed"]));
-    expect(written.filter((reason) => !Object.hasOwn(STOP_REASON_LABELS, reason))).toEqual([]);
+    expect(written.filter((reason) => !Object.hasOwn(STOP_REASON_LABELS, reason)), "Add a label to STOP_REASON_LABELS.").toEqual([]);
   });
 
   it("labels every InterruptReason and the reasons a conversion stops runs with", () => {
     const { literals, typeofNames } = unionMembers("src/contexts/conversations/after-reply/domain/follow-ups.ts", "InterruptReason");
     expect(literals).toContain("converted");
-    expect(typeofNames).toEqual(["AFTER_REPLY_OFF"]);
+    expect(typeofNames, "A reason written as `typeof NAME` joins the list below, so its label is checked too.").toEqual(["AFTER_REPLY_OFF"]);
     const reasons = [...literals, afterReply.AFTER_REPLY_OFF];
-    expect(reasons.filter((reason) => !Object.hasOwn(afterReply.INTERRUPT_REASON_LABELS, reason))).toEqual([]);
+    expect(reasons.filter((reason) => !Object.hasOwn(afterReply.INTERRUPT_REASON_LABELS, reason)), "Add a label to INTERRUPT_REASON_LABELS.").toEqual([]);
   });
 
   it("labels every event type the code writes, deal events included", () => {
     const written = writtenEventTypes();
     const values = new Set(written.map((w) => w.value));
     for (const expected of ["lifecycle.converted", "deal.created", "deal.stage_changed", "deal.updated", "deal.deleted", "reply_type.changed"]) expect(values).toContain(expected);
-    expect(written.filter((w) => !Object.hasOwn(EVENT_LABELS, w.value)).map((w) => `${w.file}: ${w.value}`)).toEqual([]);
+    expect(written.filter((w) => !Object.hasOwn(EVENT_LABELS, w.value)).map((w) => `${w.file}: ${w.value}`), "Add a label to EVENT_LABELS.").toEqual([]);
   });
 });

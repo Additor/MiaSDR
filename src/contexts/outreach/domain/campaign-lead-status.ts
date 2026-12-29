@@ -3,7 +3,6 @@
  * In sequence, Paused, Replied, Finished, Stopped) by running `leadStatus()` on that one enrollment and the campaign's
  * status, so a row on the campaign page and the lead's own token follow the same rules. A removed enrollment has no state.
  */
-import { ENROLLMENT_STATUSES } from "./enrollment-status";
 import { leadStatus, type LeadState, type LeadStatus } from "./lead-status";
 
 /** One enrollment row of a campaign's lead table. */
@@ -49,9 +48,4 @@ export function campaignLeadStatus(enrollment: CampaignLeadFact, campaign: Campa
 /** The state alone, for an enrollment status and a campaign status. The lead table's filters read it. */
 export function campaignLeadState(status: string, campaignStatus: string): LeadState | null {
   return campaignLeadStatus({ id: "", status, currentStep: 0, lastSentAt: null, nextSendAt: null, stopReason: null }, { status: campaignStatus, name: "" })?.state ?? null;
-}
-
-/** The enrollment statuses that read as `state` in a campaign with this status. */
-export function enrollmentStatusesFor(state: LeadState, campaignStatus: string): string[] {
-  return ENROLLMENT_STATUSES.filter((status) => campaignLeadState(status, campaignStatus) === state);
 }

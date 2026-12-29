@@ -52,8 +52,8 @@ export interface LinkedInOperationsStore {
   /**
    * Clears the pauses LinkedIn imposed (`limit_reached_until`, `invites_paused_until`) and the search lead counter of every account of the organization.
    * The invitation and message counts come from `sends` and stay: they are the safety limit, not a flag.
+   * Writes `audit` in the same transaction.
    */
-  /** Clears the counters and writes `audit` in one transaction. */
   resetDailyCounters(organizationId: string, now: Date, audit: (outcome: ResetOutcome) => AuditEntry): Promise<ResetOutcome>;
   /** Writes a finished `job_runs` row for a manual run, so it shows on the jobs page. */
   recordManualRun(input: { organizationId: string; job: string; now: Date; error: string | null }): Promise<void>;

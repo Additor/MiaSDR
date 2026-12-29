@@ -4,8 +4,9 @@ import { db } from "@/platform/db/client";
 import { env } from "@/shared/env";
 import { claimSlot, finishSlot } from "./slots";
 import type { Job, JobResult } from "./types";
+import { DAY_MS } from "@/shared/utc-day";
+import { sqlName } from "@/platform/db/sql-values";
 
-const DAY_MS = 86_400_000;
 export const PRUNE_BATCH_SIZE = 1000;
 /** Batches per table per tick, so one tick stays short even after a long outage. */
 export const PRUNE_MAX_BATCHES = 20;
@@ -23,8 +24,6 @@ export interface RetentionDays {
   miaRuns: number;
   miaMessages: number;
 }
-
-export const DEFAULT_RETENTION: RetentionDays = { jobRuns: 30, inboundDone: 30, inboundFailed: 90, aiJobs: 30, mcpToolCalls: 90, miaRuns: 30, miaMessages: 90 };
 
 export function retentionFromEnv(): RetentionDays {
   const e = env();
@@ -64,10 +63,10 @@ async function deleteBatches(table: string, where: ReturnType<typeof sql>, o: Re
   for (let i = 0; i < o.maxBatches; i++) {
     if (Date.now() >= o.deadline) return { total, more: true };
     const res = await db.execute(sql`
-      delete from ${sql.raw(table)} where id in (
-        select id from ${sql.raw(table)} where ${where} limit ${o.batchSize} for update skip locked
+      delete from ${sqlName(table)} where id in (
+        select id from ${sqlName(table)} where ${where} limit ${o.batchSize} for update skip locked
       )`);
-    const n = (res as unknown as { count: number }).count;
+    const n = res.count;
     total += n;
     if (n < o.batchSize) return { total, more: false };
   }
@@ -75,8 +74,9 @@ async function deleteBatches(table: string, where: ReturnType<typeof sql>, o: Re
 }
 
 /**
- * Prune finished history. Touches only operational logs: job claims, terminal
- * provider events, finished AI jobs, MCP agent activity, expired auth rows. Better Auth deletes an
+ * Prune finished history: job claims, terminal provider events, finished AI jobs, MCP agent activity, old Mia runs and
+ * chats, usage counts and expired auth rows. Mia's chats are what people wrote, so their retention is a setting of its own.
+ * Sends, messages, enrollments, suppression and grid data are never pruned. Better Auth deletes an
  * expired session or verification only when it is read again, so abandoned
  * ones pile up and are removed here.
  */

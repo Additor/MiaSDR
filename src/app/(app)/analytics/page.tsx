@@ -16,6 +16,7 @@ import { toActor } from "@/app/_lib/api";
 import { ValidationError } from "@/shared/errors";
 import { AnalyticsReportView } from "./report-views";
 import { ViewSwitch } from "@/components/shell/view-switch";
+import { firstParam } from "@/shared/page-param";
 
 export const metadata: Metadata = { title: "Analytics" };
 
@@ -26,8 +27,6 @@ const VIEW_LABELS: Record<AnalyticsView, string> = {
   replies: "Replies",
   timeseries: "By day",
 };
-
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) || undefined;
 
 export default function AnalyticsPage({ searchParams }: PageProps<"/analytics">) {
   return (
@@ -48,13 +47,13 @@ async function AnalyticsBody({ searchParams }: { searchParams: PageProps<"/analy
   await connection();
   const actor = toActor(await requireOrgContext());
   const params = await searchParams;
-  const requestedView = first(params.view) ?? "campaigns";
+  const requestedView = firstParam(params.view) || "campaigns";
   const view: AnalyticsView = isAnalyticsView(requestedView) ? requestedView : "campaigns";
-  const from = first(params.from);
-  const to = first(params.to);
-  const campaignId = first(params.campaign);
-  const accountId = first(params.account);
-  const excludeArchived = first(params.hideArchived) === "1";
+  const from = firstParam(params.from) || undefined;
+  const to = firstParam(params.to) || undefined;
+  const campaignId = firstParam(params.campaign) || undefined;
+  const accountId = firstParam(params.account) || undefined;
+  const excludeArchived = firstParam(params.hideArchived) === "1";
 
   const deps = analyticsDeps();
   const options = await getFilterOptions(deps, actor);

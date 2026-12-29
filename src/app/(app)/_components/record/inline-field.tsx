@@ -2,12 +2,13 @@
 
 import { PencilIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useId, useState, useTransition, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useId, useState, useTransition, type SubmitEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { DatePicker } from "@/components/shell/date-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { must } from "@/shared/must";
 
 /** The label column every fact row shares, read-only or editable, so a panel lines up whatever it holds. */
 const ROW = "grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-3";
@@ -97,7 +98,7 @@ export function EditableFact({
   if (open) {
     return (
       <div className="stack-field" data-testid={testId}>
-        {editor ? editor({ close }) : <InlineEditor label={label} inputs={inputs ?? []} onSave={onSave!} close={close} busy={refreshing} />}
+        {editor ? editor({ close }) : <InlineEditor label={label} inputs={inputs ?? []} onSave={must(onSave, "`onSave` beside `inputs`")} close={close} busy={refreshing} />}
       </div>
     );
   }
@@ -134,7 +135,7 @@ function InlineEditor({ label, inputs, onSave, close, busy }: { label: string; i
   const single = inputs.length === 1;
   const errorId = `${base}-error`;
 
-  async function submit(event: FormEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (inputs.every((i) => (values[i.key] ?? "") === i.value)) return close(false);
     setPending(true);
@@ -209,7 +210,7 @@ export function InlineForm({
 }: {
   /** The row's label above the fields, or null when each field names itself. */
   label: string | null;
-  onSubmit: (event: FormEvent) => void;
+  onSubmit: (event: SubmitEvent) => void;
   onCancel: () => void;
   busy: boolean;
   error: string | null;

@@ -5,44 +5,18 @@ import { dealsDeps } from "@/composition/deals";
 import { MAX_MATCHING_IDS } from "@/contexts/people/domain/lead-filter";
 import { withActor } from "@/app/_lib/api";
 import { PayloadTooLargeError, type Actor } from "@/shared/errors";
+import { csvResponse } from "@/app/_lib/csv-response";
+import { formatCount } from "@/shared/format-number";
 
 /*
  * The Contacts CSV: UTF-8 with BOM, formula-safe cells, batches of 1,000 rows, dates in the organization's
- * time zone. The first chunk is read before the response starts, so a bad filter answers 422 as JSON and not a broken file.
+ * time zone.
  */
 
 type Scope = Parameters<typeof exportContactsCsv>[2];
 
 async function csv(actor: Actor, scope: Scope): Promise<Response> {
-  const chunks = exportContactsCsv(dealsDeps(), actor, scope, await organizationTimeZone(actor.organizationId));
-  const first = await chunks.next();
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      if (first.done) controller.close();
-      else controller.enqueue(encoder.encode(first.value));
-    },
-    async pull(controller) {
-      try {
-        const next = await chunks.next();
-        if (next.done) controller.close();
-        else controller.enqueue(encoder.encode(next.value));
-      } catch (error) {
-        controller.error(error);
-      }
-    },
-    async cancel() {
-      await chunks.return(undefined);
-    },
-  });
-  const date = new Date().toISOString().slice(0, 10);
-  return new Response(first.done ? null : stream, {
-    headers: {
-      "content-type": "text/csv; charset=utf-8",
-      "content-disposition": `attachment; filename="contacts-${date}.csv"`,
-      "cache-control": "no-store",
-    },
-  });
+  return csvResponse(exportContactsCsv(dealsDeps(), actor, scope, await organizationTimeZone(actor.organizationId)), `contacts-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
 /** The contacts that match the list filter (`q`, `owner`, `stage`), as Export CSV on the Contacts list. */
@@ -59,7 +33,7 @@ const idsSchema = z.object({ ids: z.array(z.string().max(64)).min(1).max(50_000)
 export function POST(request: Request) {
   return withActor(async (actor) => {
     const { ids } = idsSchema.parse(await request.json());
-    if (ids.length > MAX_MATCHING_IDS) throw new PayloadTooLargeError(`Export up to ${MAX_MATCHING_IDS.toLocaleString("en-US")} contacts at a time.`);
+    if (ids.length > MAX_MATCHING_IDS) throw new PayloadTooLargeError(`Export up to ${formatCount(MAX_MATCHING_IDS)} contacts at a time.`);
     return csv(actor, { ids });
   });
 }

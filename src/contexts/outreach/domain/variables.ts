@@ -143,8 +143,7 @@ export const standardFieldNames = (): string[] => Object.keys(sampleVariables())
 
 /** Whether a step fills a token from `name` and could not from `renamedTo`, or at all when it is null. */
 export function stepsLoseField(steps: ReadonlyArray<{ stepNumber: number; subject?: string | null; body: string }>, name: string, renamedTo: string | null): boolean {
-  const before = unknownFields(steps, [name]);
-  const after = unknownFields(steps, renamedTo === null ? [] : [renamedTo]);
-  const fills = (list: UnknownField[], step: number, token: string) => !list.some((u) => u.step === step && u.token === token);
-  return after.some((u) => fills(before, u.step, u.token));
+  const key = (field: UnknownField) => `${field.step} ${field.token}`;
+  const before = new Set(unknownFields(steps, [name]).map(key));
+  return unknownFields(steps, renamedTo === null ? [] : [renamedTo]).some((field) => !before.has(key(field)));
 }

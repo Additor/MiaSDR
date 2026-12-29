@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { coerceCellInput } from "../domain/cell-values";
 import { effectiveColumnType, isStaticColumnType } from "../domain/column-types";
 import { activeConditionCount } from "../domain/view-query";
@@ -41,9 +42,9 @@ function parse(input: unknown): PasteInput {
     throw new ValidationError(`newColumns must be a whole number from 0 to ${MAX_PASTE_NEW_COLUMNS}`);
   }
   if (!Array.isArray(values) || values.length === 0) throw new ValidationError("values must be a list of rows");
-  if (values.length > GRID_LIMITS.addRows) throw new ValidationError(`A paste holds at most ${GRID_LIMITS.addRows.toLocaleString("en-US")} rows`);
+  if (values.length > GRID_LIMITS.addRows) throw new ValidationError(`A paste holds at most ${formatCount(GRID_LIMITS.addRows)} rows`);
   const width = columnKeys.length + newColumns;
-  if (values.length * width > GRID_LIMITS.cellUpdates) throw new ValidationError(`A paste holds at most ${GRID_LIMITS.cellUpdates.toLocaleString("en-US")} cells`);
+  if (values.length * width > GRID_LIMITS.cellUpdates) throw new ValidationError(`A paste holds at most ${formatCount(GRID_LIMITS.cellUpdates)} cells`);
   for (const line of values) {
     if (!Array.isArray(line) || line.length !== width) throw new ValidationError("Every pasted row needs one value per column");
     if (line.some((v) => v !== null && typeof v !== "string")) throw new ValidationError("Pasted values must be text or null");

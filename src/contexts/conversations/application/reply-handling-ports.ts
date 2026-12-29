@@ -259,8 +259,6 @@ export interface ReplyHandlingStore extends IdentityExceptionIntake {
   deleteNote(input: { organizationId: string; scope: NoteScope; noteId: string }): Promise<boolean>;
 
   replyTypeCatalog(organizationId: string): Promise<ReplyTypeCatalog>;
-  /** The AI instructions, without the types. */
-  replySettings(organizationId: string): Promise<ReplyHandlingSettingsRow>;
   updateSettings(organizationId: string, patch: { draftInstructions?: AiInstructionBlock[]; classificationInstructions?: AiInstructionBlock[] }): Promise<void>;
 
   listIdentityExceptions(organizationId: string, status: "open" | "resolved" | "ignored"): Promise<IdentityExceptionRow[]>;

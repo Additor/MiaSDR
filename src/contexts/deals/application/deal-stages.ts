@@ -1,10 +1,11 @@
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { DEFAULT_DEAL_STAGES, insertStage, isLastOfKind, isStageKind, MAX_STAGES, parseStageName, renumber, reorderStages, type DealStageKind } from "../domain/stages";
 import type { DealsDeps, DealStage } from "./deal-ports";
 import { violatedConstraint } from "@/platform/db/errors";
-import { isUuid } from "./deals";
+import { isUuid } from "@/shared/uuid";
+import { countOf } from "@/shared/format-number";
 
 /*
  * Settings > Pipeline stages. Every write takes the organization's pipeline lock first, so two admins editing at once see each
@@ -39,7 +40,7 @@ export async function listDealStages(deps: DealsDeps, actor: Actor): Promise<Sta
 }
 
 /** Runs one settings write under the pipeline lock, with the defaults created first for an organization that has none. */
-async function underLock(deps: DealsDeps, actor: Actor, write: (tx: DbHandle, stages: DealStage[]) => Promise<void>): Promise<StageSettings> {
+async function underLock(deps: DealsDeps, actor: Actor, write: (tx: DbTx, stages: DealStage[]) => Promise<void>): Promise<StageSettings> {
   await deps.uow.run(async (tx) => {
     const locked = await deps.store.lockStages(tx, actor.organizationId);
     const stages = locked.length > 0 ? locked : await deps.store.ensureStages(tx, actor.organizationId);
@@ -51,7 +52,7 @@ async function underLock(deps: DealsDeps, actor: Actor, write: (tx: DbHandle, st
 const nameTaken = (stages: DealStage[], name: string, except?: string) => stages.some((s) => s.id !== except && s.name.toLowerCase() === name.toLowerCase());
 
 /** Writes the positions of `next` that differ from `current`. */
-async function writePositions(deps: DealsDeps, tx: DbHandle, actor: Actor, current: DealStage[], next: DealStage[]) {
+async function writePositions(deps: DealsDeps, tx: DbTx, actor: Actor, current: DealStage[], next: DealStage[]) {
   const before = new Map(current.map((s) => [s.id, s.position]));
   const changed = next.filter((s) => before.get(s.id) !== s.position).map((s) => ({ id: s.id, position: s.position }));
   if (changed.length > 0) await deps.store.setPositions(tx, actor.organizationId, changed, deps.now());
@@ -111,7 +112,7 @@ export async function reorderDealStages(deps: DealsDeps, actor: Actor, ids: read
 }
 
 const stageInUse = (count: number) =>
-  new ConflictError(`${count} deal${count === 1 ? " is" : "s are"} in this stage. Move ${count === 1 ? "it" : "them"} first.`, { code: "stage_in_use", count });
+  new ConflictError(`${countOf(count, "deal is", "deals are")} in this stage. Move ${count === 1 ? "it" : "them"} first.`, { code: "stage_in_use", count });
 
 /**
  * Deletes an empty stage. 409 `stage_in_use` with the deal count, 409 `last_of_kind` for the only stage of its kind. Deal

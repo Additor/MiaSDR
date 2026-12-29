@@ -13,6 +13,7 @@ import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { toastOrThrow } from "@/app/_lib/use-api-action";
 import { RULED_LIST, RULED_ROW, SettingsSection } from "../settings-section";
+import { countOf } from "@/shared/format-number";
 
 export interface AgentSendsData {
   sends: Array<{ attemptId: string; threadId: string; channel: "email" | "linkedin"; status: string; tokenName: string; userName: string; createdAt: string }>;
@@ -97,7 +98,7 @@ export function AgentSends({ data }: { data: AgentSendsData }) {
               </Link>
               <Badge variant="secondary">{campaign.status === "active" ? "Running" : campaign.status.charAt(0).toUpperCase() + campaign.status.slice(1)}</Badge>
               <span className="text-muted-foreground">
-                started with {campaign.tokenName}, {campaign.enrolledByAgents} lead{campaign.enrolledByAgents === 1 ? "" : "s"} added by agents
+                started with {campaign.tokenName}, {countOf(campaign.enrolledByAgents, "lead")} added by agents
               </span>
             </li>
           ))}
@@ -107,13 +108,13 @@ export function AgentSends({ data }: { data: AgentSendsData }) {
         open={confirming}
         onOpenChange={setConfirming}
         title="Pause the campaigns agents started?"
-        description={`${running} campaign${running === 1 ? "" : "s"} agents started or paused stay${running === 1 ? "s" : ""} stopped until a person resumes ${running === 1 ? "it" : "them"}. Nothing else changes.`}
+        description={`${countOf(running, "campaign")} agents started or paused stay${running === 1 ? "s" : ""} stopped until a person resumes ${running === 1 ? "it" : "them"}. Nothing else changes.`}
         confirmLabel="Pause campaigns"
         cancelLabel="Keep running"
         pendingLabel="Pausing…"
         onConfirm={async () => {
           const result = await runApiAction(callApi<{ paused: number }>("/api/settings/mcp/pause-agent-campaigns", "POST"), { refresh: () => router.refresh(), expectData: true });
-          toastOrThrow(result, result.ok ? `Paused ${result.data.paused} campaign${result.data.paused === 1 ? "" : "s"}.` : "");
+          toastOrThrow(result, result.ok ? `Paused ${countOf(result.data.paused, "campaign")}.` : "");
         }}
       />
     </SettingsSection>

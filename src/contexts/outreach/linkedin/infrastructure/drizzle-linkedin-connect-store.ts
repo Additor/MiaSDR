@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/platform/db/client";
 import { linkedinAccounts, linkedinConnectLinks, members } from "@/platform/db/schema";
 import type { ConnectLink, LinkedInConnectStore } from "../application/linkedin-connect-ports";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 const t = linkedinConnectLinks;
 
@@ -23,7 +24,7 @@ export const drizzleLinkedInConnectStore: LinkedInConnectStore = {
   async create(link, { maxPending, now }) {
     return db.transaction(async (tx) => {
       // Two requests at once must not both find room, because a vendor may tell only one open link apart.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"linkedin-connect-link:" + link.organizationId}, 0))`);
+      await advisoryLockTx(tx, lockKeys.linkedinConnectLink(link.organizationId));
       const [{ n }] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(t)
@@ -50,7 +51,7 @@ export const drizzleLinkedInConnectStore: LinkedInConnectStore = {
     const rows = await db
       .update(t)
       .set({ status: "completed", completedAt: now, providerAccountId, linkedinAccountId: account?.id ?? null, lastError: null })
-      .where(and(eq(t.id, id), eq(t.status, "pending")))
+      .where(and(eq(t.organizationId, link.organizationId), eq(t.id, id), eq(t.status, "pending")))
       .returning({ id: t.id });
     if (rows.length === 1 && account && link.ownerUserId) {
       await db

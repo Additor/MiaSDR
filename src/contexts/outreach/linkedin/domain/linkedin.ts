@@ -3,8 +3,8 @@ import { parseLinkedinRef } from "@/contexts/people/domain/linkedin-url";
 import { stopReasonDetail } from "../../domain/campaign-view";
 import { applyMergeFields, applySpin, applySpinLongest } from "../../domain/render";
 import { isWithinWorkingHours, type WorkingHours } from "../../domain/working-hours";
+import { dueAfterDays } from "@/contexts/outreach/domain/send-policy";
 
-export type ConnectionState = "none" | "request_sent" | "connected";
 
 /** A LinkedIn campaign: step 1 is the invitation (note optional), every later step is a message sent after acceptance. */
 export interface LinkedInStep {
@@ -85,9 +85,9 @@ export interface LinkedInRules {
   inviteGapMinutes: [number, number];
   messageGapMinutes: [number, number];
   resolveGapMinutes: [number, number];
-  /** People one account may read from searches per UTC day (spec 2.5, `searchLeadsPerDay`). */
+  /** People one account may read from searches per UTC day. */
   searchLeadsPerDay: number;
-  /** Pause between two search pages (spec: 3 to 7 seconds). */
+  /** Pause between two search pages (3 to 7 seconds). */
   searchGapSeconds: [number, number];
 }
 
@@ -197,10 +197,10 @@ export function afterResolveFailure(failures: number, fatal: boolean, now: Date)
 
 /** After a step went out or an invitation was accepted: finish when no step follows, else schedule the next one. */
 export function afterStep(nextWaitDays: number | null, now: Date): { status: "completed" | "active"; nextSendAt: Date | null } {
-  return nextWaitDays === null ? { status: "completed", nextSendAt: null } : { status: "active", nextSendAt: new Date(now.getTime() + nextWaitDays * 86_400_000) };
+  return nextWaitDays === null ? { status: "completed", nextSendAt: null } : { status: "active", nextSendAt: dueAfterDays(now, nextWaitDays) };
 }
 
-/** Resolution retry delay: 60 minutes, then 120 (spec 2.4). */
+/** Resolution retry delay: 60 minutes, then 120. */
 export function resolveRetryMinutes(failures: number): number {
   return Math.min(60 * 2 ** (failures - 1), 1440);
 }
@@ -210,11 +210,7 @@ export function inviteRetryMinutes(attemptJustFailed: number): number {
   return 15 * attemptJustFailed;
 }
 
-export function pickMinutes([lo, hi]: [number, number], random: () => number): number {
-  return lo + Math.floor(random() * (hi - lo + 1));
-}
-
-/** Seconds to minutes: the account gap placed after a claim. */
+/** When the account may act again: the gap in minutes that a claim places. */
 export function nextRunAfter(now: Date, minutes: number): Date {
   return new Date(now.getTime() + minutes * 60_000);
 }

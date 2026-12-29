@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -46,25 +46,24 @@ export function NextStepClient(props: NextStepProps) {
   const { conversationId, personName, closed } = props;
   const router = useRouter();
   const [mode, setMode] = useState<"follow" | "done" | null>(null);
-  const [stopOpen, setStopOpen] = useState(false);
   const [decided, setDecided] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { isBusy, run } = useApiAction<"reopen">();
   const pending = isBusy("reopen");
   const canStop = !props.doNotContact;
+  // `?stop=1`, from a link that asks to review a stop request, opens Stop contacting: on load, or when the link lands on this page.
+  const stopOnLoad = props.stopOnLoad === true && canStop;
+  const [stopOpen, setStopOpen] = useState(stopOnLoad);
+  const [stopAsked, setStopAsked] = useState(stopOnLoad);
+  if (stopOnLoad !== stopAsked) {
+    setStopAsked(stopOnLoad);
+    if (stopOnLoad) setStopOpen(true);
+  }
 
   useEffect(() => {
     if (!canStop) return;
     return onOpenStopContacting(() => setStopOpen(true));
   }, [canStop]);
-
-  // `?stop=1`, from a link that asks to review a stop request, opens the dialog once the page is interactive.
-  const stopOnLoad = props.stopOnLoad === true && canStop;
-  useEffect(() => {
-    if (!stopOnLoad) return;
-    const timer = setTimeout(() => setStopOpen(true), 0);
-    return () => clearTimeout(timer);
-  }, [stopOnLoad]);
 
   // The status region below announces the outcome, so no toast repeats it.
   function finish(message: string) {
@@ -168,7 +167,7 @@ function FollowUpForm({ conversationId, firstName, currentUserId, onCancel, onDo
   const { isBusy, run } = useApiAction<"add">();
   const pending = isBusy("add");
 
-  function submit(event: FormEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault();
     if (name.trim() === "") return setError("Name the task first.");
     void run("add", async () => {
@@ -214,7 +213,7 @@ function DoneForm({ conversationId, personName, typeName, onCancel, onDone }: { 
   const pending = isBusy("close");
   const fieldId = `done-reason-${conversationId}`;
 
-  function submit(event: FormEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault();
     if (reason.trim() === "") return setError("Say why no reply is needed.");
     void run("close", async () => {

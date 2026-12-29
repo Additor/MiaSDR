@@ -1,3 +1,6 @@
+/** The first value of a URL parameter, which Next.js gives as a list when the URL repeats it. */
+export const firstParam = (value: string | string[] | undefined): string | undefined => (Array.isArray(value) ? value[0] : value);
+
 /** More pages than any list holds. A larger offset could also overflow what Postgres reads as a bigint. */
 const MAX_PAGE = 1_000_000;
 

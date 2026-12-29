@@ -3,6 +3,7 @@ import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { autoRunDescendants, RUNNABLE_TYPES } from "../domain/enrichment-cascade";
 import { estimateColumn } from "./enrichment-cost";
 import { requestRun, type RunDeps, type RunReport } from "./enrichment-run";
+import { must } from "@/shared/must";
 
 /*
  * What an agent's enrichment run must meet on top of a person's rules ("Agent spending" in docs/decisions.md). The run
@@ -46,7 +47,7 @@ export async function planAgentRun(deps: RunDeps, actor: Actor, target: AgentRun
   const column = columns.find((c) => c.key === target.columnKey && RUNNABLE_TYPES.has(c.type));
   if (!column) throw new ValidationError(`"${target.columnKey}" is not a runnable column.`);
   const dependents = tableAutoRun ? autoRunDescendants(columns, [column.key]) : [];
-  const involved = [column, ...dependents.map((d) => columns.find((c) => c.key === d.key)!)];
+  const involved = [column, ...dependents.map((d) => must(columns.find((c) => c.key === d.key), "the dependent column"))];
 
   const refusals: AgentRunRefusal[] = [];
   for (const c of involved) {

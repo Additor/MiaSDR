@@ -172,6 +172,21 @@ describeDb("AI classification, drafts and approval", () => {
       return { r, draft: p.draft! };
     }
 
+    it("names the campaign emails of its own mailbox in References, and none of another mailbox's thread with the same id", async () => {
+      const f = await fixture();
+      const { r, draft } = await withDraft(f);
+      const [{ id: other }] = await sql`insert into mailboxes (organization_id, email_address, status) values (${f.org}, ${`other-${f.tag}@corp.test`}, 'connected') returning id`;
+      const [{ id: own }] = await sql`select id from mailboxes where organization_id = ${f.org} and email_address = ${f.address}`;
+      const [{ id: campaign }] = await sql`insert into campaigns (organization_id, channel, name, status, steps) values (${f.org}, 'email', 'c', 'active', '[]'::jsonb) returning id`;
+      const [{ id: enrollment }] = await sql`insert into campaign_enrollments (organization_id, campaign_id, person_id, channel) select ${f.org}, ${campaign}, id, 'email' from people where organization_id = ${f.org} returning id`;
+      for (const [step, mailboxId, name] of [[1, own, "own"], [2, other, "other"]] as const) {
+        await sql`insert into sends (organization_id, enrollment_id, step_number, channel, status, mailbox_id, body, thread_id, rfc_message_id, sent_at)
+          values (${f.org}, ${enrollment}, ${step}, 'email', 'sent', ${mailboxId}, 'Hi', ${r.input.providerThreadId}, ${`<${name}-${f.tag}@corp.test>`}, now() - interval '1 day')`;
+      }
+      expect((await mgmt.approveAndSendDraft(f.replyDeps, f.actor, draft.id, { revision: draft.revision, idempotencyKey: sendKey() })).status).toBe("sent");
+      expect(mailbox.delivered.at(-1)!.references).toEqual([`<own-${f.tag}@corp.test>`, r.input.rfcMessageId]);
+    });
+
     it("sends nothing until a person approves, then replies in the thread through the mailbox", async () => {
       const f = await fixture();
       const before = mailbox.delivered.length;

@@ -26,7 +26,7 @@ export const CORE_TARGETS = [
 
 export type CoreTarget = (typeof CORE_TARGETS)[number];
 export type Target = CoreTarget | `custom:${string}`;
-/** CSV header -> where its values go. "skip" drops the column. */
+/** CSV header -> where its values go. "skip" fills no field; the value stays in the row's `raw`. */
 export type Mapping = Record<string, Target | "skip">;
 
 const HEADER_HINTS: Array<[CoreTarget, RegExp]> = [

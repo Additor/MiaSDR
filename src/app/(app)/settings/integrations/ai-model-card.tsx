@@ -2,7 +2,7 @@
 
 import { CircleAlertIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -13,6 +13,9 @@ import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
 import { SettingsSection } from "../settings-section";
 import { ModelCombobox } from "./model-combobox";
+import { useLoad } from "@/app/_lib/use-load";
+import { latestCall } from "@/app/_lib/latest-call";
+import { must } from "@/shared/must";
 
 interface ModelView {
   status: AiStatus;
@@ -88,8 +91,8 @@ export function AiModelCard({ onReplaceKey }: { onReplaceKey?: (connection: stri
   const pending = isBusy("save");
   /** The provider whose models are loading after a switch in the picker. */
   const [loading, setLoading] = useState<string | null>(null);
-  // Each request takes a ticket; only the latest one may update the card, so a slow earlier answer cannot win.
-  const latest = useRef(0);
+  // A slow earlier answer cannot replace a later one, and a save drops a read that began before it.
+  const [reads] = useState(latestCall);
 
   const apply = useCallback((next: ModelView) => {
     setView(next);
@@ -97,39 +100,28 @@ export function AiModelCard({ onReplaceKey }: { onReplaceKey?: (connection: stri
   }, []);
 
   const load = useCallback(
-    async (connection?: string | null) => {
-      const ticket = ++latest.current;
-      setLoading(connection ?? null);
-      const result = await callApi<ModelView>(endpoint(connection), "GET");
-      if (ticket !== latest.current) return;
-      setLoading(null);
-      if (result.ok && result.data) {
-        apply(result.data);
-        setError(null);
-      } else setError(result.error);
-    },
-    [apply],
+    (connection?: string | null) =>
+      reads.run(async () => {
+        setLoading(connection ?? null);
+        const result = await callApi<ModelView>(endpoint(connection), "GET");
+        return () => {
+          setLoading(null);
+          if (result.ok && result.data) {
+            apply(result.data);
+            setError(null);
+          } else setError(result.error);
+        };
+      }),
+    [apply, reads],
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    const ticket = ++latest.current;
-    void callApi<ModelView>(endpoint(), "GET").then((result) => {
-      if (cancelled || ticket !== latest.current) return;
-      if (result.ok && result.data) apply(result.data);
-      else setError(result.error);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [apply]);
+  useLoad(useCallback(async () => (await load(), null), [load]));
 
   async function save() {
     if (!view?.connection) return;
     const result = await run("save", async () => {
       setError(null);
       // A provider load still in flight would describe the card from before the save, so it no longer applies.
-      latest.current++;
+      reads.cancel();
       setLoading(null);
       // The Connected list below is server-rendered, so the refresh moves "Runs AI" and the removal warning with the switch.
       return runApiAction(callApi<ModelView>("/api/integrations/ai-model", "PUT", { connection: view.connection, model: choice === DEFAULT_VALUE ? null : choice }), { refresh: () => router.refresh(), expectData: true });
@@ -211,7 +203,7 @@ export function AiModelCard({ onReplaceKey }: { onReplaceKey?: (connection: stri
                   </p>
                   {onReplaceKey && (
                     <div>
-                      <Button variant="outline" size="sm" onClick={() => onReplaceKey(view.connection!)}>
+                      <Button variant="outline" size="sm" onClick={() => onReplaceKey(must(view.connection, "a connection with a rejected key"))}>
                         Replace key
                       </Button>
                     </div>

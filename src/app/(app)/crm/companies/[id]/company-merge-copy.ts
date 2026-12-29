@@ -3,16 +3,15 @@
  * dialogs and `company-merge-copy.test.ts` read the same lines. A company is named by its name, else its domain.
  */
 import type { CompanyMergePreview } from "@/contexts/people/application/company-lifecycle";
+import { countOf } from "@/shared/format-number";
 
 export type MergePreview = CompanyMergePreview;
-
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const companyLabel = (company: { name: string | null; domain: string }) => company.name?.trim() || company.domain;
 
 /** A radio of step 1: "{name} ({domain}), {n} contacts". */
 export const keepOptionLabel = (company: { name: string | null; domain: string; contacts: number }) =>
-  `${companyLabel(company)} (${company.domain}), ${count(company.contacts, "contact", "contacts")}`;
+  `${companyLabel(company)} (${company.domain}), ${countOf(company.contacts, "contact", "contacts")}`;
 
 export const noMatchText = (q: string) => `No company matches "${q}". Try a domain.`;
 
@@ -22,11 +21,11 @@ export function mergePreviewLines(preview: MergePreview): string[] {
   const other = companyLabel(preview.other);
   const { contacts, leads, deals, leadsInRunningCampaigns } = preview.moves;
   const lines = [`${other} (${preview.other.domain}) merges into ${kept} (${preview.kept.domain}).`];
-  const people = [contacts > 0 ? count(contacts, "contact", "contacts") : null, leads > 0 ? count(leads, "lead", "leads") : null].filter(Boolean);
+  const people = [contacts > 0 ? countOf(contacts, "contact", "contacts") : null, leads > 0 ? countOf(leads, "lead", "leads") : null].filter(Boolean);
   const one = contacts + leads === 1;
   if (people.length > 0) lines.push(`${people.join(" and ")} ${one ? "moves" : "move"} to ${kept}.`);
-  if (deals > 0) lines.push(`${count(deals, "deal follows", "deals follow")} their contacts.`);
-  if (leadsInRunningCampaigns > 0) lines.push(`${count(leadsInRunningCampaigns, "lead", "leads")} in running campaigns ${leadsInRunningCampaigns === 1 ? "gets" : "get"} ${kept}'s name in their next emails.`);
+  if (deals > 0) lines.push(`${countOf(deals, "deal follows", "deals follow")} their contacts.`);
+  if (leadsInRunningCampaigns > 0) lines.push(`${countOf(leadsInRunningCampaigns, "lead", "leads")} in running campaigns ${leadsInRunningCampaigns === 1 ? "gets" : "get"} ${kept}'s name in their next emails.`);
   lines.push(`${preview.other.domain} becomes another domain of ${kept}. Imports and person forms with ${preview.other.domain} attach people to ${kept}.`);
   for (const domain of preview.aliasDomains) lines.push(`${domain} moves to ${kept} too.`);
   for (const field of preview.fieldConflicts) lines.push(`${kept} keeps its ${field.name}: ${field.kept}. MiaSDR drops ${other}'s value (${field.other}).`);

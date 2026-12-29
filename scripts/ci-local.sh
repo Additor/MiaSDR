@@ -33,6 +33,7 @@ step "typecheck"; pnpm typecheck
 step "lint";      pnpm lint
 step "migrate";   DATABASE_URL="$TEST_DATABASE_URL" DATABASE_SSL=disable pnpm db:migrate
 step "vitest";    pnpm test
+step "schema drift"; node scripts/schema-drift.mjs
 step "build";     pnpm build
 step "client bundle"; scripts/client-bundle-check.sh
 step "e2e";       pnpm e2e

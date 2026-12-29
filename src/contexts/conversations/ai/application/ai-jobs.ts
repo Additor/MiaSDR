@@ -1,3 +1,4 @@
+import { tallyInto } from "@/shared/tally";
 import { errorText } from "@/shared/error-text";
 import type { Job } from "@/platform/jobs/types";
 import { classificationSchema, draftSchema, linkedinDraftSchema } from "../domain/ai-contract";
@@ -139,7 +140,7 @@ export function createAiJobs(deps: AiJobDeps): Job[] {
       failureKeys: ["sweep_error", "failed"],
       async run(ctx) {
         const detail: Record<string, number> = {};
-        const count = (key: string) => (detail[key] = (detail[key] ?? 0) + 1);
+        const count = tallyInto(detail);
         // A sweep failure must not stop new work, but the tick report names it so the scheduler logs it.
         if (deps.sweepsFailed) {
           try {

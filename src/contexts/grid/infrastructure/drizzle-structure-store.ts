@@ -3,7 +3,6 @@ import { db, type DbTx } from "@/platform/db/client";
 import { gridColumns, gridFolders, gridRows, gridTables, gridUserViews, gridWorkbooks } from "@/platform/db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "@/shared/errors";
 import { placeAfter } from "../domain/keys";
-import type { TableView } from "../domain/view-query";
 import type { FolderRecord, StructureStore, TableRecord, WorkbookRecord } from "../application/ports";
 
 type Tx = DbTx;
@@ -278,7 +277,7 @@ export const drizzleStructureStore: StructureStore = {
     if (patch.description !== undefined) values.description = patch.description;
     if (patch.autoRun !== undefined) values.autoRun = patch.autoRun;
     // Replaced whole: the client sends the entire view, and a merge would make removing the last filter impossible.
-    if (patch.view !== undefined) values.view = patch.view as Record<string, unknown>;
+    if (patch.view !== undefined) values.view = patch.view;
     const [row] = await db.update(gridTables).set(values).where(and(eq(gridTables.organizationId, organizationId), eq(gridTables.id, id))).returning();
     return row ? asTable(row) : null;
   },
@@ -288,7 +287,7 @@ export const drizzleStructureStore: StructureStore = {
       .select({ view: gridUserViews.view })
       .from(gridUserViews)
       .where(and(eq(gridUserViews.organizationId, organizationId), eq(gridUserViews.tableId, tableId), eq(gridUserViews.userId, userId)));
-    return row ? (row.view as TableView) : null;
+    return row ? (row.view) : null;
   },
 
   async saveUserView(organizationId, tableId, userId, view) {
@@ -299,7 +298,7 @@ export const drizzleStructureStore: StructureStore = {
     await db
       .insert(gridUserViews)
       .values({ organizationId, tableId, userId, view: view as Record<string, unknown> })
-      .onConflictDoUpdate({ target: [gridUserViews.tableId, gridUserViews.userId], set: { view: view as Record<string, unknown>, updatedAt: new Date() } });
+      .onConflictDoUpdate({ target: [gridUserViews.tableId, gridUserViews.userId], set: { view: view, updatedAt: new Date() } });
   },
 
   async deleteUserView(organizationId, tableId, userId) {

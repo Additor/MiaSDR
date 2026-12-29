@@ -37,7 +37,7 @@ export function createReplyMailer(provider: () => MailboxProvider): ReplyMailer 
         });
         return { providerMessageId: sent.providerMessageId, providerThreadId: sent.providerThreadId };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorText(error);
         // A person sees the reply come back to review, and the mailbox shows why, as a campaign send would have marked it.
         if (error instanceof ProviderSendError && error.kind === "definite" && error.scope === "account") {
           // The refusal below is the fact. A failed write here must not turn it into "may have been sent".

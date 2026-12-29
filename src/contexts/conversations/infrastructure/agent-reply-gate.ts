@@ -9,9 +9,10 @@ import { ATTEMPT_COUNTED } from "../domain/send-attempt-status";
 import { replyRefusal, type AgentReplyRefusal, type ReplyChannel } from "../domain/reply-send";
 import { utcDayStart } from "@/shared/utc-day";
 import { stopReviewOpen } from "../stopping/infrastructure/stop-requested-sql";
+import { DAY_MS } from "@/shared/utc-day";
 
 /** How long an agent waits between two replies in one reply handling, on either channel. */
-export const AGENT_REPLY_GAP_MS = 24 * 60 * 60 * 1000;
+export const AGENT_REPLY_GAP_MS = DAY_MS;
 
 export interface AgentReplyCheck {
   organizationId: string;
@@ -44,7 +45,7 @@ async function recipientVerified(tx: DbTx, input: AgentReplyCheck): Promise<bool
     .select({ id: sendAttempts.id })
     .from(sendAttempts)
     .innerJoin(drafts, eq(drafts.id, sendAttempts.draftId))
-    .where(and(eq(drafts.threadId, input.threadId), eq(sendAttempts.origin, "person"), inArray(sendAttempts.status, ["sent", "reconciled"])))
+    .where(and(eq(sendAttempts.organizationId, input.organizationId), eq(drafts.threadId, input.threadId), eq(sendAttempts.origin, "person"), inArray(sendAttempts.status, ["sent", "reconciled"])))
     .limit(1);
   if (byPerson) return true;
   const reached = and(eq(sends.organizationId, input.organizationId), eq(sends.kind, "campaign"), eq(sends.status, "sent"), eq(campaignEnrollments.personId, input.personId));
@@ -77,7 +78,7 @@ export async function checkAgentReply(tx: DbTx, input: AgentReplyCheck): Promise
   const { policy, settings } = await readAgentSendGate(tx, { organizationId: input.organizationId, tokenId: input.via.tokenId, lock: "exclusive", now });
   if (!policy.replies) throw refuse("agent_send_off", channel);
   if (!(await recipientVerified(tx, input))) throw refuse("agent_unverified_recipient", channel);
-  const [conversation] = await tx.select({ latest: conversations.latestInboundMessageId }).from(conversations).where(eq(conversations.id, input.conversationId));
+  const [conversation] = await tx.select({ latest: conversations.latestInboundMessageId }).from(conversations).where(and(eq(conversations.organizationId, input.organizationId), eq(conversations.id, input.conversationId)));
   if (await stopReviewOpen(tx, conversation?.latest ?? null)) throw refuse("agent_stop_requested", channel);
   if (input.cc.length > 0) throw refuse("agent_cc_not_allowed", channel);
 
@@ -100,7 +101,7 @@ export async function checkAgentReply(tx: DbTx, input: AgentReplyCheck): Promise
     .where(counted);
   const caps = settings.agentReplyCaps;
   if (today.org >= caps.org || today.user >= caps.user || (channel === "email" && today.mailbox >= caps.mailbox)) {
-    throw refuse("agent_daily_cap", channel, (dayStart.getTime() + 24 * 60 * 60 * 1000 - now.getTime()) / 1000);
+    throw refuse("agent_daily_cap", channel, (dayStart.getTime() + DAY_MS - now.getTime()) / 1000);
   }
 
   const [last] = await tx

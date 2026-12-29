@@ -7,6 +7,7 @@ import { fitCompanyText, fitProfileText, type LeadFitProfile } from "@/contexts/
 import { fitProfileHash } from "@/contexts/people/domain/lead-fit-hash";
 import { FIT_MESSAGE_CHARS, FIT_MESSAGES } from "../domain/mia-run";
 import type { MiaLeadPort } from "../application/mia-ports";
+import { rowsOf } from "@/platform/db/sql-values";
 
 /**
  * A reply the lead wrote: inbound with no auto-reply flag (`genuineInboundSql`, which also catches an out-of-office from
@@ -25,7 +26,7 @@ interface MessageRow {
  * reads the newest inbound one with the same rule, so a bounce does not ask for a new check.
  */
 async function latestMessages(organizationId: string, personId: string): Promise<MessageRow[]> {
-  return (await db.execute(sql`
+  return rowsOf<MessageRow>(await db.execute(sql`
     select m.id, m.direction, left(m.body_text, ${FIT_MESSAGE_CHARS}) as body_text
     from messages m
     join threads t on t.id = m.thread_id and t.organization_id = m.organization_id
@@ -34,11 +35,11 @@ async function latestMessages(organizationId: string, personId: string): Promise
       and (m.direction = 'outbound' or ${THEIR_REPLY})
     order by m.sent_at desc, m.id desc
     limit ${FIT_MESSAGES}
-  `)) as unknown as MessageRow[];
+  `));
 }
 
 async function newestInbound(organizationId: string, personId: string): Promise<string | null> {
-  const [row] = (await db.execute(sql`
+  const [row] = rowsOf<{ id: string }>(await db.execute(sql`
     select m.id
     from messages m
     join threads t on t.id = m.thread_id and t.organization_id = m.organization_id
@@ -47,7 +48,7 @@ async function newestInbound(organizationId: string, personId: string): Promise<
       and ${THEIR_REPLY}
     order by m.sent_at desc, m.id desc
     limit 1
-  `)) as unknown as Array<{ id: string }>;
+  `));
   return row?.id ?? null;
 }
 

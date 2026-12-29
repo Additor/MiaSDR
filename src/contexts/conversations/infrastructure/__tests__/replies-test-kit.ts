@@ -4,7 +4,7 @@ import type { FakeMailboxProvider } from "@/contexts/outreach/email/infrastructu
 import type { Actor } from "@/shared/errors";
 import type { Job } from "@/platform/jobs/types";
 import { createTestOrg, dropOrgs, testSql, useTestEnv, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 export interface ReplyModules {
   composition: typeof import("../composition");

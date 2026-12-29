@@ -14,7 +14,7 @@ export function classificationSchema(keys: readonly string[]) {
   if (keys.length === 0) throw new Error("The AI needs at least one active reply type to pick from.");
   return z.strictObject({
     replyTypeKey: z.enum(keys as [string, ...string[]]),
-    confidence: z.number().finite().min(0).max(1),
+    confidence: z.number().min(0).max(1),
     reason: z
       .string()
       .trim()

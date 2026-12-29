@@ -5,7 +5,7 @@ import type { FakeMailboxProvider } from "@/contexts/outreach/email/infrastructu
 import { ConflictError, NotFoundError, type Actor } from "@/shared/errors";
 import { createCampaign, FLOW_STEPS, recordSentEmail } from "../after-reply-test-kit";
 import type { Job } from "@/platform/jobs/types";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 import { AiError } from "@/contexts/ai/domain/ai-error";
 import { draftRetryDelayMs, MAX_DRAFT_ATTEMPTS } from "../../domain/follow-ups";
 
@@ -1746,6 +1746,34 @@ describeDb("Follow-ups after a reply flows", () => {
       expect(await takeDueStep(f.clock(), expired, f.org)).toMatchObject({ id: stepRunId, attempt_count: MAX_DRAFT_ATTEMPTS });
     });
 
+    it("the claim leaves a closed conversation alone, and one where another draft waits for a person", async () => {
+      const { takeDueStep } = await import("../drizzle-follow-up-engine");
+      const { f, run, stepRunId } = await dueStep();
+      const claim = () => takeDueStep(f.clock(), new Date(f.clock().getTime() - lease()), f.org);
+      const [{ workflow_state: open }] = await sql`select workflow_state from conversations where id = ${run.conversation_id}`;
+      await sql`update conversations set workflow_state = 'closed' where id = ${run.conversation_id}`;
+      expect(await claim()).toBeNull();
+      await sql`update conversations set workflow_state = ${open} where id = ${run.conversation_id}`;
+
+      const [{ id: waiting }] = await sql`
+        insert into drafts (organization_id, conversation_id, thread_id, expected_context_version, channel, edited_body_text, status)
+        select organization_id, conversation_id, thread_id, expected_context_version, 'email', 'Typed by a person', 'awaiting_review' from drafts where conversation_id = ${run.conversation_id} limit 1 returning id`;
+      expect(await claim()).toBeNull();
+      await sql`update drafts set status = 'discarded' where id = ${waiting}`;
+      expect(await claim()).toMatchObject({ id: stepRunId, attempt_count: 1 });
+    });
+
+    it("a step put back because AI is off spends no attempt", async () => {
+      const { f, stepRunId, tickAs } = await dueStep();
+      for (let i = 0; i <= MAX_DRAFT_ATTEMPTS; i++) {
+        await tickAs("off", { ai: replyAiResolverOf(async () => null) });
+        expect(await one("select status, attempt_count from follow_up_step_runs where id = $1", [stepRunId])).toMatchObject({ status: "scheduled", attempt_count: 0 });
+        f.state.offsetMs += 61_000;
+      }
+      await tickAs("on");
+      expect(await one("select status, attempt_count from follow_up_step_runs where id = $1", [stepRunId])).toMatchObject({ status: "awaiting_review", attempt_count: 1 });
+    });
+
     it("each claim writes a fresh token, and a settle clears it", async () => {
       const { f, stepRunId, tickAs } = await dueStep();
       await sql`update follow_up_step_runs set status = 'drafting', attempt_count = 1, claim_token = gen_random_uuid(), updated_at = ${new Date(f.clock().getTime() - lease() - 60_000)} where id = ${stepRunId}`;
@@ -1832,6 +1860,26 @@ describeDb("Follow-ups after a reply flows", () => {
       // Nothing moved: step 1 still waits for review on an active run at position 1, so the next settle finds it again.
       expect(await state()).toEqual(before);
       expect(before[0]).toMatchObject({ position: 1, status: "awaiting_review", run_status: "active", current_step_position: 1 });
+    });
+
+    it("advancing a run that stopped meanwhile moves and records nothing", async () => {
+      const { advanceRunTx } = await import("../follow-up-run-tx");
+      const { db } = await import("@/platform/db/client");
+      const { f, run } = await withRun();
+      const state = () =>
+        Promise.all([
+          sql`select status, current_step_position from follow_up_runs where id = ${run.id}`,
+          sql`select id, status, due_at from follow_up_step_runs where follow_up_run_id = ${run.id} order by id`,
+          sql`select workflow_state, next_action_at from conversations where id = ${run.conversation_id}`,
+          sql`select event_type from events where conversation_id = ${run.conversation_id} order by event_type`,
+        ]);
+      for (const stop of [followUpsApp.pauseFollowUpRun, followUpsApp.cancelFollowUpRun]) {
+        await stop(f.followUpDeps, f.actor, run.conversation_id);
+        const before = await state();
+        const later = new Date(f.clock().getTime() + DAY);
+        expect(await db.transaction((tx) => advanceRunTx(tx, { organizationId: f.org, runId: run.id, afterPosition: 1, from: later, now: later }))).toEqual({ next: null });
+        expect(await state()).toEqual(before);
+      }
     });
 
     it("a settle whose next step changed under it leaves the row for the next tick and counts it", async () => {
@@ -1944,6 +1992,17 @@ describeDb("Follow-ups after a reply flows", () => {
       expect((await stores.runs.loadStart(lead.org, leadConversation, {}))?.contact).toBe(false);
       expect((await stores.runs.loadStart(f.org, conversation, {}))?.contact).toBe(true);
       expect(await followUpsApp.attemptRun({ runs: stores.runs, now: f.clock }, { organizationId: f.org, conversationId: conversation, source: "ai_assignment" })).toEqual({ blocked: "The person is a contact, so follow-ups do not apply." });
+    });
+
+    it("a suppressed lead is left out of the start candidates too", async () => {
+      const lead = await fixture();
+      await ingest(lead);
+      await emailedBy(lead);
+      await lead.aiRun();
+      const mine = async () => (await stores.engine.startCandidates(1000)).filter((c) => c.organizationId === lead.org);
+      expect(await mine()).toHaveLength(1);
+      await sql`insert into suppression_list (organization_id, email, reason) select organization_id, email, 'manual' from people where organization_id = ${lead.org}`;
+      expect(await mine()).toEqual([]);
     });
 
     it("has its active run interrupted by the sweep with the converted reason, and a lead's run is left alone", async () => {

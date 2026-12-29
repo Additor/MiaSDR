@@ -1,12 +1,9 @@
-import { sql } from "drizzle-orm";
 import { db, type DbHandle } from "@/platform/db/client";
 import { members, organizations, users } from "@/platform/db/schema";
 import { createPasswordUserTx } from "@/contexts/identity/infrastructure/user-accounts";
 import { mergeChannelSettings } from "./channel-settings";
 import { SetupAlreadyDoneError, type InstanceSetupStore } from "../application/setup-instance";
-
-/** Arbitrary constant: serialises concurrent setups for the length of a transaction. */
-const SETUP_LOCK = 724_105_301;
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /** One install serves one organization, so an organization left without users still counts: setup would add a second one. */
 const setUpOn = async (handle: DbHandle): Promise<boolean> => {
@@ -20,7 +17,7 @@ export const drizzleSetupStore: InstanceSetupStore = {
   /** The first admin is an ordinary password user (identity's `createPasswordUserTx`) who owns the first organization. */
   async createInitialAdmin(instance) {
     return db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${SETUP_LOCK})`);
+      await advisoryLockTx(tx, lockKeys.setup());
       if (await setUpOn(tx)) throw new SetupAlreadyDoneError();
 
       const { userId } = await createPasswordUserTx(tx, { name: instance.name, email: instance.email, passwordHash: instance.passwordHash });

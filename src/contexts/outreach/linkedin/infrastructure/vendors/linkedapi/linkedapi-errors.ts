@@ -1,6 +1,7 @@
 import { LinkedInGatewayError, type GatewayErrorCode } from "../../../application/linkedin-ports";
 import type { OpenOperationKind } from "../../../domain/linkedin-operations";
 import { LinkedApiRequestError } from "./linkedapi-http";
+import { errorText } from "@/shared/error-text";
 
 const HOUR_MS = 3_600_000;
 /** On a submit it means nothing started, so a short wait is enough. */
@@ -58,7 +59,7 @@ export function adminRefusal(error: unknown): LinkedApiPlainError | null {
 /** A failed call. A request Linked API refused put nothing on LinkedIn. Without such an answer, a write may have run. */
 export function gatewayErrorFrom(error: unknown, kind: OpenOperationKind | null = null): LinkedInGatewayError {
   if (error instanceof LinkedInGatewayError) return error;
-  if (!(error instanceof LinkedApiRequestError)) return new LinkedInGatewayError(error instanceof Error ? error.message : "Linked API failed.", "unknown", "unavailable");
+  if (!(error instanceof LinkedApiRequestError)) return new LinkedInGatewayError(errorText(error), "unknown", "unavailable");
   const known = error.type ? refusalFrom(error.type, error.message, kind) : null;
   if (known) return known;
   if (error.status === 401) return new LinkedInGatewayError(error.message, "definite", "auth");

@@ -40,8 +40,6 @@ export function boundsOf(range: CellRange): Bounds {
 
 export const inBounds = (b: Bounds, pos: CellPos) => pos.row >= b.r0 && pos.row <= b.r1 && pos.col >= b.c0 && pos.col <= b.c1;
 
-export const cellCount = (b: Bounds) => (b.r1 - b.r0 + 1) * (b.c1 - b.c0 + 1);
-
 export const single = (pos: CellPos): CellRange => ({ anchor: pos, focus: pos });
 
 export interface MoveOptions {
@@ -117,10 +115,6 @@ export function toggleRow(sel: RowSelection, rowIds: readonly string[], index: n
   if (next.has(id)) next.delete(id);
   else next.add(id);
   return { ids: next, anchor: index };
-}
-
-export function selectAllLoaded(rowIds: readonly string[]): RowSelection {
-  return { ids: new Set(rowIds), anchor: null };
 }
 
 /** The header checkbox state for the rows currently loaded. */

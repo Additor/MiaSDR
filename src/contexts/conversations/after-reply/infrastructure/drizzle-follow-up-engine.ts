@@ -405,7 +405,7 @@ export const drizzleFollowUpEngine: FollowUpEngineStore = {
       const [step] = await tx
         .select({ status: followUpStepRuns.status, held: sql<boolean>`${heldBy("follow_up_step_runs", claim, "attempt_count")}` })
         .from(followUpStepRuns)
-        .where(eq(followUpStepRuns.id, stepRunId))
+        .where(and(eq(followUpStepRuns.organizationId, organizationId), eq(followUpStepRuns.id, stepRunId)))
         .for("update");
       // A pause gives the step back without ending the run, so it answers `lost`. Only an ended run is `stopped`.
       const late: LinkOutcome | null = !LIVE_RUN.includes(sr.runStatus) ? "stopped" : sr.runStatus !== "active" || step.status !== "drafting" || !step.held ? "lost" : null;

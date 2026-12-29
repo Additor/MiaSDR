@@ -3,7 +3,10 @@ import { db } from "@/platform/db/client";
 import { campaignEnrollments, companies, threads, linkedinAccounts, mailboxes, messages, people, conversations, sends } from "@/platform/db/schema";
 import { OUT_OF_OFFICE_KEY } from "../domain/inbox-filter";
 import type { InboxFilter, InboxFilterOptions, InboxRow, InboxStore, ScheduledRow, ThreadMessage } from "../application/ports";
-import { automatedByPattern, autoReplyFlag, likePattern, unreadMessageSql } from "./inbox-sql";
+import { automatedByPattern, autoReplyFlag, unreadMessageSql } from "./inbox-sql";
+import { rowsOf, sqlName, uuidList } from "@/platform/db/sql-values";
+import { isUuid } from "@/shared/uuid";
+import { likeContains } from "@/shared/like";
 
 /** CC addresses stored in a message's raw jsonb (inbound headers, or the list a reply went out with). */
 function ccOf(raw: unknown): string[] {
@@ -51,23 +54,21 @@ interface ScheduledDbRow {
   due_at: Date;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const snippet = (body: string) => body.replace(/\s+/g, " ").trim().slice(0, 140);
 
-const uuidList = (ids: string[]): SQL => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
 const textList = (values: string[]): SQL => sql.join(values.map((v) => sql`${v}`), sql`, `);
 const present = <T,>(list: T[] | undefined): list is T[] => Array.isArray(list) && list.length > 0;
 
 /** Email addresses of the chosen mailboxes, lowercased like `threads.account_ref`. */
 const mailboxAddresses = (organizationId: string, ids: string[]) =>
-  sql`(select lower(mb.email_address) from mailboxes mb where mb.organization_id = ${organizationId} and mb.id in (${uuidList(ids)}))`;
+  sql`(select lower(mb.email_address) from mailboxes mb where mb.organization_id = ${organizationId} and mb.id in ${uuidList(ids)})`;
 
 /** Filters on the person and the date; shared by the conversation list and the scheduled list. */
 function personFilters(f: InboxFilter): SQL[] {
   const out: SQL[] = [];
-  if (present(f.leadIds)) out.push(sql`p.id in (${uuidList(f.leadIds)})`);
+  if (present(f.leadIds)) out.push(sql`p.id in ${uuidList(f.leadIds)}`);
   if (f.leadQuery) {
-    const t = likePattern(f.leadQuery);
+    const t = likeContains(f.leadQuery);
     out.push(sql`(p.full_name ilike ${t} or p.email ilike ${t})`);
   }
   return out;
@@ -76,13 +77,13 @@ function personFilters(f: InboxFilter): SQL[] {
 function conversationFilters(organizationId: string, f: InboxFilter): SQL[] {
   const out: SQL[] = [sql`c.organization_id = ${organizationId}`, ...personFilters(f)];
   if (f.query) {
-    const t = likePattern(f.query);
+    const t = likeContains(f.query);
     // Any message of the thread can match, not only the latest.
     out.push(sql`(p.full_name ilike ${t} or p.first_name ilike ${t} or p.last_name ilike ${t} or p.email ilike ${t}
       or exists (select 1 from messages mm where mm.thread_id = c.id and (mm.subject ilike ${t} or mm.body_text ilike ${t})))`);
   }
   if (present(f.campaignIds)) {
-    out.push(sql`exists (select 1 from campaign_enrollments ce where ce.organization_id = ${organizationId} and ce.person_id = p.id and ce.campaign_id in (${uuidList(f.campaignIds)}))`);
+    out.push(sql`exists (select 1 from campaign_enrollments ce where ce.organization_id = ${organizationId} and ce.person_id = p.id and ce.campaign_id in ${uuidList(f.campaignIds)})`);
   }
   if (present(f.mailboxIds)) out.push(sql`lower(c.account_ref) in ${mailboxAddresses(organizationId, f.mailboxIds)}`);
   if (present(f.replyTypeKeys)) out.push(sql`s.key in (${textList(f.replyTypeKeys)})`);
@@ -139,17 +140,17 @@ export const drizzleInboxStore: InboxStore = {
   async list(organizationId, filter) {
     const source = threadSource(organizationId, filter);
     const where = viewCondition(filter);
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<ListRow>(await db.execute(sql`
       select * from (${source}) t
       where ${where}
       order by t.sent_at desc, t.thread_id desc
       limit ${filter.pageSize} offset ${(filter.page - 1) * filter.pageSize}
-    `)) as unknown as ListRow[];
+    `));
 
     // One pass for the page total and for the machine-mail bundle the `all` view leaves out.
-    const [counts] = (await db.execute(sql`
+    const [counts] = rowsOf<{ total: number; hidden: number }>(await db.execute(sql`
       select count(*) filter (where ${where})::int as total, count(*) filter (where t.automated)::int as hidden from (${source}) t
-    `)) as unknown as Array<{ total: number; hidden: number }>;
+    `));
     const total = counts.total;
     const hidden = filter.view === "all" && !filter.query ? counts.hidden : 0;
 
@@ -180,8 +181,8 @@ export const drizzleInboxStore: InboxStore = {
   async listScheduled(organizationId, filter) {
     const person = personFilters(filter);
     const dueRange = (column: string): SQL[] => [
-      ...(filter.from ? [sql`${sql.raw(column)} >= ${filter.from.toISOString()}::timestamptz`] : []),
-      ...(filter.to ? [sql`${sql.raw(column)} < ${filter.to.toISOString()}::timestamptz`] : []),
+      ...(filter.from ? [sql`${sqlName(column)} >= ${filter.from.toISOString()}::timestamptz`] : []),
+      ...(filter.to ? [sql`${sqlName(column)} < ${filter.to.toISOString()}::timestamptz`] : []),
     ];
     // Reply type and group describe a conversation, not a campaign step, so they do not narrow this list.
     const campaignWhere = [
@@ -190,8 +191,8 @@ export const drizzleInboxStore: InboxStore = {
       sql`ce.next_send_at is not null`,
       sql`camp.status = 'active'`,
       ...person,
-      ...(present(filter.campaignIds) ? [sql`ce.campaign_id in (${uuidList(filter.campaignIds)})`] : []),
-      ...(present(filter.mailboxIds) ? [sql`ce.mailbox_id in (${uuidList(filter.mailboxIds)})`] : []),
+      ...(present(filter.campaignIds) ? [sql`ce.campaign_id in ${uuidList(filter.campaignIds)}`] : []),
+      ...(present(filter.mailboxIds) ? [sql`ce.mailbox_id in ${uuidList(filter.mailboxIds)}`] : []),
       ...dueRange("ce.next_send_at"),
     ];
     const followUpWhere = [
@@ -201,7 +202,7 @@ export const drizzleInboxStore: InboxStore = {
       // A paused campaign holds its follow-ups, so they are not scheduled to go out.
       sql`flow_camp.status <> 'paused'`,
       ...person,
-      ...(present(filter.campaignIds) ? [sql`flow.campaign_id in (${uuidList(filter.campaignIds)})`] : []),
+      ...(present(filter.campaignIds) ? [sql`flow.campaign_id in ${uuidList(filter.campaignIds)}`] : []),
       ...(present(filter.mailboxIds) ? [sql`lower(c.account_ref) in ${mailboxAddresses(organizationId, filter.mailboxIds)}`] : []),
       ...dueRange("ssr.due_at"),
     ];
@@ -228,11 +229,11 @@ export const drizzleInboxStore: InboxStore = {
       join conversations r on r.id = sr.conversation_id
       join people p on p.id = r.person_id
       where ${sql.join(followUpWhere, sql` and `)}`;
-    const rows = (await db.execute(sql`
+    const rows = rowsOf<ScheduledDbRow>(await db.execute(sql`
       select * from (${union}) u order by u.due_at asc, u.id asc
       limit ${filter.pageSize} offset ${(filter.page - 1) * filter.pageSize}
-    `)) as unknown as ScheduledDbRow[];
-    const [{ total }] = (await db.execute(sql`select count(*)::int as total from (${union}) u`)) as unknown as Array<{ total: number }>;
+    `));
+    const [{ total }] = rowsOf<{ total: number }>(await db.execute(sql`select count(*)::int as total from (${union}) u`));
     const mapped: ScheduledRow[] = rows.map((r) => ({
       kind: r.kind,
       id: r.id,
@@ -255,14 +256,14 @@ export const drizzleInboxStore: InboxStore = {
       db.execute(sql`select id, name as label from campaigns where organization_id = ${organizationId} and status <> 'draft' order by name limit 200`),
       db.execute(sql`select key, min(name) as label from reply_types where organization_id = ${organizationId} group by key order by min(name)`),
       leadIds.length > 0
-        ? db.execute(sql`select id, coalesce(full_name, first_name, email) as label from people where organization_id = ${organizationId} and id in (${uuidList(leadIds)})`)
+        ? db.execute(sql`select id, coalesce(full_name, first_name, email) as label from people where organization_id = ${organizationId} and id in ${uuidList(leadIds)}`)
         : Promise.resolve([]),
     ]);
     return {
       mailboxes: boxes,
-      campaigns: camps as unknown as InboxFilterOptions["campaigns"],
-      replyTypes: subs as unknown as InboxFilterOptions["replyTypes"],
-      leads: leads as unknown as InboxFilterOptions["leads"],
+      campaigns: rowsOf<InboxFilterOptions["campaigns"][number]>(camps),
+      replyTypes: rowsOf<InboxFilterOptions["replyTypes"][number]>(subs),
+      leads: rowsOf<InboxFilterOptions["leads"][number]>(leads),
     };
   },
 
@@ -325,13 +326,13 @@ export const drizzleInboxStore: InboxStore = {
                 eq(sends.organizationId, organizationId),
                 eq(sends.channel, "linkedin"),
                 eq(sends.status, "sent"),
-                eq(sends.linkedinAccountId, head.accountRef as string),
+                eq(sends.linkedinAccountId, head.accountRef),
                 eq(campaignEnrollments.personId, head.personId),
               ),
             )
         : [];
     const linkedinAccountName =
-      head.channel === "linkedin" && UUID.test(head.accountRef)
+      head.channel === "linkedin" && isUuid(head.accountRef)
         ? ((await db.select({ name: linkedinAccounts.name, username: linkedinAccounts.username }).from(linkedinAccounts).where(eq(linkedinAccounts.id, head.accountRef)))[0] ?? null)
         : null;
     const accountLabel = head.channel === "linkedin" ? (linkedinAccountName?.name ?? linkedinAccountName?.username ?? "LinkedIn account") : head.accountRef;
@@ -424,7 +425,7 @@ export const drizzleInboxStore: InboxStore = {
     const changed = await db
       .update(messages)
       .set({ openedAt: at })
-      .where(and(eq(messages.threadId, threadId), eq(messages.direction, "inbound"), sql`${messages.openedAt} is null`))
+      .where(and(eq(messages.organizationId, organizationId), eq(messages.threadId, threadId), eq(messages.direction, "inbound"), sql`${messages.openedAt} is null`))
       .returning({ id: messages.id });
     return changed.length;
   },

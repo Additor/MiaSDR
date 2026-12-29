@@ -8,7 +8,6 @@ import {
   type Channel,
   type ChannelCounts,
   type DailyEventRow,
-  type DailyMetric,
   type LinkedInAccountCounts,
   type LinkedInCampaignFunnel,
   type LinkedInEventCounts,
@@ -20,7 +19,7 @@ import {
 import type { AnalyticsFilter, AnalyticsReadModel } from "../application/ports";
 import { organizationTimeZone } from "@/contexts/tenancy/infrastructure/drizzle-organization-store";
 import { SEND_OUTCOMES, SEND_STATUSES, type SendStatus } from "@/contexts/outreach/domain/send-status";
-import { sqlValues } from "@/platform/db/sql-values";
+import { rowsOf, sqlName, sqlValues } from "@/platform/db/sql-values";
 
 /**
  * Read-only queries over sends, enrollments, campaigns, LinkedIn details, inbound messages,
@@ -28,9 +27,6 @@ import { sqlValues } from "@/platform/db/sql-values";
  * Raw SQL keeps the window, status and attribution rules in one place; `domain/metrics.ts` defines what they mean.
  */
 
-type Row = Record<string, unknown>;
-const run = async (query: SQL): Promise<Row[]> => (await db.execute(query)) as unknown as Row[];
-const num = (v: unknown): number => Number(v ?? 0);
 
 /** [from 00:00, to + 1 day 00:00) in the organization's zone, as timestamptz. */
 const windowStart = (f: AnalyticsFilter) => sql`((${f.from}::date)::timestamp at time zone ${f.timeZone})`;
@@ -79,22 +75,23 @@ const replyMessages = (f: AnalyticsFilter, channel?: Channel) => sql`
 /** Send rows by outcome. Event time is sent_at for confirmed sends, otherwise the claim time. */
 const sendTime = sql`coalesce(s.sent_at, s.claimed_at)`;
 /**
- * The count column and the `SendCounts` field of each send status. Both are records over `SendStatus`, and every count
- * below is built from `SEND_STATUSES`, so a new status does not compile until the totals have a place for it.
+ * The count column of each send status, and the status each `SendCounts` field counts. A new status or a new total does not
+ * compile until it has a place here.
  */
-const COUNT_COLUMN: Record<SendStatus, string> = { sent: "sent", unknown: "unknown", failed: "failed", sending: "in_flight" };
-const COUNT_FIELD: Record<SendStatus, keyof SendCounts> = { sent: "sent", unknown: "unknown", failed: "failed", sending: "inFlight" };
+const COUNT_COLUMN = { sent: "sent", unknown: "unknown", failed: "failed", sending: "in_flight" } as const satisfies Record<SendStatus, string>;
+type CountColumns<P extends string = ""> = Record<`${P}${(typeof COUNT_COLUMN)[SendStatus]}`, number>;
 /** One `count(*) filter` column per send status, inside `scope` when given, named `<prefix><column>`. */
 const statusCounts = (scope?: SQL, prefix = "") =>
   sql.join(
-    SEND_STATUSES.map((st) => sql`(count(*) filter (where ${scope ? sql`${scope} and ` : sql``}s.status = ${sql.raw(`'${st}'`)}))::int as ${sql.raw(prefix + COUNT_COLUMN[st])}`),
+    SEND_STATUSES.map((st) => sql`(count(*) filter (where ${scope ? sql`${scope} and ` : sql``}s.status = ${st}))::int as ${sqlName(prefix + COUNT_COLUMN[st])}`),
     sql`, `,
   );
 /** The `statusCounts` columns of the `ss` join, zero when the join found no row. */
 const joinedCounts = (prefix = "") =>
-  sql.raw(SEND_STATUSES.map((st) => `coalesce(ss.${prefix}${COUNT_COLUMN[st]}, 0) as ${prefix}${COUNT_COLUMN[st]}`).join(", "));
-const sendCounts = (r: Row, prefix = ""): SendCounts =>
-  Object.fromEntries(SEND_STATUSES.map((st) => [COUNT_FIELD[st], num(r[`${prefix}${COUNT_COLUMN[st]}`])])) as unknown as SendCounts;
+  sql.join(SEND_STATUSES.map((st) => sql`coalesce(ss.${sqlName(prefix + COUNT_COLUMN[st])}, 0) as ${sqlName(prefix + COUNT_COLUMN[st])}`), sql`, `);
+const sendCounts = (r: CountColumns): SendCounts => ({ sent: r.sent, unknown: r.unknown, failed: r.failed, inFlight: r.in_flight });
+const inviteCounts = (r: CountColumns<"inv_">): SendCounts => ({ sent: r.inv_sent, unknown: r.inv_unknown, failed: r.inv_failed, inFlight: r.inv_in_flight });
+const messageCounts = (r: CountColumns<"msg_">): SendCounts => ({ sent: r.msg_sent, unknown: r.msg_unknown, failed: r.msg_failed, inFlight: r.msg_in_flight });
 
 const stepKind = sql`((c.steps -> (s.step_number - 1)) ->> 'kind')`;
 
@@ -102,16 +99,16 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
   timeZone: (organizationId) => organizationTimeZone(organizationId),
 
   async filterOptions(organizationId) {
-    const campaigns = await run(sql`select id, name, channel, (archived_at is not null) as archived from campaigns where organization_id = ${organizationId}::uuid order by created_at desc`);
-    const accounts = await run(sql`select id, coalesce(name, username, linkedin_id) as name from linkedin_accounts where organization_id = ${organizationId}::uuid order by created_at`);
+    const campaigns = rowsOf<{ id: string; name: string; channel: Channel; archived: boolean }>(await db.execute(sql`select id, name, channel, (archived_at is not null) as archived from campaigns where organization_id = ${organizationId}::uuid order by created_at desc`));
+    const accounts = rowsOf<{ id: string; name: string }>(await db.execute(sql`select id, coalesce(name, username, linkedin_id) as name from linkedin_accounts where organization_id = ${organizationId}::uuid order by created_at`));
     return {
-      campaigns: campaigns.map((r) => ({ id: r.id as string, name: r.name as string, channel: r.channel as Channel, archived: r.archived === true })),
-      linkedinAccounts: accounts.map((r) => ({ id: r.id as string, name: r.name as string })),
+      campaigns: campaigns.map((r) => ({ id: r.id, name: r.name, channel: r.channel, archived: r.archived })),
+      linkedinAccounts: accounts.map((r) => ({ id: r.id, name: r.name })),
     };
   },
 
   async campaigns(f) {
-    const rows = await run(sql`
+    const rows = rowsOf<{ id: string; name: string; channel: Channel; status: string; enrolled: number; contacted: number; replied: number; bounced: number } & CountColumns>(await db.execute(sql`
       with touch as (${touch(f)}),
       cohort as (
         select campaign_id, count(*)::int as contacted,
@@ -141,24 +138,24 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
       left join cohort on cohort.campaign_id = c.id
       left join send_stats ss on ss.campaign_id = c.id
       where c.organization_id = ${org(f)} ${f.campaignId ? sql`and c.id = ${f.campaignId}::uuid` : sql``} ${f.excludeArchived ? sql`and c.archived_at is null` : sql``}
-      order by c.created_at desc, c.id`);
+      order by c.created_at desc, c.id`));
     return rows.map(
       (r): CampaignCounts => ({
-        campaignId: r.id as string,
-        name: r.name as string,
-        channel: r.channel as Channel,
-        status: r.status as string,
-        enrolled: num(r.enrolled),
-        contacted: num(r.contacted),
-        replied: num(r.replied),
-        bounced: num(r.bounced),
+        campaignId: r.id,
+        name: r.name,
+        channel: r.channel,
+        status: r.status,
+        enrolled: r.enrolled,
+        contacted: r.contacted,
+        replied: r.replied,
+        bounced: r.bounced,
         sends: sendCounts(r),
       }),
     );
   },
 
   async channels(f) {
-    const channelRows = await run(sql`
+    const channelRows = rowsOf<{ channel: Channel; contacted: number; replied: number; bounced: number } & CountColumns>(await db.execute(sql`
       with touch as (${touch(f)}),
       cohort as (
         select channel, count(*)::int as contacted, (count(*) filter (where replied))::int as replied,
@@ -178,9 +175,9 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
         ${joinedCounts()}
       from (values ('email'), ('linkedin')) as ch(channel)
       left join cohort on cohort.channel = ch.channel
-      left join send_stats ss on ss.channel = ch.channel`);
+      left join send_stats ss on ss.channel = ch.channel`));
 
-    const senderRows = await run(sql`
+    const senderRows = rowsOf<{ channel: Channel; mailbox_id: string | null; linkedin_account_id: string | null; label: string; status: string; contacted: number } & CountColumns>(await db.execute(sql`
       select s.channel, s.mailbox_id, s.linkedin_account_id,
         coalesce(mb.email_address, la.name, la.username, la.linkedin_id, 'Removed sender') as label,
         coalesce(mb.status, la.status, 'removed') as status,
@@ -192,29 +189,29 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
       left join linkedin_accounts la on la.id = s.linkedin_account_id and la.organization_id = s.organization_id
       where s.organization_id = ${org(f)} ${campaignOf(f)} and ${inWindow(sendTime, f)}
       group by s.channel, s.mailbox_id, s.linkedin_account_id, mb.email_address, mb.status, la.name, la.username, la.linkedin_id, la.status
-      order by s.channel, label`);
+      order by s.channel, label`));
 
     return {
       channels: channelRows.map((r): ChannelCounts => ({
-        channel: r.channel as Channel,
-        contacted: num(r.contacted),
-        replied: num(r.replied),
-        bounced: num(r.bounced),
+        channel: r.channel,
+        contacted: r.contacted,
+        replied: r.replied,
+        bounced: r.bounced,
         sends: sendCounts(r),
       })),
       senders: senderRows.map((r): SenderCounts => ({
-        channel: r.channel as Channel,
-        senderId: (r.mailbox_id ?? r.linkedin_account_id ?? "") as string,
-        label: r.label as string,
-        status: r.status as string,
-        contacted: num(r.contacted),
+        channel: r.channel,
+        senderId: r.mailbox_id ?? r.linkedin_account_id ?? "",
+        label: r.label,
+        status: r.status,
+        contacted: r.contacted,
         sends: sendCounts(r),
       })),
     };
   },
 
   async linkedin(f) {
-    const funnelRows = await run(sql`
+    const funnelRows = rowsOf<{ campaign_id: string; name: string; invited: number; accepted: number; messaged: number; replied: number }>(await db.execute(sql`
       with invited as (
         select e.id as enrollment_id, e.campaign_id, e.person_id, d.connection_state, min(s.sent_at) as invited_at
         from campaign_enrollments e
@@ -235,7 +232,7 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
       from invited i join campaigns c on c.id = i.campaign_id and c.organization_id = ${org(f)}
       where ${inWindow(sql`i.invited_at`, f)}
       group by i.campaign_id, c.name, c.created_at
-      order by c.created_at desc, i.campaign_id`);
+      order by c.created_at desc, i.campaign_id`));
 
     const linkedinSends = (kind: "invitation" | "message", status: string) => sql`(
       select count(*)::int from sends s
@@ -243,15 +240,15 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
       join campaigns c on c.id = e.campaign_id and c.organization_id = e.organization_id
       where s.organization_id = ${org(f)} and s.channel = 'linkedin' ${campaignOf(f)} ${accountOf(f)}
         and ${stepKind} = ${kind} and s.status = ${status} and ${inWindow(sendTime, f)})`;
-    const [events] = await run(sql`
+    const [events] = rowsOf<{ accepted: number; replies: number } & CountColumns<"inv_"> & CountColumns<"msg_">>(await db.execute(sql`
       select
-        ${sql.join(SEND_STATUSES.map((st) => sql`${linkedinSends("invitation", st)} as ${sql.raw(`inv_${COUNT_COLUMN[st]}`)}`), sql`, `)},
-        ${sql.join(SEND_STATUSES.map((st) => sql`${linkedinSends("message", st)} as ${sql.raw(`msg_${COUNT_COLUMN[st]}`)}`), sql`, `)},
+        ${sql.join(SEND_STATUSES.map((st) => sql`${linkedinSends("invitation", st)} as ${sqlName(`inv_${COUNT_COLUMN[st]}`)}`), sql`, `)},
+        ${sql.join(SEND_STATUSES.map((st) => sql`${linkedinSends("message", st)} as ${sqlName(`msg_${COUNT_COLUMN[st]}`)}`), sql`, `)},
         (select count(*)::int from linkedin_enrollment_details d join campaign_enrollments e on e.id = d.enrollment_id and e.organization_id = d.organization_id
           where d.organization_id = ${org(f)} ${campaignOf(f)} ${accountOf(f)} and d.accepted_at is not null and ${inWindow(sql`d.accepted_at`, f)}) as accepted,
-        (select count(*)::int from (${replyMessages(f, "linkedin")}) rm) as replies`);
+        (select count(*)::int from (${replyMessages(f, "linkedin")}) rm) as replies`));
 
-    const accountRows = await run(sql`
+    const accountRows = rowsOf<{ id: string; name: string; status: string; accepted: number } & CountColumns<"inv_"> & CountColumns<"msg_">>(await db.execute(sql`
       select a.id, coalesce(a.name, a.username, a.linkedin_id) as name, a.status,
         ${joinedCounts("inv_")},
         ${joinedCounts("msg_")},
@@ -274,32 +271,31 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
         group by e.linkedin_account_id
       ) acc on acc.account_id = a.id
       where a.organization_id = ${org(f)} ${f.linkedinAccountId ? sql`and a.id = ${f.linkedinAccountId}::uuid` : sql``}
-      order by a.created_at, a.id`);
+      order by a.created_at, a.id`));
 
-    const counts = (r: Row, p: string): SendCounts => sendCounts(r, `${p}_`);
     return {
       campaigns: funnelRows.map((r): LinkedInCampaignFunnel => ({
-        campaignId: r.campaign_id as string,
-        name: r.name as string,
-        invited: num(r.invited),
-        accepted: num(r.accepted),
-        messaged: num(r.messaged),
-        replied: num(r.replied),
+        campaignId: r.campaign_id,
+        name: r.name,
+        invited: r.invited,
+        accepted: r.accepted,
+        messaged: r.messaged,
+        replied: r.replied,
       })),
-      events: { invites: counts(events, "inv"), messages: counts(events, "msg"), accepted: num(events.accepted), replies: num(events.replies) } satisfies LinkedInEventCounts,
+      events: { invites: inviteCounts(events), messages: messageCounts(events), accepted: events.accepted, replies: events.replies } satisfies LinkedInEventCounts,
       accounts: accountRows.map((r): LinkedInAccountCounts => ({
-        accountId: r.id as string,
-        name: r.name as string,
-        status: r.status as string,
-        invites: counts(r, "inv"),
-        messages: counts(r, "msg"),
-        accepted: num(r.accepted),
+        accountId: r.id,
+        name: r.name,
+        status: r.status,
+        invites: inviteCounts(r),
+        messages: messageCounts(r),
+        accepted: r.accepted,
       })),
     };
   },
 
   async replies(f) {
-    const rows = await run(sql`
+    const rows = rowsOf<{ channel: Channel; status: string | null; applied_group_key: string | null; reply_type: string | null; replies: number }>(await db.execute(sql`
       with rep as (${replyMessages(f)})
       select rep.channel, cl.status, cl.applied_group_key, rt.name as reply_type, count(*)::int as replies
       from rep
@@ -309,22 +305,22 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
         order by (c.status = 'proposed'), c.created_at desc limit 1
       ) cl on true
       left join reply_types rt on rt.id = cl.applied_reply_type_id and rt.organization_id = ${org(f)}
-      group by rep.channel, cl.status, cl.applied_group_key, rt.name`);
-    const suppressionRows = await run(sql`
+      group by rep.channel, cl.status, cl.applied_group_key, rt.name`));
+    const suppressionRows = rowsOf<{ reason: SuppressionReason; n: number }>(await db.execute(sql`
       select reason, count(*)::int as n from suppression_list
-      where organization_id = ${org(f)} and ${inWindow(sql`created_at`, f)} group by reason`);
+      where organization_id = ${org(f)} and ${inWindow(sql`created_at`, f)} group by reason`));
     return {
       rows: rows.map((r): ReplyCountRow => {
-        const bucket = replyBucket((r.status as string | null) ?? null, (r.applied_group_key as string | null) ?? null);
-        return { channel: r.channel as Channel, bucket, replyType: bucket === "pending_review" || bucket === "no_type" ? null : ((r.reply_type as string | null) ?? null), replies: num(r.replies) };
+        const bucket = replyBucket(r.status, r.applied_group_key);
+        return { channel: r.channel, bucket, replyType: bucket === "pending_review" || bucket === "no_type" ? null : (r.reply_type), replies: r.replies };
       }),
-      suppressions: Object.fromEntries(suppressionRows.map((r) => [r.reason as SuppressionReason, num(r.n)])),
+      suppressions: Object.fromEntries(suppressionRows.map((r) => [r.reason, r.n])),
     };
   },
 
   async daily(f) {
     const dayOf = sql`to_char(ts at time zone ${f.timeZone}, 'YYYY-MM-DD')`;
-    const rows = await run(sql`
+    const rows = rowsOf<{ day: string; metric: string; n: number }>(await db.execute(sql`
       select ${dayOf} as day, metric, count(*)::int as n from (
         select ${sendTime} as ts, 'email_' || s.status as metric
         from sends s join campaign_enrollments e on e.id = s.enrollment_id and e.organization_id = s.organization_id
@@ -348,9 +344,11 @@ export const drizzleAnalyticsReadModel: AnalyticsReadModel = {
         union all
         select rm.sent_at as ts, 'replies_' || rm.channel as metric from (${replyMessages(f)}) rm
       ) events
-      group by day, metric order by day`);
-    const known = new Set<string>(DAILY_METRICS);
-    return rows.filter((r) => known.has(r.metric as string)).map((r): DailyEventRow => ({ day: r.day as string, metric: r.metric as DailyMetric, count: num(r.n) }));
+      group by day, metric order by day`));
+    return rows.flatMap((r): DailyEventRow[] => {
+      const metric = DAILY_METRICS.find((known) => known === r.metric);
+      return metric ? [{ day: r.day, metric, count: r.n }] : [];
+    });
   },
 };
 

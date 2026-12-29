@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { HistoryIcon, PlusIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useId, useState, useTransition, type SubmitEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Time } from "@/components/shell/time";
@@ -209,7 +209,7 @@ function CompanyEditor({ id, person, values, companyHref, dealCount, close }: Ed
     close(true);
   }
 
-  function onSubmit(event: FormEvent) {
+  function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     if (same || (!had && typed === "")) return close(false);
     if (!had) return void save(false).catch(() => undefined);
@@ -307,7 +307,7 @@ export function AddField({ fields, allowNew = false, onSave, settingsHint }: { f
     setError(null);
   }
 
-  async function onSubmit(event: FormEvent) {
+  async function onSubmit(event: SubmitEvent) {
     event.preventDefault();
     const typed = field.trim();
     if (!typed) return setError("Name the field.");

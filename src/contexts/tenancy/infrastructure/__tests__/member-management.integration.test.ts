@@ -65,6 +65,8 @@ describeDb("member management", () => {
     const { id } = await uc.inviteMember(t.deps, t.owner.actor, { email: `  New.${t.tag}@Members.test `, role: "member" });
     const pending = await uc.listInvitations(t.deps, t.owner.actor);
     expect(pending).toEqual([expect.objectContaining({ id, email: `new.${t.tag}@members.test`, role: "member", status: "pending" })]);
+    await sql`insert into invitations (organization_id, email, role, expires_at, inviter_id) values (${t.orgId}, ${`late.${t.tag}@members.test`}, 'member', now() - interval '1 minute', ${t.owner.userId})`;
+    expect((await uc.listInvitations(t.deps, t.owner.actor)).map((invitation) => invitation.id)).toEqual([id]);
     await uc.revokeInvitation(t.deps, t.owner.actor, id);
     expect(await uc.listInvitations(t.deps, t.owner.actor)).toEqual([]);
     await expect(uc.revokeInvitation(t.deps, t.owner.actor, id)).rejects.toBeInstanceOf(ConflictError);

@@ -48,7 +48,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/grid/tables
     if (body.newCampaignName !== undefined && typeof body.newCampaignName !== "string") throw new ValidationError("newCampaignName must be text");
     return pushToCampaign(gridDeps(), actor, id, {
       rowIds: idList(body.rowIds, "rowIds", GRID_LIMITS.campaignRows),
-      target: { campaignId: body.campaignId === undefined || body.campaignId === null ? undefined : idField(body.campaignId, "campaignId"), newCampaignName: body.newCampaignName as string | undefined },
+      target: { campaignId: body.campaignId === undefined || body.campaignId === null ? undefined : idField(body.campaignId, "campaignId"), newCampaignName: body.newCampaignName },
       fields,
       customColumnKeys: body.customColumnKeys === undefined ? undefined : stringList(body.customColumnKeys, "customColumnKeys", 20),
       verifiedBy: verifiedBy(body.verifiedBy),

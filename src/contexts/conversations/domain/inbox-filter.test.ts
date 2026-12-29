@@ -3,8 +3,6 @@ import {
   AUTOMATED_SENDER_PATTERN,
   AUTOMATED_SUBJECT_PATTERN,
   activeFilterCount,
-  dayGroupOf,
-  groupByDay,
   inboxHref,
   parseInboxParams,
   resolveDateRange,
@@ -100,24 +98,6 @@ describe("the patterns of machine mail", () => {
   ])("leave a human message alone: %j", (probe) => {
     expect(sender.test(probe.from)).toBe(false);
     expect(subject.test(probe.subject)).toBe(false);
-  });
-});
-
-describe("day groups", () => {
-  it("assigns Today, Yesterday, This week and Earlier by UTC day", () => {
-    expect(dayGroupOf(new Date("2026-10-14T00:00:00Z"), NOW)).toBe("today");
-    expect(dayGroupOf(new Date("2026-10-13T23:59:59Z"), NOW)).toBe("yesterday");
-    expect(dayGroupOf(new Date("2026-10-13T00:00:00Z"), NOW)).toBe("yesterday");
-    expect(dayGroupOf(new Date("2026-10-12T23:59:59Z"), NOW)).toBe("week");
-    expect(dayGroupOf(new Date("2026-10-07T00:00:00Z"), NOW)).toBe("week");
-    expect(dayGroupOf(new Date("2026-10-06T23:59:59Z"), NOW)).toBe("earlier");
-  });
-
-  it("groups newest-first rows in order and omits empty groups", () => {
-    const rows = ["2026-10-14T09:00:00Z", "2026-10-14T01:00:00Z", "2026-10-12T09:00:00Z", "2026-09-01T09:00:00Z"].map((at) => ({ at: new Date(at) }));
-    const groups = groupByDay(rows, (r) => r.at, NOW);
-    expect(groups.map((g) => [g.label, g.rows.length])).toEqual([["Today", 2], ["This week", 1], ["Earlier", 1]]);
-    expect(groupByDay([], () => NOW, NOW)).toEqual([]);
   });
 });
 

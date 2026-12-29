@@ -1,7 +1,7 @@
 import { UnsupportedPostgresError, verifyPostgresVersion } from "./postgres-version";
 
 /**
- * Startup guard for `src/instrumentation.ts`. Stops the server with a readable message on PostgreSQL older than 15.
+ * Startup guard for `src/instrumentation.ts`. Stops the server with a readable message on PostgreSQL older than `MIN_POSTGRES_MAJOR`.
  * Lives here, not in instrumentation.ts, because Next compiles that file for the Edge runtime too and warns about
  * `process.exit` there. Runs whether or not migrations are on.
  */

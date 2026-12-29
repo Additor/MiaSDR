@@ -1,3 +1,5 @@
+import { UUID_PATTERN } from "@/shared/uuid";
+
 /**
  * Where a page goes back to, read from its `?from=` parameter. Only paths of this app on the allowlist pass,
  * so a crafted link cannot send you to another site after a delete. A list path keeps its query (filter, sort, page).
@@ -9,7 +11,6 @@ export interface ReturnPath {
   label: string;
 }
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 interface Allowed {
   pattern: RegExp;
@@ -22,10 +23,10 @@ const allowed = (path: string, label: string, query: boolean): Allowed => ({ pat
 
 const PIPELINE = allowed("/crm/pipeline", "Pipeline", true);
 const CONTACTS = allowed("/crm/contacts", "Contacts", true);
-const CONTACT = allowed(`/crm/contacts/${UUID}`, "Contact", false);
+const CONTACT = allowed(`/crm/contacts/${UUID_PATTERN}`, "Contact", false);
 const COMPANIES = allowed("/crm/companies", "Companies", true);
-const COMPANY = allowed(`/crm/companies/${UUID}`, "Company", false);
-const INBOX_THREAD = allowed(`/inbox/${UUID}`, "Inbox", false);
+const COMPANY = allowed(`/crm/companies/${UUID_PATTERN}`, "Company", false);
+const INBOX_THREAD = allowed(`/inbox/${UUID_PATTERN}`, "Inbox", false);
 
 const DEAL_ORIGINS = [PIPELINE, CONTACTS, CONTACT, COMPANIES, COMPANY, INBOX_THREAD];
 const CONTACT_ORIGINS = [CONTACTS, COMPANY];

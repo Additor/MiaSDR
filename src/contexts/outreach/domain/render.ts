@@ -4,6 +4,7 @@
  */
 
 import { mergeFieldKey } from "@/contexts/people/domain/custom-fields";
+import { escapeHtml } from "@/shared/text";
 
 const SPIN = /\{([^{}]+)\}/g;
 const MERGE = /\{\{\s*([^{}\r\n]+?)\s*\}\}/g;
@@ -95,8 +96,6 @@ export function applySignature(body: string, signatureHtml: string | null | unde
   if (hasPlaceholder) return stripped.replace(/\u0000SIG\u0000/g, signature);
   return `${body.trimEnd()}\n\n${signature}`;
 }
-
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const LINK = /(https?:\/\/[^\s<]+)|([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi;
 

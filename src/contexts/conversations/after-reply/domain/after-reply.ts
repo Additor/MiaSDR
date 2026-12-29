@@ -1,8 +1,6 @@
 import type { FollowUpsRule, SystemRole } from "../../domain/reply-type";
 import { AFTER_REPLY_OFF, followUpsContinue, startPosition, type InterruptReason, type RunStatus } from "./follow-ups";
 
-export { AFTER_REPLY_OFF };
-
 /**
  * Pure rules and wording for a campaign's "Follow-ups after a reply" setting. A campaign either hands a classified reply to the
  * Inbox (`handoff`) or lets the AI draft timed follow-ups that a person approves (`ai_drafts`). The mode is not stored
@@ -10,9 +8,9 @@ export { AFTER_REPLY_OFF };
  * flow or an archived one. Nothing here reads data, and nothing here can send.
  */
 
+export { AFTER_REPLY_OFF };
+
 export type AfterReplyMode = "handoff" | "ai_drafts";
-export const AFTER_REPLY_MODES: readonly AfterReplyMode[] = ["handoff", "ai_drafts"];
-export const DEFAULT_AFTER_REPLY_MODE: AfterReplyMode = "handoff";
 
 export const AFTER_REPLY_MODE_LABELS: Record<AfterReplyMode, string> = {
   handoff: "Off, hand to the Inbox",
@@ -181,7 +179,7 @@ export interface FixedStopRule {
   reason: InterruptReason;
 }
 
-/** The fixed rules, in the order `interruptReason` checks them. The reply types that stop follow-ups are data: see `StopReplyType`. */
+/** The fixed rules, in the order the settings list them. `interruptReason` decides which one a run ends with. The reply types that stop follow-ups are data: see `StopReplyType`. */
 export const FIXED_STOP_RULES: readonly FixedStopRule[] = [
   { id: "reply", label: "The person replies again", reason: "reply" },
   { id: "do_not_contact", label: "The person is marked do not contact", reason: "do_not_contact" },

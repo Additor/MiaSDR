@@ -6,7 +6,7 @@ import { ConflictError, NotFoundError, type Actor } from "@/shared/errors";
 import type { Job } from "@/platform/jobs/types";
 import { buildDraftPrompt } from "../../ai/domain/prompts";
 import { createTestOrg, describeDb, dropOrgs, testSql, uniqueKey, useTestEnv, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 
 describeDb("AI drafts for LinkedIn threads", () => {
   useTestEnv({ MAILBOX_PROVIDER: "fake" });
@@ -50,7 +50,7 @@ describeDb("AI drafts for LinkedIn threads", () => {
     const [tick] = aiJobsApp.createAiJobs({ jobs: stores.jobs, ai: resolver, now: clock, workerId: "t", leaseMs: aiJobsApp.AI_JOB_LEASE_MS, notConfiguredDelayMs: 60_000 }) as [Job];
     const liDeps: LinkedInReplySendDeps = { store: stores.li, sender: makeSender(fake), now: clock, aiStatus: resolver.status };
     const replyDeps = { store: stores.replies, ai: resolver, mailer: createReplyMailer(mailboxProvider), now: clock, newToken: () => `tok-${Math.random().toString(36).slice(2)}` };
-    const replyHandlingDeps = { store: stores.crm, inbox: (await import("../drizzle-inbox-store")).drizzleInboxStore, now: clock, replay: { email: composition.ingestInbound, linkedin: composition.ingestInboundLinkedInMessage } };
+    const replyHandlingDeps = { store: stores.crm, now: clock, replay: { email: composition.ingestInbound, linkedin: composition.ingestInboundLinkedInMessage } };
     const n = ++counter;
     const input: InboundLinkedInInput = {
       organizationId: org,

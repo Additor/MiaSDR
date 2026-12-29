@@ -31,6 +31,8 @@ export function ConfirmDialog({
   className,
   back,
   secondary,
+  onClosed,
+  finalFocus,
   onConfirm,
   children,
 }: {
@@ -51,6 +53,10 @@ export function ConfirmDialog({
   back?: { label: string; onClick: () => void };
   /** A second way forward, drawn as an outline button before the confirm. */
   secondary?: { label: string; pendingLabel: string; disabled?: boolean; onConfirm: () => unknown };
+  /** Runs once the dialog has left the screen, for a step that needs the page free, such as opening a form behind it. */
+  onClosed?: () => void;
+  /** False from the function leaves focus alone on close, for an `onClosed` that moves it. Focus returns to the trigger otherwise. */
+  finalFocus?: () => boolean;
   onConfirm: () => unknown;
   children?: ReactNode;
 }) {
@@ -98,8 +104,8 @@ export function ConfirmDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogContent showCloseButton={pending === null} className={cn("flex max-h-[calc(100dvh-2rem)] flex-col", className)}>
+    <Dialog open={open} onOpenChange={change} onOpenChangeComplete={(next) => !next && onClosed?.()}>
+      <DialogContent finalFocus={finalFocus} showCloseButton={pending === null} className={cn("flex max-h-[calc(100dvh-2rem)] flex-col", className)}>
         <DialogHeader className="shrink-0">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

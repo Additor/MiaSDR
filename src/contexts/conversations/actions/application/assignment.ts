@@ -1,4 +1,5 @@
 import { NotFoundError, type Actor, type AgentVia } from "@/shared/errors";
+import { isUuid } from "@/shared/uuid";
 
 /**
  * Who handles the replies of a reply-handling conversation. Any member of the organization may take an unassigned conversation
@@ -26,9 +27,8 @@ export interface AssignmentDeps {
   now: () => Date;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const assertId = (id: string) => {
-  if (!UUID.test(id)) throw new NotFoundError("Reply handling not found");
+  if (!isUuid(id)) throw new NotFoundError("Reply handling not found");
 };
 
 /** Takes an unassigned conversation. Taking one you already hold changes nothing; one someone else holds answers 409. */

@@ -112,8 +112,9 @@ describeDb("gap-closure schema", () => {
 
   describe("sends kind=test", () => {
     it("accepts a test send without an enrollment", async () => {
-      await sql`insert into sends (organization_id, kind, channel, mailbox_id, to_address, requested_by)
-                values (${orgA}, 'test', 'email', ${mailboxA}, 'me@x.com', ${userId})`;
+      const stored = await sql`insert into sends (organization_id, kind, channel, mailbox_id, to_address, requested_by)
+                values (${orgA}, 'test', 'email', ${mailboxA}, 'me@x.com', ${userId}) returning kind, enrollment_id`;
+      expect(stored).toEqual([{ kind: "test", enrollment_id: null }]);
     });
 
     it("rejects a test send without recipient or mailbox, or on LinkedIn", async () => {

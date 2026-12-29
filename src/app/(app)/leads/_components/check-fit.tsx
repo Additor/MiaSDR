@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { useSelection } from "@/components/shell/selection";
@@ -10,8 +10,10 @@ import { FieldError } from "@/components/ui/field";
 import { orThrow, runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { useApiAction } from "@/app/_lib/use-api-action";
+import { usePageRefresh } from "@/app/_lib/use-polling";
 import { FIT_MAX_PEOPLE } from "@/contexts/mia/domain/mia-run";
-import { formatCount } from "@/shared/format-number";
+import { countOf, formatCount } from "@/shared/format-number";
+import { OffAction } from "@/app/(app)/_components/off-action";
 
 /** What today's tokens still cover, read on the server when the page renders. */
 export interface FitRoom {
@@ -20,7 +22,7 @@ export interface FitRoom {
   tokensLeft: number;
 }
 
-const leads = (n: number) => `${formatCount(n)} ${n === 1 ? "lead" : "leads"}`;
+const leads = (n: number) => countOf(n, "lead");
 
 function useStartFit() {
   const router = useRouter();
@@ -104,9 +106,11 @@ export function CheckLeadFit({ personId, unavailable, room, checked }: { personI
   const start = useStartFit();
   return (
     <>
-      <Button size="sm" variant="outline" disabled={unavailable !== null} title={unavailable ?? undefined} onClick={() => setOpen(true)}>
-        {checked ? "Check again" : "Check fit"}
-      </Button>
+      {unavailable !== null ? <OffAction reason={unavailable}>{checked ? "Check again" : "Check fit"}</OffAction> : (
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          {checked ? "Check again" : "Check fit"}
+        </Button>
+      )}
       <FitConfirm open={open} onOpenChange={setOpen} count={1} room={room} onConfirm={() => start([personId])} />
     </>
   );
@@ -124,8 +128,6 @@ export interface FitBatchLineData {
   firstError: string | null;
 }
 
-const POLL_MS = 3_000;
-
 function lineOf(batch: FitBatchLineData): string {
   const checked = `${formatCount(batch.done)} of ${leads(batch.total)} checked`;
   if (batch.going > 0) return `Mia is checking fit: ${checked}.`;
@@ -142,11 +144,7 @@ export function FitBatchLine({ batch }: { batch: FitBatchLineData }) {
   const [error, setError] = useState<string | null>(null);
   const start = useStartFit();
   const moving = batch.going > 0;
-  useEffect(() => {
-    if (!moving) return;
-    const timer = setInterval(() => router.refresh(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [moving, router]);
+  usePageRefresh(moving);
 
   const stop = () =>
     run("stop", async () => {

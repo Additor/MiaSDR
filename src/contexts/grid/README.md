@@ -58,7 +58,7 @@ With `useView` the server resolves the member's merged view and the search, and 
 - `domain/column-operations.ts`: `splitValue` for text to columns, `duplicateRowIds` for dedupe, `removeColumnFromView`.
 - `domain/output-sanitize.ts`: strips control characters and lone surrogates from provider and AI answers and bounds their length.
 - `domain/campaign-rows.ts`: turns grid rows into a lead import for the campaign handoff.
-- `domain/column-config.ts`, `domain/keys.ts`, `domain/column-types.ts`, `domain/cell-values.ts`, `domain/view-query.ts`, `domain/import-plan.ts`, `domain/csv.ts`.
+- `domain/column-config.ts`, `domain/keys.ts`, `domain/column-types.ts`, `domain/cell-values.ts`, `domain/view-query.ts`, `domain/import-plan.ts`. CSV reading and writing live in `src/shared/csv.ts`.
 
 ## HTTP
 

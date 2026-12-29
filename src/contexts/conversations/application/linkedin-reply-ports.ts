@@ -116,10 +116,8 @@ export interface LinkedInReplyStore {
    * With `draft`, the person approves that draft at that revision (its text replaced by `text`): 404 when it is not a
    * LinkedIn draft of this conversation, 409 when it is no longer `awaiting_review`, was edited since, or was written
    * before a newer message arrived (it turns `stale`). Without `draft` the text goes out as a typed reply.
-   */
-  /**
-   * Claims the reply for sending and writes the ledger row. A person's `text` replaces the open draft's. With `via`, an
-   * agent sends `draft` as saved, `text` is ignored, and the agent rules run after the person's.
+   *
+   * A person's `text` replaces the open draft's. With `via`, an agent sends `draft` as saved, `text` is ignored, and the agent rules run after the person's.
    */
   begin(input: { organizationId: string; threadId: string; text?: string; idempotencyKey: string; actorUserId: string; now: Date; draft?: { id: string; revision: number }; via?: AgentVia }): Promise<BeginLinkedInReply>;
   checkBlockers(send: LinkedInReplyContext, now: Date): Promise<{ reason: LinkedInReplyBlocker; message: string } | null>;

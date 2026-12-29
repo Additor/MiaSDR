@@ -187,7 +187,13 @@ describeDb("MCP write tools: drafts, reply handling and tasks", () => {
     const limited = await mcpCaller(sql, POST, orgs[0], WRITE);
     const missing = crypto.randomUUID();
     const results = [];
-    for (let i = 0; i < 21; i++) results.push(await limited.tool("manage_task", { action: "complete", taskId: missing, completed: true }));
+    // The limit counts per clock minute. The clock stands still, so a slow run does not carry the calls into the next one.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let i = 0; i < 21; i++) results.push(await limited.tool("manage_task", { action: "complete", taskId: missing, completed: true }));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(results.slice(0, 20).every((r) => (r.structured.error as { code: string }).code === "not_found")).toBe(true);
     expect(results[20].structured.error).toMatchObject({ code: "rate_limited", retryAfterSeconds: expect.any(Number) });
   });

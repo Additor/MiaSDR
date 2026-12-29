@@ -5,6 +5,8 @@ import type { LinkedInSearchEngineStore, LinkedInSearchRecord, LinkedInSearchSto
 import { linkedinRules } from "../domain/linkedin";
 import { SEARCH_LEASE_SECONDS, allowedFrom, searchDay, searchQuotaLeft, statusAfter, type SearchStatus } from "../domain/linkedin-search";
 import { insertOpenOperation } from "./drizzle-linkedin-open-operations-store";
+import { heldSince, NEW_CLAIM_TOKEN } from "@/platform/db/claim";
+import { rowsOf } from "@/platform/db/sql-values";
 
 type Tx = DbTx;
 
@@ -13,6 +15,8 @@ const LIVE: SearchStatus[] = ["running", "paused"];
 const CHUNK = 200;
 
 const q = linkedinSearchQueries;
+/** The search still carries this claim. */
+const held = (claim: SearchPageClaim) => and(eq(q.id, claim.searchId), heldSince("linkedin_search_queries", claim, "lease_until", claim.leaseUntil));
 const secondsFrom = (now: Date, seconds: number) => new Date(now.getTime() + seconds * 1000);
 
 async function linkedinValues(tx: Tx, organizationId: string): Promise<Record<string, unknown> | null> {
@@ -155,7 +159,7 @@ export const drizzleLinkedInSearchStore: LinkedInSearchStore = {
         // A read still open at a vendor goes on, or settling would throw away what the person just asked for.
         status: resume ? sql`case when ${searchReadOpen} then 'running' else ${statusAfter(action)} end` : statusAfter(action),
         // A resume starts clean: no lease, no backoff, no old error. The cursor stays, so it continues where it stopped.
-        ...(resume ? { leaseUntil: sql`case when ${searchReadOpen} then ${q.leaseUntil} end`, nextPageAt: null, failures: 0, lastError: null, completedAt: null } : {}),
+        ...(resume ? { leaseUntil: sql`case when ${searchReadOpen} then ${q.leaseUntil} end`, claimToken: sql`case when ${searchReadOpen} then ${q.claimToken} end`, nextPageAt: null, failures: 0, lastError: null, completedAt: null } : {}),
         ...(action === "cancel" ? { completedAt: new Date() } : {}),
       })
       .where(and(eq(q.organizationId, organizationId), eq(q.id, id), inArray(q.status, allowedFrom(action))))
@@ -196,7 +200,7 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
   async claimPage({ now }) {
     return db.transaction(async (tx) => {
       const nowIso = now.toISOString();
-      const due = (await tx.execute(sql`
+      const due = rowsOf<Candidate>(await tx.execute(sql`
         select q.id, q.organization_id, q.url, q.status, q.cursor, q.current_account_id, q.leads_fetched, q.max_results, q.pages_fetched, q.failures, q.target_campaign_id, q.last_error,
           b.account_ids as allowed_account_ids
         from linkedin_search_queries q
@@ -213,7 +217,7 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
         order by q.created_at asc
         limit 10
         for update of q skip locked
-      `)) as unknown as Candidate[];
+      `));
 
       const day = searchDay(now);
       for (const search of due) {
@@ -271,16 +275,18 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
         }
 
         const leaseUntil = secondsFrom(now, SEARCH_LEASE_SECONDS);
-        await tx
+        const [claimed] = await tx
           .update(q)
           .set({
             status: "running",
             leaseUntil,
+            claimToken: NEW_CLAIM_TOKEN,
             currentAccountId: account.id,
             ...(restart ? { cursor: null } : {}),
             startedAt: sql`coalesce(${q.startedAt}, ${nowIso}::timestamptz)`,
           })
-          .where(eq(q.id, search.id));
+          .where(eq(q.id, search.id))
+          .returning({ claimToken: q.claimToken });
         await tx
           .update(linkedinAccounts)
           .set({ searchLeaseUntil: leaseUntil, searchDay: day, searchLeadsToday: used(account) })
@@ -299,6 +305,7 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
           quotaLeft: left(account),
           gapSeconds: rules.searchGapSeconds,
           account: { id: account.id, providerAccountId: account.providerAccountId },
+          claimToken: claimed.claimToken,
           leaseUntil,
         } satisfies SearchPageClaim;
       }
@@ -311,7 +318,7 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
       const gapUntil = secondsFrom(now, gapSeconds);
       const day = searchDay(now);
       if (page.openOperation) {
-        const closed = await tx.delete(linkedinOpenOperations).where(eq(linkedinOpenOperations.id, page.openOperation)).returning({ id: linkedinOpenOperations.id });
+        const closed = await tx.delete(linkedinOpenOperations).where(and(eq(linkedinOpenOperations.organizationId, claim.organizationId), eq(linkedinOpenOperations.id, page.openOperation))).returning({ id: linkedinOpenOperations.id });
         if (closed.length === 0) return null;
       }
       // The account was read whether or not the search still wants the page, so the allowance counts either way.
@@ -322,12 +329,12 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
           searchDay: day,
           searchLeaseUntil: gapUntil,
         })
-        .where(eq(linkedinAccounts.id, claim.account.id));
+        .where(and(eq(linkedinAccounts.organizationId, claim.organizationId), eq(linkedinAccounts.id, claim.account.id)));
 
       const [live] = await tx
         .select({ id: q.id })
         .from(q)
-        .where(and(eq(q.id, claim.searchId), eq(q.leaseUntil, claim.leaseUntil), inArray(q.status, LIVE)))
+        .where(and(eq(q.organizationId, claim.organizationId), held(claim), inArray(q.status, LIVE)))
         .for("update");
       if (!live) return null;
 
@@ -369,14 +376,15 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
           failures: 0,
           lastError: page.note ?? null,
           leaseUntil: null,
+          claimToken: null,
           nextPageAt: gapUntil,
           currentAccountId: claim.account.id,
           status: done ? "completed" : sql`${q.status}`,
           completedAt: done ? now : null,
         })
-        .where(eq(q.id, claim.searchId))
+        .where(and(eq(q.organizationId, claim.organizationId), held(claim)))
         .returning({ status: q.status });
-      return { inserted, imported, status: updated.status as SearchStatus };
+      return { inserted, imported, status: updated.status };
     });
   },
 
@@ -387,7 +395,7 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
       await tx
         .update(linkedinAccounts)
         .set({ searchLeadsToday: sql`(case when ${linkedinAccounts.searchDay} = ${day} then ${linkedinAccounts.searchLeadsToday} else 0 end) + ${limit}`, searchDay: day })
-        .where(eq(linkedinAccounts.id, claim.account.id));
+        .where(and(eq(linkedinAccounts.organizationId, claim.organizationId), eq(linkedinAccounts.id, claim.account.id)));
     });
   },
 
@@ -404,11 +412,12 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
         .update(q)
         .set({
           leaseUntil: null,
+          claimToken: null,
           nextPageAt: input.retryAt,
           lastError: input.error,
           failures: input.unknownFailure ? sql`${q.failures} + 1` : q.failures,
         })
-        .where(and(eq(q.id, claim.searchId), eq(q.leaseUntil, claim.leaseUntil)));
+        .where(held(claim));
       await tx.update(linkedinAccounts).set({ searchLeaseUntil: null }).where(eq(linkedinAccounts.id, claim.account.id));
     });
   },
@@ -417,8 +426,8 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
     await db.transaction(async (tx) => {
       await tx
         .update(q)
-        .set({ status: "failed", lastError: error.slice(0, 500), leaseUntil: null, completedAt: now })
-        .where(and(eq(q.id, claim.searchId), eq(q.leaseUntil, claim.leaseUntil), inArray(q.status, LIVE)));
+        .set({ status: "failed", lastError: error.slice(0, 500), leaseUntil: null, claimToken: null, completedAt: now })
+        .where(and(held(claim), inArray(q.status, LIVE)));
       await tx.update(linkedinAccounts).set({ searchLeaseUntil: null }).where(eq(linkedinAccounts.id, claim.account.id));
     });
   },
@@ -449,6 +458,6 @@ export const drizzleLinkedInSearchEngineStore: LinkedInSearchEngineStore = {
 async function restartElsewhere(tx: Tx, claim: SearchPageClaim, note: string) {
   await tx
     .update(q)
-    .set({ cursor: null, currentAccountId: null, leaseUntil: null, nextPageAt: null, lastError: note })
-    .where(and(eq(q.id, claim.searchId), eq(q.leaseUntil, claim.leaseUntil)));
+    .set({ cursor: null, currentAccountId: null, leaseUntil: null, claimToken: null, nextPageAt: null, lastError: note })
+    .where(held(claim));
 }

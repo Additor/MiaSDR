@@ -15,6 +15,8 @@ import {
   type RejectedRow,
 } from "../domain/linkedin-search-batch";
 import type { LinkedInSearchBatchDeps } from "./linkedin-search-ports";
+import { isUuid } from "@/shared/uuid";
+import { countOf, formatCount } from "@/shared/format-number";
 
 export interface UploadBatchInput {
   name: string;
@@ -36,8 +38,6 @@ export interface UploadBatchReport {
   rejectedCount: number;
   rejected: RejectedRow[];
 }
-
-const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 /** Creates a batch from an uploaded sheet: every accepted row becomes one search on the normal queue. */
 export async function uploadLinkedInSearchBatch(deps: LinkedInSearchBatchDeps, actor: Actor, input: UploadBatchInput): Promise<UploadBatchReport> {
@@ -69,7 +69,7 @@ export async function uploadLinkedInSearchBatch(deps: LinkedInSearchBatchDeps, a
 
   if (fresh.length === 0) {
     const issues = parsed.rejected.slice(0, MAX_REPORTED_REJECTIONS).map((r) => ({ message: `Row ${r.row}: ${r.reason}` }));
-    const why = alreadyQueued > 0 && parsed.rejected.length === 0 ? `All ${alreadyQueued.toLocaleString("en-US")} ${alreadyQueued === 1 ? "search is" : "searches are"} already in the queue.` : `No row has a usable LinkedIn people search (${parsed.rejected.length} refused).`;
+    const why = alreadyQueued > 0 && parsed.rejected.length === 0 ? `All ${countOf(alreadyQueued, "search is", "searches are")} already in the queue.` : `No row has a usable LinkedIn people search (${parsed.rejected.length} refused).`;
     throw new ValidationError(why, issues);
   }
 
@@ -146,7 +146,7 @@ export async function addSearchBatchUrls(deps: LinkedInSearchBatchDeps, actor: A
   const lines = urls.map((u) => u.trim());
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   if (lines.length === 0) throw new ValidationError("Paste at least one LinkedIn people search URL.");
-  if (lines.length > MAX_BATCH_ROWS) throw new ValidationError(`Add up to ${MAX_BATCH_ROWS.toLocaleString("en-US")} URLs at a time.`);
+  if (lines.length > MAX_BATCH_ROWS) throw new ValidationError(`Add up to ${formatCount(MAX_BATCH_ROWS)} URLs at a time.`);
   if (batch.campaign) {
     const campaign = await deps.campaigns.get(actor.organizationId, batch.campaign.id);
     if (campaign?.status === "completed") throw new ConflictError("This batch's campaign is completed, so people from new searches could not be added to it. Start a new batch with another campaign.");
@@ -160,12 +160,12 @@ export async function addSearchBatchUrls(deps: LinkedInSearchBatchDeps, actor: A
   const rejected = parsed.rejected.slice(0, MAX_REPORTED_REJECTIONS);
   if (fresh.length === 0) {
     const issues = rejected.map((r) => ({ message: `Line ${r.row}: ${r.reason}` }));
-    const why = alreadyQueued > 0 && parsed.rejected.length === 0 ? `All ${alreadyQueued.toLocaleString("en-US")} ${alreadyQueued === 1 ? "search is" : "searches are"} already in the queue.` : `No line is a usable LinkedIn people search (${parsed.rejected.length} refused).`;
+    const why = alreadyQueued > 0 && parsed.rejected.length === 0 ? `All ${countOf(alreadyQueued, "search is", "searches are")} already in the queue.` : `No line is a usable LinkedIn people search (${parsed.rejected.length} refused).`;
     throw new ValidationError(why, issues);
   }
 
   const result = await deps.batches.addQueries(actor.organizationId, id, fresh.map((r) => ({ url: r.url, companyName: r.companyName })), MAX_BATCH_QUERIES);
-  if (result.tooMany) throw new ConflictError(`A batch holds up to ${MAX_BATCH_QUERIES.toLocaleString("en-US")} searches and this one would have ${result.total.toLocaleString("en-US")}. Remove some searches or start another batch.`);
+  if (result.tooMany) throw new ConflictError(`A batch holds up to ${formatCount(MAX_BATCH_QUERIES)} searches and this one would have ${formatCount(result.total)}. Remove some searches or start another batch.`);
   return { added: result.added, alreadyInBatch: result.alreadyInBatch, alreadyQueued, duplicatesInList: parsed.duplicatesInFile, rejectedCount: parsed.rejected.length, rejected, total: result.total };
 }
 
@@ -182,15 +182,15 @@ function pickIds(ids: string[] | undefined): string[] | null {
   if (ids === undefined) return null;
   const unique = [...new Set(ids)];
   if (unique.length === 0) throw new ValidationError("Pick at least one search.");
-  if (unique.length > MAX_BATCH_IDS) throw new ValidationError(`Pick up to ${MAX_BATCH_IDS.toLocaleString("en-US")} searches at a time.`);
+  if (unique.length > MAX_BATCH_IDS) throw new ValidationError(`Pick up to ${formatCount(MAX_BATCH_IDS)} searches at a time.`);
   // An id that is no UUID cannot match a row. It counts as not found.
   return unique.map((x) => (isUuid(x) ? x : "00000000-0000-0000-0000-000000000000"));
 }
 
 /** The counts of a finished change, or the 409 when a named search was running. */
-function counts<T extends { ok: boolean }>(change: T): Omit<Extract<T, { ok: true }>, "ok"> {
-  if (!change.ok) throw new ConflictError(SEARCH_RUNNING_MESSAGE, { running: (change as unknown as { running: number }).running });
-  const { ok, ...rest } = change as Extract<T, { ok: true }>;
+function counts<C extends { ok: true } | { ok: false; running: number }>(change: C): Omit<Extract<C, { ok: true }>, "ok"> {
+  if (!change.ok) throw new ConflictError(SEARCH_RUNNING_MESSAGE, { running: change.running });
+  const { ok, ...rest } = change as Extract<C, { ok: true }>;
   void ok;
   return rest;
 }

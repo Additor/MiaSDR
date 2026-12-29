@@ -36,6 +36,16 @@ Knowledge moved out of Settings into Brain, a sidebar place at `/brain`. `/setti
 - Migration `0005` moves old kinds to the new ones. `faq`, `scheduling` and `custom` documents, and all but the newest active `company` document of an organization, become `unsorted` and show under Needs sorting. They stay in AI prompts.
 - ICPs, competitors, testimonials and qualification rules do not reach AI prompts yet.
 
+### Fixes
+
+- A Mia chat keeps checking for its answer after one failed read, instead of stopping until you reload the page.
+- A campaign step's preview shows the latest text. A slow answer to an earlier edit no longer replaces it.
+- An enrichment table no longer brings back rows that a filter or a reload had removed.
+- An edit in an enrichment table that could not be saved stays on screen and is saved again, instead of being lost. Switching to another table waits for open saves. When the server keeps failing on the same edits, you can discard them so later ones go out.
+- A file that could not be downloaded says so on the page.
+- A page in a hidden browser tab stops checking for updates, and catches up when you return to it.
+- A grid job, a LinkedIn search or a scheduled job that lost its claim no longer changes the work another worker took over. Migration `0011` adds `claim_token` to `grid_jobs`, `linkedin_search_queries` and `job_runs`, empty in existing rows.
+
 ### Database
 
 The migrations are now one baseline, `drizzle/0000_baseline.sql`. An install from an earlier version fails on it with `already exists`, so start from an empty database.
@@ -142,6 +152,11 @@ Nothing used these, and the database baseline drops them, so start from an empty
 
 ### Fixed
 
+- An address on the suppression list that also bounced now blocks LinkedIn too. Before, the bounce hid that the person had unsubscribed or was added by hand.
+- Two quick changes to an enrichment table's view (columns, filters, sort) both stay. Before, the reload after the first could bring the older view back. A tab that could not be moved returns to the order the server holds.
+- A slow answer to an earlier search no longer replaces a newer one when you merge companies or file an unmatched message.
+- Check fit, Fill with Mia and Sort with Mia say why they are off on a tap and to a screen reader, not only on hover.
+- An expired invitation shows its date in UTC.
 - With `GRID_PROVIDER=fake`, Find work emails now lists the fake provider as ready, and a work email waterfall can include it. Before, the fake offered its own Find email action, so the first outcome said "No provider connected yet". The fake finder also matches on a company name when a row has no domain. A column saved on the old Find email action no longer runs; add it again from Find work emails.
 - A send whose claim was lost between its checks and the provider call no longer goes out. Before, a worker that stalled for more than 10 minutes could send after a reconcile had taken the send, and a retry could send it again. This covers email, test emails and LinkedIn.
 - A reply stuck in `sending` now turns `delivery_uncertain` after 30 minutes even while Gmail or LinkedIn cannot be checked or its mailbox was removed, so a person can decide. Before, it blocked the next send in that conversation until the provider came back.

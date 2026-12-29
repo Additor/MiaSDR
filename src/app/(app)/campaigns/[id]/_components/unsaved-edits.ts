@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 /**
  * Which editors of one campaign hold unsaved edits. Start and Resume send what is saved, and the page's editors and its
@@ -26,14 +26,11 @@ const NONE: readonly UnsavedEdit[] = [];
 
 /** Reports one editor's state. Its edit stays listed until it is saved, discarded or the editor leaves the page. */
 export function useReportUnsaved(campaignId: string, label: string, dirty: boolean, save?: () => Promise<boolean>) {
-  const latest = useRef(save);
-  useEffect(() => {
-    latest.current = save;
-  });
+  const saveLatest = useEffectEvent(() => save?.() ?? Promise.resolve(false));
   const hasSave = save !== undefined;
   useEffect(() => {
     if (!dirty) return;
-    const edit: UnsavedEdit = { campaignId, label, save: hasSave ? () => latest.current?.() ?? Promise.resolve(false) : undefined };
+    const edit: UnsavedEdit = { campaignId, label, save: hasSave ? () => saveLatest() : undefined };
     publish([...edits, edit]);
     return () => publish(edits.filter((e) => e !== edit));
   }, [campaignId, label, dirty, hasSave]);

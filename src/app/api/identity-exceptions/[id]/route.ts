@@ -4,7 +4,7 @@ import { replyHandlingDeps } from "@/contexts/conversations/infrastructure/reply
 import { withActor } from "@/app/_lib/api";
 
 const schema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("resolved"), personId: z.string().uuid() }),
+  z.object({ status: z.literal("resolved"), personId: z.uuid() }),
   z.object({ status: z.literal("ignored") }),
 ]);
 

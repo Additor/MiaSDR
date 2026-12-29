@@ -42,12 +42,12 @@ export function checkVersion(raw: string | number | null | undefined, minMajor: 
   if (majorOf(num) < minMajor) throw new UnsupportedPostgresError(describeVersion(num), minMajor);
 }
 
-type Query = (strings: TemplateStringsArray) => PromiseLike<Array<{ server_version_num?: string }>>;
+type Query = (strings: TemplateStringsArray) => PromiseLike<ReadonlyArray<{ [column: string]: unknown }>>;
 
 /** Reads `server_version_num` through any tagged-template client (a postgres.js handle or a test fake) and checks it. */
 export async function assertPostgresSupported(query: Query): Promise<void> {
   const [row] = await query`select current_setting('server_version_num') as server_version_num`;
-  checkVersion(row?.server_version_num);
+  checkVersion(row ? String(row.server_version_num ?? "") : null);
 }
 
 /**
@@ -57,7 +57,7 @@ export async function assertPostgresSupported(query: Query): Promise<void> {
 export async function verifyPostgresVersion(url: string, ssl: boolean | "require"): Promise<void> {
   const client = postgres(url, { ssl, max: 1, connect_timeout: 10, onnotice: () => undefined });
   try {
-    await assertPostgresSupported(client as unknown as Query);
+    await assertPostgresSupported(client);
   } catch (error) {
     if (error instanceof UnsupportedPostgresError) throw error;
   } finally {

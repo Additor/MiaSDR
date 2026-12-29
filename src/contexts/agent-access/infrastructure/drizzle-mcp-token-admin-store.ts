@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { mcpTokens, members, users } from "@/platform/db/schema";
 import type { McpTokenRow, McpTokenStore, McpTokenView } from "../application/mcp-tokens";
 import { readScopes } from "../domain/mcp-policy";
@@ -27,7 +27,7 @@ const viewColumns = {
 const toView = (row: Omit<McpTokenView, "scopes"> & { scopes: string[] }): McpTokenView => ({ ...row, scopes: readScopes(row.scopes) });
 
 /** Moves a stored epoch past its current value and past every token's. The caller holds `lockAgentSend`. */
-async function moveEpoch(tx: DbHandle, organizationId: string, key: "agentSendEpoch" | "agentSpendEpoch" | "agentIrreversibleEpoch", current: number, column: AnyPgColumn) {
+async function moveEpoch(tx: DbTx, organizationId: string, key: "agentSendEpoch" | "agentSpendEpoch" | "agentIrreversibleEpoch", current: number, column: AnyPgColumn) {
   await setChannelSettingTo(
     tx,
     organizationId,
@@ -102,7 +102,7 @@ export const drizzleMcpTokenAdminStore: McpTokenStore = {
             .values({ ...token, kind: "pat" })
             .returning({ id: mcpTokens.id });
           await recordAudit(tx, { ...audit, entityType: "mcp_token", entityId: created.id });
-          const [row] = await tx.select(viewColumns).from(mcpTokens).innerJoin(users, eq(users.id, mcpTokens.userId)).where(eq(mcpTokens.id, created.id));
+          const [row] = await tx.select(viewColumns).from(mcpTokens).innerJoin(users, eq(users.id, mcpTokens.userId)).where(and(eq(mcpTokens.organizationId, organizationId), eq(mcpTokens.id, created.id)));
           return toView(row);
         },
       });

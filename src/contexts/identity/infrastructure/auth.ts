@@ -15,6 +15,8 @@ import { CONSENT_PAGE, MCP_OAUTH_SCOPES, MCP_ORG_CLAIM, mcpOAuthAvailable, mcpRe
 import { authEmail, sendAuthEmail } from "./auth-email";
 import { e2eRateLimitStorage } from "./e2e-rate-limit";
 import { canCreateAccount, initialOrganizationId } from "./signup-facts";
+import { processGlobal } from "@/shared/process-global";
+import { must } from "@/shared/must";
 
 const sendQuietly = (message: Parameters<typeof sendAuthEmail>[0], what: string) =>
   // Not awaited: waiting on delivery would leak, through response timing,
@@ -114,8 +116,8 @@ function createAuth() {
     socialProviders: googleConfigured
       ? {
           google: {
-            clientId: e.GOOGLE_CLIENT_ID!,
-            clientSecret: e.GOOGLE_CLIENT_SECRET!,
+            clientId: must(e.GOOGLE_CLIENT_ID, "GOOGLE_CLIENT_ID"),
+            clientSecret: must(e.GOOGLE_CLIENT_SECRET, "GOOGLE_CLIENT_SECRET"),
             prompt: "select_account",
           },
         }
@@ -123,8 +125,8 @@ function createAuth() {
 
     account: { accountLinking: { enabled: true, trustedProviders: ["google"] } },
 
-    // Most requests answer from a signed cookie. A revoked session or role
-    // change can take up to this long to apply.
+    // Most requests answer from a signed cookie. A revoked session can
+    // take up to this long to apply.
     session: { cookieCache: { enabled: true, maxAge: 2 * 60 } },
 
     databaseHooks: {
@@ -194,7 +196,7 @@ function createAuth() {
 }
 
 type Auth = ReturnType<typeof createAuth>;
-const globalForAuth = globalThis as unknown as { __miasdrAuth?: Auth };
+const globalForAuth = processGlobal<{ __miasdrAuth?: Auth }>();
 
 /** Created on first use so `next build` needs no secrets. */
 export function auth(): Auth {

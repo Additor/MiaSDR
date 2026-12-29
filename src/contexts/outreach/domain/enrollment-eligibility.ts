@@ -1,3 +1,4 @@
+import { countOf } from "@/shared/format-number";
 /*
  * May this person enter this campaign? `enrollBlockSql` (`infrastructure/enrollment-eligibility.ts`) answers with one of
  * these blocks or null, and every enroll path reads that one answer: the search and picked forms of both channels, their
@@ -81,7 +82,7 @@ export function enrollSkipLines(counts: Partial<EnrollSkipCounts> & { skippedNot
   const lines = ENROLL_BLOCKS.flatMap((block) => {
     const reason = ENROLL_BLOCK_REASONS[block];
     const n = counts[reason.bucket] ?? 0;
-    return n > 0 ? [`${n} ${n === 1 ? reason.one(channel) : reason.many(channel)}`] : [];
+    return n > 0 ? [countOf(n, reason.one(channel), reason.many(channel))] : [];
   });
   return counts.skippedNotFound ? [...lines, `${counts.skippedNotFound} no longer exist`] : lines;
 }

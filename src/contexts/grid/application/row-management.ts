@@ -1,4 +1,5 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
+import { formatCount } from "@/shared/format-number";
 import { parseChangeCursor } from "../domain/change-cursor";
 import { coerceCellInput } from "../domain/cell-values";
 import { effectiveColumnType, isStaticColumnType } from "../domain/column-types";
@@ -6,7 +7,7 @@ import { MAX_SEARCH_CHARS, type GridQuery, type TableView } from "../domain/view
 import { notifyCellsChanged, type CellChange } from "./cell-events";
 import { GRID_LIMITS } from "./limits";
 import { resolveView } from "./structure-management";
-import type { CellEdit, ColumnRecord, GridDeps, RowRecord, SkippedCell } from "./ports";
+import type { CellEdit, ColumnRecord, GridDeps, SkippedCell } from "./ports";
 
 type Deps = Pick<GridDeps, "structure" | "columns" | "rows">;
 
@@ -130,7 +131,7 @@ export interface EditCellsOptions {
  */
 export async function editCells(deps: Deps, actor: Actor, tableId: string, updates: CellUpdateInput[], options: EditCellsOptions = {}) {
   if (!Array.isArray(updates) || updates.length === 0 || updates.length > GRID_LIMITS.cellUpdates) {
-    throw new ValidationError(`Send between 1 and ${GRID_LIMITS.cellUpdates.toLocaleString("en-US")} cell updates`);
+    throw new ValidationError(`Send between 1 and ${formatCount(GRID_LIMITS.cellUpdates)} cell updates`);
   }
   const { columns } = await loadTable(deps, actor, tableId);
   const byKey = new Map(columns.map((c) => [c.key, c]));
@@ -181,7 +182,7 @@ export async function editCells(deps: Deps, actor: Actor, tableId: string, updat
     edit.set[update.columnKey] = input.value;
     if (update.expect) edit.expected = { ...edit.expected, [update.columnKey]: update.expect.value };
     edits.set(update.rowId, edit);
-    if (edits.size > GRID_LIMITS.cellUpdateRows) throw new ValidationError(`Updates cannot span more than ${GRID_LIMITS.cellUpdateRows.toLocaleString("en-US")} rows`);
+    if (edits.size > GRID_LIMITS.cellUpdateRows) throw new ValidationError(`Updates cannot span more than ${formatCount(GRID_LIMITS.cellUpdateRows)} rows`);
   }
 
   const stored = edits.size === 0 ? { rows: [], previous: new Map<string, Record<string, unknown>>(), skipped: [] as SkippedCell[] } : await deps.rows.applyEdits(actor.organizationId, tableId, [...edits.values()]);
@@ -206,7 +207,7 @@ export async function editCells(deps: Deps, actor: Actor, tableId: string, updat
   } else {
     ({ queued, skippedByCap } = await notifyCellsChanged({ organizationId: actor.organizationId, tableId, userId: actor.userId, changes: changed }));
   }
-  return { updatedCells: updates.length, rows: result.rows as RowRecord[], queued, skippedByCap, applied, skipped: result.skipped };
+  return { updatedCells: updates.length, rows: result.rows, queued, skippedByCap, applied, skipped: result.skipped };
 }
 
 /**

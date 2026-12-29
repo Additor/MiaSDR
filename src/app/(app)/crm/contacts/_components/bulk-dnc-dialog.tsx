@@ -7,7 +7,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { DNC_CONSEQUENCE, DNC_REASON_REQUIRED } from "@/app/(app)/_components/person/dnc-control";
-import { chunks } from "@/app/(app)/_components/chunks";
+import { chunks } from "@/shared/chunks";
 import { formatCount } from "@/shared/format-number";
 import { bulkDncTitle, DNC_CHUNK, dncReportText, mergeDncReports, type DncReport } from "./contacts-bulk";
 

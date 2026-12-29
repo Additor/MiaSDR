@@ -8,7 +8,7 @@ import { withActor } from "@/app/_lib/api";
 const body = z.object({
   prompt: z.string().min(1).max(8000),
   outputs: z.array(z.object({ key: z.string().regex(/^[a-z][A-Za-z0-9_]{0,39}$/), type: z.enum(AI_OUTPUT_TYPES), description: z.string().max(300).optional() })).min(1).max(12),
-  rowId: z.string().uuid().optional(),
+  rowId: z.uuid().optional(),
 });
 
 /** Answers an AI column's prompt for one row (the first by default) without saving anything. One paid AI call. */

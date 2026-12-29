@@ -14,6 +14,7 @@ import {
   type WebhookRegistration,
 } from "../../../application/linkedin-ports";
 import { WEBHOOKS, WEBHOOK_SECRET_HEADER } from "./unipile-webhook";
+import { errorText } from "@/shared/error-text";
 
 /*
  * Unipile adapter over fetch, no SDK. Every call below was checked against the official reference
@@ -109,14 +110,14 @@ export class UnipileGateway implements LinkedInGateway, LinkedInWebhookAdmin {
       response = await this.doFetch(url, { method, headers, body, signal: AbortSignal.timeout(this.timeoutMs) });
     } catch (error) {
       // No answer: the request may or may not have been processed.
-      throw new LinkedInGatewayError(`Could not reach Unipile: ${error instanceof Error ? error.message : String(error)}`, "unknown", "unavailable");
+      throw new LinkedInGatewayError(`Could not reach Unipile: ${errorText(error)}`, "unknown", "unavailable");
     }
     let text: string;
     try {
       text = await response.text();
     } catch (error) {
       // The answer broke off or the timeout hit while reading it: the action may have happened.
-      throw new LinkedInGatewayError(`Could not read the Unipile answer: ${error instanceof Error ? error.message : String(error)}`, "unknown", "unavailable");
+      throw new LinkedInGatewayError(`Could not read the Unipile answer: ${errorText(error)}`, "unknown", "unavailable");
     }
     let parsed: Json | null = null;
     try {

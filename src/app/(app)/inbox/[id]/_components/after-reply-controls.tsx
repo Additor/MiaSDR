@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { callApi } from "@/app/_lib/api-client";
 import type { ConversationAfterReply } from "@/contexts/conversations/after-reply/application/follow-ups";
-import type { Json } from "@/app/(app)/_components/serialize";
+import type { Json } from "@/shared/json";
 
 type State = Json<ConversationAfterReply>;
 type Command = "pause" | "resume" | "skip" | "cancel" | "restart";

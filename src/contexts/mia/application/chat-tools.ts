@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { AgentTool } from "@/contexts/ai/application/agent-ports";
+import { agentTool, type AgentTool } from "@/contexts/ai/application/agent-ports";
 import { fence } from "@/contexts/ai/domain/prompt-fence";
-import { BRAIN_KINDS, type BrainKind } from "@/contexts/brain/domain/brain-kinds";
+import { BRAIN_KINDS } from "@/contexts/brain/domain/brain-kinds";
 import { isUuid } from "@/shared/uuid";
 import { CHAT_TOOL_ROWS, CHAT_TOOL_TEXT, MIA_CHAT_TOOLS, type ChatLink, type ChatPart, type MiaChatTool } from "../domain/mia-chat";
 import type { ChatPersonRow, ClaimedTurn, MiaChatReads, MiaChatStore } from "./chat-ports";
@@ -36,19 +36,19 @@ const NOT_FOUND = "Not found. It may have been deleted, or the id is wrong.";
  * later deletes what Mia said about them. Results go back inside a fence, since much of what they hold was written by
  * the people in them.
  */
-export function chatTools(ctx: ChatToolContext): AgentTool<never>[] {
+export function chatTools(ctx: ChatToolContext): AgentTool[] {
   const { turn, reads } = ctx;
   const org = turn.organizationId;
 
   /** Links these people and answers with the ones that still exist. */
   const linked = async (ids: readonly string[]) => (ids.length === 0 ? new Set<string>() : ctx.store.linkPeople(turn, ids));
 
-  const define = <I,>(name: MiaChatTool, description: string, input: z.ZodType<I>, run: (input: I) => Promise<{ data: unknown; links: ChatLink[] }>): AgentTool<never> =>
-    ({
+  const define = <I,>(name: MiaChatTool, description: string, input: z.ZodType<I>, run: (input: I) => Promise<{ data: unknown; links: ChatLink[] }>) =>
+    agentTool<I>({
       name,
       description,
       input,
-      async execute(value: I) {
+      async execute(value) {
         try {
           const { data, links } = await run(value);
           ctx.onPart({ type: "tool", name, failed: false, links });
@@ -58,7 +58,7 @@ export function chatTools(ctx: ChatToolContext): AgentTool<never>[] {
           throw error;
         }
       },
-    }) as unknown as AgentTool<never>;
+    });
 
   const id = z.string().describe("An id from an earlier result.");
   const needId = (value: string) => {
@@ -66,7 +66,7 @@ export function chatTools(ctx: ChatToolContext): AgentTool<never>[] {
     return value;
   };
 
-  const tools: Record<MiaChatTool, AgentTool<never>> = {
+  const tools: Record<MiaChatTool, AgentTool> = {
     search_leads: define(
       "search_leads",
       "Finds leads and contacts by name, email, title or company. Returns up to 10.",
@@ -126,7 +126,7 @@ export function chatTools(ctx: ChatToolContext): AgentTool<never>[] {
     list_brain_items: define(
       "list_brain_items",
       "Lists active Brain items by title, of one kind or all.",
-      z.object({ kind: z.enum(BRAIN_KINDS as unknown as [BrainKind, ...BrainKind[]]).optional() }),
+      z.object({ kind: z.enum(BRAIN_KINDS).optional() }),
       async ({ kind }) => {
         const items = await reads.brainItems(org, kind ?? null, 50);
         return { data: { items: items.map((i) => ({ ...i, path: `/brain/${i.id}` })) }, links: [{ href: "/brain", label: "Brain" }] };

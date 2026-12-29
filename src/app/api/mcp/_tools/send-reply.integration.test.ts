@@ -165,7 +165,11 @@ describeDb("MCP send_reply: agent email replies", () => {
   });
 
   it("stops at the mailbox limit", async () => {
-    await setMcp({ agentReplyCaps: { org: 100, user: 50, mailbox: 0 } });
+    const first = await seedThread({ campaign: true });
+    expect((await send(first.threadId, await draftOn(first.threadId))).structured.status).toBe("sent");
+    const [{ used }] = await sql<{ used: number }[]>`select count(*)::int as used from send_attempts where organization_id = ${org.organizationId} and origin = 'agent' and account_ref = ${mailbox} and status <> 'failed' and created_at >= date_trunc('day', now(), 'UTC')`;
+    // The last one the limit allows went out, so the next is refused.
+    await setMcp({ agentReplyCaps: { org: 100, user: 50, mailbox: used } });
     try {
       const thread = await seedThread({ campaign: true });
       expect(codeOf(await send(thread.threadId, await draftOn(thread.threadId)))).toBe("agent_daily_cap");
@@ -275,6 +279,15 @@ describeDb("MCP send_reply: agent email replies", () => {
     expect((gap.structured.error as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(23 * 3600);
   });
 
+  it("does not take an agent's own earlier reply for a person's", async () => {
+    const thread = await seedThread();
+    const earlier = await draftOn(thread.threadId);
+    await sql`update drafts set status = 'sent' where id = ${earlier.draftId}`;
+    await sql`insert into send_attempts (organization_id, draft_id, idempotency_key, provider, account_ref, status, origin, mcp_token_id, actor_user_id, created_at)
+              values (${org.organizationId}, ${earlier.draftId}, ${`k-${randomBytes(6).toString("hex")}`}, 'mailbox', ${mailbox}, 'sent', 'agent', ${agent.tokenId}, ${org.userId}, now() - interval '3 days')`;
+    expect(codeOf(await send(thread.threadId, await draftOn(thread.threadId)))).toBe("agent_unverified_recipient");
+  });
+
   it("refuses while the organization's sending is paused", async () => {
     const thread = await seedThread({ campaign: true });
     const draft = await draftOn(thread.threadId);
@@ -288,7 +301,7 @@ describeDb("MCP send_reply: agent email replies", () => {
   });
 
   it("lets one of two agent replies through at the organization's daily limit, the other waiting on the lock", async () => {
-    const used = (await sql<{ n: number }[]>`select count(*)::int as n from send_attempts where organization_id = ${org.organizationId} and origin = 'agent' and status <> 'failed'`)[0].n;
+    const used = (await sql<{ n: number }[]>`select count(*)::int as n from send_attempts where organization_id = ${org.organizationId} and origin = 'agent' and status <> 'failed' and created_at >= date_trunc('day', now(), 'UTC')`)[0].n;
     await setMcp({ agentReplyCaps: { org: used + 1, user: 50, mailbox: 30 } });
     try {
       const a = await seedThread({ campaign: true });

@@ -9,6 +9,7 @@ import { isOwnerOrAdmin, parseRoles } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { env } from "@/shared/env";
 import { MembersPanel } from "./members-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Members" };
 
@@ -32,8 +33,8 @@ async function Members() {
   const { RESEND_API_KEY, AUTH_EMAIL_FROM, APP_URL } = env();
   return (
     <MembersPanel
-      members={JSON.parse(JSON.stringify(members))}
-      invitations={JSON.parse(JSON.stringify(invitations))}
+      members={toJson(members)}
+      invitations={toJson(invitations)}
       currentUserId={ctx.user.id}
       actorIsOwner={parseRoles(ctx.role).includes("owner")}
       canManage={canManage}

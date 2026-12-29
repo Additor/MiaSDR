@@ -1,6 +1,6 @@
 import { ConflictError, NotFoundError, ValidationError, viaMeta, type Actor } from "@/shared/errors";
 import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { retryOnce, sqlState } from "@/platform/db/errors";
 import { csvLine, UTF8_BOM } from "@/shared/csv";
 import { canonicalProfileUrl } from "../domain/linkedin-url";
@@ -9,6 +9,7 @@ import { planLeadEdit, type LeadEditInput } from "../domain/lead-edit";
 import { leadDeleteBlock } from "../domain/person-delete-policy";
 import { BLOCK_MESSAGES } from "./lead-delete-terms";
 import type { BlockedLead, BlockReason, DeleteOutcome, LeadDeleteDeps, LeadDeps, LeadDetail, LeadFilter, LeadForDelete } from "./lead-ports";
+import { countOf } from "@/shared/format-number";
 
 /*
  * Permissions: any member of the organization can read, edit, delete and export
@@ -27,7 +28,7 @@ const KEPT_LINES: Record<BlockReason, (n: number) => string> = {
   try_again: (n) => `${leads(n)} ${n === 1 ? "was" : "were"} busy with another change. Try again.`,
   agent_delete_protected: (n) => `${leads(n)} can be deleted only by a person.`,
 };
-const leads = (n: number) => `${n} ${n === 1 ? "lead" : "leads"}`;
+const leads = (n: number) => countOf(n, "lead");
 
 /** Kept leads that only waited on a concurrent change: a second delete can remove them. */
 const RETRYABLE: readonly BlockReason[] = ["try_again"];
@@ -46,7 +47,10 @@ export interface DeleteSummary {
 export function summarizeDelete(outcome: DeleteOutcome): DeleteSummary {
   const counts = new Map<BlockReason, number>();
   for (const lead of outcome.blocked) counts.set(lead.reason, (counts.get(lead.reason) ?? 0) + 1);
-  const kept = (Object.keys(KEPT_LINES) as BlockReason[]).filter((reason) => counts.has(reason)).map((reason) => ({ reason, count: counts.get(reason)!, line: KEPT_LINES[reason](counts.get(reason)!) }));
+  const kept = (Object.keys(KEPT_LINES) as BlockReason[]).flatMap((reason) => {
+    const count = counts.get(reason);
+    return count ? [{ reason, count, line: KEPT_LINES[reason](count) }] : [];
+  });
   return {
     deleted: outcome.deleted,
     kept,
@@ -136,7 +140,7 @@ export async function deleteLeads(deps: LeadDeleteDeps, actor: Actor, selection:
 }
 
 /** The reason a lead stays, from the facts of the three contexts. */
-async function verdicts(deps: LeadDeleteDeps, tx: DbHandle, actor: Actor, rows: LeadForDelete[], lockPolicies: boolean): Promise<Map<string, BlockReason>> {
+async function verdicts(deps: LeadDeleteDeps, tx: DbTx, actor: Actor, rows: LeadForDelete[], lockPolicies: boolean): Promise<Map<string, BlockReason>> {
   const ids = rows.map((row) => row.id);
   const shielded = actor.via ? await deps.agentProtected(tx, actor.organizationId, ids, { lock: lockPolicies }) : new Set<string>();
   const outreach = await deps.outreach.blockers(tx, actor.organizationId, ids);
@@ -253,10 +257,6 @@ export async function leadDeleteBlockOf(deps: LeadDeleteDeps, actor: Actor, id: 
     if (rows.length === 0) return null;
     return (await verdicts(deps, tx, actor, rows, false)).get(id) ?? null;
   });
-}
-
-export function countLeads(deps: LeadDeps, actor: Actor, filter: LeadFilter): Promise<number> {
-  return deps.leads.count(actor.organizationId, filter);
 }
 
 /** The ids of the leads that match the filter, for a bulk action over every page. `capped` is true when more leads match than `limit`. */

@@ -56,18 +56,16 @@ function ipv6Groups(ip: string): number[] | null {
   return nums.length === 8 && nums.every((n) => !Number.isNaN(n)) ? nums : null;
 }
 
-const isIpv4 = (s: string) => ipv4Octets(s) !== null;
-const isIpv6 = (s: string) => s.includes(":") && ipv6Groups(s) !== null;
-
 /**
  * True for an address a configured URL must not reach: loopback, private, link-local (cloud metadata),
  * CGNAT, documentation and benchmarking ranges, reserved, unspecified, multicast, Teredo, and IPv6 forms that embed such an IPv4 address. Anything unparseable is blocked.
  */
 export function isBlockedAddress(address: string): boolean {
   const ip = address.replace(/^\[|\]$/g, "").split("%")[0];
-  if (isIpv4(ip)) return blockedIpv4(ipv4Octets(ip)!);
-  if (isIpv6(ip)) {
-    const g = ipv6Groups(ip)!;
+  const v4 = ipv4Octets(ip);
+  if (v4) return blockedIpv4(v4);
+  const g = ip.includes(":") ? ipv6Groups(ip) : null;
+  if (g) {
     const embedded = (hi: number, lo: number) => blockedIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255]);
     if (g.every((n) => n === 0)) return true;
     if (g.slice(0, 7).every((n) => n === 0) && g[7] === 1) return true;

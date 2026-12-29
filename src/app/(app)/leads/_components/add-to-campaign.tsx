@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useSelection } from "@/components/shell/selection";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { acceptsEnrollments } from "@/contexts/outreach/domain/campaign";
-import { formatCount } from "@/shared/format-number";
+import { formatCount, nounFor } from "@/shared/format-number";
 import { runApiAction } from "@/app/_lib/api-action";
 import { callApi } from "@/app/_lib/api-client";
 import { addCounts, type EnrollCounts as Counts, skipReasons, ZERO_COUNTS } from "../_lib/enroll-counts";
+import { useLoad } from "@/app/_lib/use-load";
 
 interface CampaignOption {
   id: string;
@@ -74,23 +75,19 @@ function CampaignAdder({
     }
   }
 
-  useEffect(() => {
-    if (!open || campaigns) return;
-    let live = true;
-    void Promise.all([
+  const readCampaigns = useCallback(async () => {
+    const [email, linkedin] = await Promise.all([
       callApi<Array<Omit<CampaignOption, "channel">>>("/api/campaigns", "GET"),
       callApi<Array<Omit<CampaignOption, "channel">>>("/api/linkedin/campaigns", "GET"),
-    ]).then(([email, linkedin]) => {
-      if (!live) return;
+    ]);
+    return () => {
       if (!email.ok || !linkedin.ok) setError(email.error ?? linkedin.error);
       const usable = (rows: Array<Omit<CampaignOption, "channel">> | null, channel: CampaignOption["channel"]) =>
         (rows ?? []).filter(acceptsEnrollments).map((c) => ({ ...c, channel }));
       setCampaigns([...usable(email.data, "email"), ...usable(linkedin.data, "linkedin")]);
-    });
-    return () => {
-      live = false;
     };
-  }, [open, campaigns]);
+  }, []);
+  useLoad(readCampaigns, { active: open && campaigns === null });
 
   const chosen = campaigns?.find((c) => `${c.channel}:${c.id}` === target);
   const items = (campaigns ?? []).map((c) => ({ value: `${c.channel}:${c.id}`, label: `${c.name} (${c.channel === "linkedin" ? "LinkedIn" : "Email"}, ${c.status})` }));
@@ -122,7 +119,7 @@ function CampaignAdder({
   }
 
   const count = formatCount(personIds.length);
-  const noun = personIds.length === 1 ? "lead" : "leads";
+  const noun = nounFor(personIds.length, "lead");
 
   const skipped = counts ? counts.requested - counts.added : 0;
 

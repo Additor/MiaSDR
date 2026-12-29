@@ -5,8 +5,7 @@ import { campaignEnrollments, campaigns, channelSettings, companies, entityColum
 import type { LinkedInCampaignStore, LinkedInEnrollResult } from "../application/linkedin-campaigns";
 import { drizzleCrossCampaignNotices } from "../../infrastructure/drizzle-cross-campaign-notices";
 import { enrollByQueryTx, enrollPickedTx } from "../../infrastructure/enrollment-eligibility";
-import { archiveCondition, checkedStatusChange, statusMarks, stepsStillEditable } from "../../infrastructure/drizzle-management-stores";
-import type { CampaignStatus } from "../../domain/campaign";
+import { archiveCondition, stepsStillEditable } from "../../infrastructure/drizzle-management-stores";
 import { REMOVED_STATUS } from "../../domain/enrollment-status";
 import { retriesUsed } from "../../domain/enrollment-list";
 import { filteredScope, sentCount, tabCounts } from "../../infrastructure/enrollment-list-sql";
@@ -14,11 +13,18 @@ import { inboxThreadsOfPeople } from "../../infrastructure/inbox-thread-lookup";
 import { dailyInviteLimit, linkedinRules, profileUrlFor, type LinkedInStep } from "../domain/linkedin";
 import { buildVariables } from "../../domain/variables";
 import { enrollmentVariableColumns, personVariableColumns } from "../../infrastructure/enrollment-variables";
-import { startOfLocalDay, type WorkingHours } from "../../domain/working-hours";
-import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
+import { startOfLocalDay } from "../../domain/working-hours";
 import { SEND_COUNTED } from "../../domain/send-status";
+import { DAY_MS } from "@/shared/utc-day";
+import { deleteDraftCampaign, furthestStepOf, setCampaignArchived, setCampaignStatus } from "../../infrastructure/campaign-rows";
 
-const DAY_MS = 86_400_000;
+
+type StoredSteps = typeof campaigns.$inferSelect.steps;
+/* `campaigns.steps` holds the steps of the campaign's own channel, and the column is typed for email. Every query here filters on `channel = 'linkedin'`. */
+// eslint-disable-next-line no-restricted-syntax -- See above: one column, two channels.
+const stepsRead = (steps: StoredSteps) => steps as unknown as LinkedInStep[];
+// eslint-disable-next-line no-restricted-syntax -- See above: one column, two channels.
+const stepsStored = (steps: LinkedInStep[]) => steps as unknown as StoredSteps;
 
 export const drizzleLinkedInCampaignStore: LinkedInCampaignStore = {
   unconfirmedSends: (organizationId, id, olderThan, limit) => unconfirmedSendsOf("linkedin", organizationId, id, olderThan, limit),
@@ -46,7 +52,7 @@ export const drizzleLinkedInCampaignStore: LinkedInCampaignStore = {
       .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.channel, "linkedin"), archiveCondition(archived)))
       .groupBy(campaigns.id)
       .orderBy(desc(campaigns.createdAt));
-    return rows.map((r) => ({ ...r, status: r.status as CampaignStatus, steps: r.steps as unknown as LinkedInStep[] }));
+    return rows.map((r) => ({ ...r, status: r.status, steps: stepsRead(r.steps) }));
   },
 
   async get(organizationId, id, tx) {
@@ -54,30 +60,24 @@ export const drizzleLinkedInCampaignStore: LinkedInCampaignStore = {
       .select({ id: campaigns.id, name: campaigns.name, status: campaigns.status, steps: campaigns.steps, archivedAt: campaigns.archivedAt, createdAt: campaigns.createdAt, createdBy: campaigns.createdBy })
       .from(campaigns)
       .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), eq(campaigns.channel, "linkedin")));
-    return row ? { ...row, status: row.status as CampaignStatus, steps: row.steps as unknown as LinkedInStep[] } : null;
+    return row ? { ...row, status: row.status, steps: stepsRead(row.steps) } : null;
   },
 
   async create(organizationId, input, tx) {
     const [row] = await (tx ?? db)
       .insert(campaigns)
-      .values({ organizationId, channel: "linkedin", name: input.name, status: "draft", steps: input.steps as never, createdBy: input.createdBy })
+      .values({ organizationId, channel: "linkedin", name: input.name, status: "draft", steps: stepsStored(input.steps), createdBy: input.createdBy })
       .returning({ id: campaigns.id });
     return row.id;
   },
 
-  async furthestStep(organizationId, id, tx) {
-    const [row] = await (tx ?? db)
-      .select({ furthest: sql<number>`coalesce(max(${campaignEnrollments.currentStep}), 0)::int` })
-      .from(campaignEnrollments)
-      .where(and(eq(campaignEnrollments.organizationId, organizationId), eq(campaignEnrollments.campaignId, id)));
-    return row.furthest;
-  },
+  furthestStep: furthestStepOf,
 
-  async update(organizationId, id, patch, handle = db) {
-    const set = { ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.steps !== undefined ? { steps: patch.steps as never } : {}) };
+  async update(organizationId, id, patch, tx) {
+    const set = { ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.steps !== undefined ? { steps: stepsStored(patch.steps) } : {}) };
     // An empty patch changes nothing. Drizzle throws "No values to set" for an empty SET, which would answer 500.
     if (Object.keys(set).length === 0) return true;
-    const rows = await handle
+    const rows = await (tx ?? db)
       .update(campaigns)
       .set(set)
       .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), stepsStillEditable(patch)))
@@ -85,27 +85,11 @@ export const drizzleLinkedInCampaignStore: LinkedInCampaignStore = {
     return rows.length > 0;
   },
 
-  async setStatus(organizationId, id, change, handle = db) {
-    const rows = await handle.update(campaigns).set({ status: change.to, ...statusMarks(change) }).where(checkedStatusChange(organizationId, id, change)).returning({ id: campaigns.id });
-    return rows.length > 0;
-  },
+  setStatus: setCampaignStatus,
 
-  async delete(organizationId, id, audit) {
-    return db.transaction(async (tx) => {
-      const rows = await tx.delete(campaigns).where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), eq(campaigns.status, "draft"))).returning({ id: campaigns.id });
-      if (rows.length > 0) await recordAudit(tx, audit);
-      return rows.length > 0;
-    });
-  },
+  delete: deleteDraftCampaign,
 
-  async setArchived(organizationId, id, archived) {
-    const rows = await db
-      .update(campaigns)
-      .set({ archivedAt: archived ? new Date() : null })
-      .where(and(eq(campaigns.organizationId, organizationId), eq(campaigns.id, id), eq(campaigns.channel, "linkedin"), archived ? eq(campaigns.status, "completed") : undefined))
-      .returning({ id: campaigns.id });
-    return rows.length > 0;
-  },
+  setArchived: (organizationId, id, archived) => setCampaignArchived("linkedin", organizationId, id, archived),
 
   enroll(organizationId, id, filter, handle): Promise<LinkedInEnrollResult> {
     return inTransaction(handle, async (tx) => {
@@ -263,7 +247,7 @@ export const drizzleLinkedInCampaignStore: LinkedInCampaignStore = {
     const weekAgo = new Date(now.getTime() - 7 * DAY_MS).toISOString();
     return Promise.all(
       accounts.map(async (account) => {
-        const zone = (account.workingHours as WorkingHours | null)?.timeZone ?? "UTC";
+        const zone = (account.workingHours)?.timeZone ?? "UTC";
         const [counts] = await db
           .select({
             today: sql<number>`(count(*) filter (where ${sends.claimedAt} >= ${startOfLocalDay(now, zone).toISOString()}::timestamptz))::int`,

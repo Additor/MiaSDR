@@ -33,25 +33,24 @@ const columns = {
 const noteScopeWhere = (scope: NoteScope) =>
   scope.conversationId !== undefined ? eq(notes.conversationId, scope.conversationId) : eq(notes.personId, scope.personId);
 
-function select(where: SQL | undefined) {
+function select(organizationId: string, where: SQL | undefined) {
   return db
     .select(columns)
     .from(tasks)
     .innerJoin(people, and(eq(people.id, tasks.personId), eq(people.organizationId, tasks.organizationId)))
     .leftJoin(assignee, eq(assignee.id, tasks.assignedTo))
-    .where(where);
+    .where(and(eq(tasks.organizationId, organizationId), where));
 }
 
 export const drizzleTaskStore: TaskStore = {
   async list(organizationId, filter) {
     const where = and(
-      eq(tasks.organizationId, organizationId),
       filter.state === "open" ? eq(tasks.isCompleted, false) : filter.state === "completed" ? eq(tasks.isCompleted, true) : undefined,
       filter.assigneeId ? eq(tasks.assignedTo, filter.assigneeId) : undefined,
       filter.conversationId ? eq(tasks.conversationId, filter.conversationId) : undefined,
       filter.personId ? eq(tasks.personId, filter.personId) : undefined,
     );
-    const rows: TaskRow[] = await select(where)
+    const rows: TaskRow[] = await select(organizationId, where)
       .orderBy(asc(tasks.isCompleted), sql`${tasks.dueAt} asc nulls last`, asc(tasks.createdAt), asc(tasks.id))
       .limit(filter.limit);
     return rows;
@@ -68,7 +67,7 @@ export const drizzleTaskStore: TaskStore = {
   },
 
   async get(organizationId, taskId) {
-    const [row] = await select(and(eq(tasks.organizationId, organizationId), eq(tasks.id, taskId)));
+    const [row] = await select(organizationId, eq(tasks.id, taskId));
     return row ?? null;
   },
 

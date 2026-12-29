@@ -2,12 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import { useLoad } from "@/app/_lib/use-load";
+import { usePolling } from "@/app/_lib/use-polling";
 import { GRID_LIMITS } from "@/contexts/grid/application/limits";
 import { effectiveColumnType } from "@/contexts/grid/domain/column-types";
 import type { TableView } from "@/contexts/grid/domain/view-query";
+import { orderedSaves } from "@/app/_lib/ordered-saves";
 import { gridRequest, gridUrl, type GridResponse } from "./client";
-import { RESOLVE_CONFLICT_FIRST, type CellRequest } from "./cell-request";
+import type { CellRequest } from "./cell-request";
 import { createGridStore, type ConflictState, type DeleteRowsOutcome } from "./grid-store";
+import { createGridSync } from "./grid-sync";
 import { mergeRows, overlayPending } from "../edit/optimistic";
 import { mergeLoaded } from "../edit/merge-loaded";
 import type { CellEditInput, ChangesPage, GridColumn, GridRow, GridTable, JobCounts, TablePage } from "./types";
@@ -16,8 +20,8 @@ import type { BlockPasteRequest } from "../edit/paste";
 import { keepsTableOrder } from "../view/view";
 
 const PAGE = 200;
-/** The answer of a request the hook did not send because the conflict dialog is open. */
-const refusedForConflict = <T>(): GridResponse<T> => ({ ok: false, status: 409, data: null, error: RESOLVE_CONFLICT_FIRST, failure: null });
+/** The answer of a request the hook did not send because queued edits have not landed. */
+const notSent = <T>(reason: string): GridResponse<T> => ({ ok: false, status: 409, data: null, error: reason, failure: null });
 /** The most rows one table request returns. */
 const KEEP_CAP = GRID_LIMITS.pageSize;
 const POLL_IDLE_MS = 5_000;
@@ -65,6 +69,8 @@ export interface GridTableState {
   search: string;
   stale: boolean;
   saving: boolean;
+  /** Edits wait for a retry because the last save failed. */
+  unsaved: boolean;
   conflict: ConflictState | null;
   setSearch: (value: string) => void;
   reload: () => Promise<void>;
@@ -95,8 +101,8 @@ export interface GridTableState {
    * (`useCellRequest`); `src/architecture/grid-cell-requests.test.ts` holds them to it.
    */
   cellRequest: CellRequest;
-  /** Lets queued edits land. False when the conflict dialog holds some back. */
-  settle: () => Promise<boolean>;
+  /** Lets queued edits land. Null once they have, or the sentence that says why some have not. */
+  settle: () => Promise<string | null>;
   /*
    * Requests that write rows or cells, or read cells the person may be saving. Each lets queued edits reach
    * the server first and reloads the table after.
@@ -123,7 +129,7 @@ export function useGridTable(tableId: string): GridTableState {
   const [columns, setColumns] = useState<GridColumn[]>([]);
   // The workspace is keyed by table id, so one store serves one table for the life of the hook.
   const [store] = useState(() => createGridStore({ tableId, request: gridRequest, toast }));
-  const { rows: serverRows, pending, conflict, saving, canUndo, canRedo } = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const { rows: serverRows, pending, conflict, saving, unsaved, canUndo, canRedo } = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const [total, setTotal] = useState(0);
   const [unfilteredTotal, setUnfilteredTotal] = useState(0);
   const [activeJobs, setActiveJobs] = useState(0);
@@ -133,17 +139,16 @@ export function useGridTable(tableId: string): GridTableState {
   const [canEditDefault, setCanEditDefault] = useState(false);
   const [coverage, setCoverage] = useState<Record<string, number>>({});
   const [search, setSearchState] = useState("");
+  const [searched, setSearched] = useState(false);
   const [stale, setStale] = useState(false);
 
-  const cursorRef = useRef("0");
-  const totalsRef = useRef({ total: 0, unfiltered: 0 });
+  const [sync] = useState(createGridSync);
   const viewRef = useRef<TableView>({});
+  /** The view the server holds, to go back to when a save fails. */
+  const savedView = useRef<TableView>({});
+  const [viewSaves] = useState(orderedSaves);
   const searchRef = useRef("");
-  const loadToken = useRef(0);
-  /** The `loadToken` of the last load that finished, put its rows on screen or failed. A lower `loadToken` means a load is in flight. */
-  const settledToken = useRef(0);
   const loadingMore = useRef(false);
-  const activeRef = useRef(0);
   const columnsRef = useRef<GridColumn[]>([]);
 
   /**
@@ -151,7 +156,8 @@ export function useGridTable(tableId: string): GridTableState {
    * rows through `mergeLoaded`, so a page that read a row before an edit response came back cannot lower its version.
    */
   const load = useCallback(async (options: { coverage: boolean; keep?: number }) => {
-    const token = ++loadToken.current;
+    const call = sync.beginLoad();
+    const viewIsCurrent = viewSaves.readMark();
     // `keep` asks for at least that many rows (one request, at most the server's page cap), so a reload does not
     // shorten the grid under a person who scrolled down: the browser would clamp the scroll position to the new end.
     // It defaults to the rows loaded now. A search replaces the result set, so its load asks for the first page.
@@ -160,8 +166,7 @@ export function useGridTable(tableId: string): GridTableState {
     if (!options.coverage) params.set("coverage", "0");
     if (searchRef.current.trim()) params.set("search", searchRef.current.trim());
     const res = await gridRequest<TablePage>(`${gridUrl.table(tableId)}?${params}`, "GET");
-    if (token !== loadToken.current) return;
-    settledToken.current = token;
+    if (!call.finish()) return;
     if (!res.ok || !res.data) {
       setError(res.error);
       setStatus((s) => (s === "ready" ? s : "error"));
@@ -174,150 +179,97 @@ export function useGridTable(tableId: string): GridTableState {
     if (columnsInvalidate(columnsRef.current, page.columns)) store.resetHistory();
     columnsRef.current = page.columns;
     setColumns(page.columns);
+    store.putColumns(page.columns);
     setTableState(page.table);
     setTotal(page.total);
     setUnfilteredTotal(page.unfilteredTotal);
-    totalsRef.current = { total: page.total, unfiltered: page.unfilteredTotal };
-    cursorRef.current = page.cursor;
+    sync.loaded(page);
     setActiveJobs(page.activeJobs);
-    activeRef.current = page.activeJobs;
-    setView(page.view ?? {});
-    viewRef.current = page.view ?? {};
+    // A page read while a view was saved can hold the view before it. The save loads the table again.
+    if (viewIsCurrent()) {
+      savedView.current = viewRef.current = page.view ?? {};
+      setView(viewRef.current);
+    }
     setPersonalView(page.personalView === true);
     setCanEditDefault(page.canEditDefault === true);
     if (options.coverage) setCoverage(page.coverage ?? {});
     setStale(false);
     setError(null);
     setStatus("ready");
-  }, [tableId, store]);
+  }, [tableId, store, sync, viewSaves]);
 
   const reload = useCallback(() => load({ coverage: true }), [load]);
 
-  useEffect(() => {
-    loadToken.current += 1;
-    // The workspace is keyed by table id, so state starts empty here. The load runs from a timer so the
-    // effect body itself sets no state.
-    const handle = setTimeout(() => void reload(), 0);
-    return () => {
-      clearTimeout(handle);
-      loadToken.current += 1;
-    };
-  }, [tableId, reload]);
+  // The workspace is keyed by table id, so state starts empty here.
+  // `sync` tells the newest load apart: a paste or an edit loads the table too.
+  useLoad(useCallback(async () => (await reload(), null), [reload]));
+  useEffect(() => () => sync.cancelLoads(), [sync]);
 
   const setSearch = useCallback(
     (value: string) => {
       setSearchState(value);
+      setSearched(true);
       searchRef.current = value;
     },
     [],
   );
 
   // Search runs after a pause in typing.
-  const firstSearch = useRef(true);
-  useEffect(() => {
-    if (firstSearch.current) {
-      firstSearch.current = false;
-      return;
-    }
-    const handle = setTimeout(() => void load({ coverage: false, keep: PAGE }), 350);
-    return () => clearTimeout(handle);
-  }, [search, load]);
+  const loadSearch = useCallback(async () => (await load({ coverage: false, keep: PAGE }), null), [load]);
+  useLoad(loadSearch, { active: searched, again: search, delayMs: 350 });
 
   const loadMore = useCallback(async () => {
-    // While a load is on its way, the loaded rows are not the ones its offset and search would count from.
-    if (loadingMore.current || loadToken.current !== settledToken.current) return;
+    // The offset and the search count from the loaded rows, so this waits for a load on its way and gives up when one starts.
+    const read = loadingMore.current ? null : sync.beginRead();
     const have = store.rows().length;
-    if (have >= totalsRef.current.total) return;
+    if (!read || have >= sync.totals().total) return;
     loadingMore.current = true;
-    // A load that starts meanwhile replaces the rows this offset counted, so its answer would not line up.
-    const token = loadToken.current;
     try {
       const params = new URLSearchParams({ limit: String(PAGE), offset: String(have) });
       if (searchRef.current.trim()) params.set("search", searchRef.current.trim());
       const res = await gridRequest<TablePage>(`${gridUrl.table(tableId)}?${params}`, "GET");
-      if (token !== loadToken.current || !res.ok || !res.data) return;
+      if (!read.isCurrent() || !res.ok || !res.data) return;
       const known = new Set(store.rows().map((r) => r.id));
       const fresh = res.data.rows.filter((r) => !known.has(r.id));
       if (fresh.length > 0) store.putRows([...store.rows(), ...fresh]);
     } finally {
       loadingMore.current = false;
     }
-  }, [tableId, store]);
+  }, [tableId, store, sync]);
 
   // Polling: the changes feed brings in enrichment results and other people's edits.
-  useEffect(() => {
-    if (status !== "ready") return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      if (stopped) return;
-      if (document.visibilityState === "visible") {
-        // A busy table can have more changes than one page. Follow hasMore, with a cap so one poll cannot run away.
-        for (let page = 0; page < MAX_CHANGE_PAGES; page += 1) {
-          const res = await gridRequest<ChangesPage>(`${gridUrl.sub(tableId, "changes")}?cursor=${encodeURIComponent(cursorRef.current)}`, "GET");
-          if (stopped) return;
-          if (!(res.ok && res.data)) break;
-          const data = res.data;
-          cursorRef.current = data.cursor;
-          setActiveJobs(data.activeJobs);
-          activeRef.current = data.activeJobs;
-          if (data.total < totalsRef.current.unfiltered) {
-            await reload();
-            break;
-          }
-          const complete = store.rows().length >= totalsRef.current.total;
-          const canAppend = complete && keepsTableOrder(viewRef.current, searchRef.current, typesOf(columnsRef.current));
-          const merged = mergeRows(store.rows(), data.rows, { canAppend });
-          if (merged.changed) store.putRows(merged.rows);
-          if (merged.unplaced > 0 && data.total > totalsRef.current.unfiltered) setStale(true);
-          if (data.total !== totalsRef.current.unfiltered) {
-            const added = data.total - totalsRef.current.unfiltered;
-            totalsRef.current = { total: canAppend ? totalsRef.current.total + added : totalsRef.current.total, unfiltered: data.total };
-            setUnfilteredTotal(data.total);
-            setTotal(totalsRef.current.total);
-          }
-          if (!data.hasMore) break;
-        }
+  usePolling(
+    async (live) => {
+      await store.retry();
+      // A busy table can have more changes than one page. Follow hasMore, with a cap so one poll cannot run away.
+      for (let page = 0; page < MAX_CHANGE_PAGES; page += 1) {
+        const read = sync.beginRead();
+        if (!read) return;
+        const res = await gridRequest<ChangesPage>(`${gridUrl.sub(tableId, "changes")}?cursor=${encodeURIComponent(sync.cursor())}`, "GET");
+        if (!live() || !read.isCurrent() || !res.ok || !res.data) return;
+        const outcome = sync.changes(store.rows(), res.data, keepsTableOrder(viewRef.current, searchRef.current, typesOf(columnsRef.current)));
+        setActiveJobs(res.data.activeJobs);
+        if (outcome.kind === "reload") return reload();
+        if (outcome.rows) store.putRows(outcome.rows);
+        if (outcome.stale) setStale(true);
+        setTotal(outcome.totals.total);
+        setUnfilteredTotal(outcome.totals.unfiltered);
+        if (!outcome.hasMore) break;
       }
-      timer = setTimeout(tick, activeRef.current > 0 ? POLL_BUSY_MS : POLL_IDLE_MS);
-    };
-    timer = setTimeout(tick, POLL_BUSY_MS);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [status, tableId, reload, store]);
+      // A run that ended filled cells, so its column would read 0% until the fill rates are counted again.
+      if (sync.takeCoverageDue()) await reload();
+    },
+    { active: status === "ready", firstMs: POLL_BUSY_MS, everyMs: activeJobs > 0 ? POLL_BUSY_MS : POLL_IDLE_MS },
+  );
 
-  const refreshJobs = useCallback(async () => {
+  const readJobs = useCallback(async () => {
     const res = await gridRequest<JobCounts>(gridUrl.sub(tableId, "run"), "GET");
-    if (res.ok && res.data) setJobs(res.data);
+    return res.ok ? () => setJobs(res.data) : null;
   }, [tableId]);
 
-  // Job counts for the progress bar, only while something is running.
-  useEffect(() => {
-    if (status !== "ready") return;
-    const first = setTimeout(() => void refreshJobs(), 0);
-    // A hidden tab skips the changes poll, so the count that keeps this running would not drop until the tab shows again.
-    const handle = activeJobs > 0 ? setInterval(() => void (document.visibilityState === "visible" && refreshJobs()), 2_000) : undefined;
-    return () => {
-      clearTimeout(first);
-      if (handle) clearInterval(handle);
-    };
-  }, [status, activeJobs, refreshJobs]);
-
-  // The header's fill rates are counted at load. When a run ends, count them again, so a column it just filled does
-  // not read 0%.
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    if (activeJobs > 0) {
-      wasRunning.current = true;
-      return;
-    }
-    if (!wasRunning.current) return;
-    wasRunning.current = false;
-    const handle = setTimeout(() => void reload(), 0);
-    return () => clearTimeout(handle);
-  }, [activeJobs, reload]);
+  // Job counts for the progress bar: when the number of active jobs changes, and every 2 s while something is running.
+  const refreshJobs = useLoad(readJobs, { active: status === "ready", again: activeJobs });
+  usePolling(refreshJobs, { active: status === "ready" && activeJobs > 0, everyMs: 2_000 });
 
   const pasteBlock = useCallback(
     (request: BlockPasteRequest): Promise<PasteOutcome | null> => store.whenSettled(async () => {
@@ -336,16 +288,16 @@ export function useGridTable(tableId: string): GridTableState {
         // to the new end (near row 186 after 200 rows) and move the paste out of view.
         const want = store.rows().length + data.addedRows;
         await load({ coverage: true, keep: want });
-        for (let i = 0; i < 25 && store.rows().length < Math.min(want, totalsRef.current.total); i += 1) await loadMore();
+        for (let i = 0; i < 25 && store.rows().length < Math.min(want, sync.totals().total); i += 1) await loadMore();
       }
       else store.putRows(mergeRows(store.rows(), data.rows, { canAppend: false }).rows);
       return { cells: data.applied.length, addedRows: data.addedRows, addedColumns: data.createdColumns.length, skippedRunner: data.skippedRunner, invalidCount: data.invalidCount };
-    }, () => (store.refusedGesture(), null)),
-    [store, tableId, reload, load, loadMore],
+    }, (reason) => (store.refusedGesture(reason), null)),
+    [store, sync, tableId, reload, load, loadMore],
   );
 
   const cellRequest = useCallback<CellRequest>(
-    <T,>(url: string, method: Parameters<typeof gridRequest>[1], body?: unknown) => store.whenSettled(() => gridRequest<T>(url, method, body), refusedForConflict<T>),
+    <T,>(url: string, method: Parameters<typeof gridRequest>[1], body?: unknown) => store.whenSettled(() => gridRequest<T>(url, method, body), notSent<T>),
     [store],
   );
 
@@ -356,7 +308,7 @@ export function useGridTable(tableId: string): GridTableState {
         const res = await gridRequest<T>(url, method, body);
         await reload();
         return res;
-      }, refusedForConflict<T>),
+      }, notSent<T>),
     [store, reload],
   );
 
@@ -391,26 +343,28 @@ export function useGridTable(tableId: string): GridTableState {
         }
         await reload();
         return res;
-      }, refusedForConflict<{ deleted: number; rowIds: string[]; truncated: boolean }>),
+      }, notSent<{ deleted: number; rowIds: string[]; truncated: boolean }>),
     [store, tableId, reload],
   );
 
   const saveView = useCallback(
     async (nextView: TableView) => {
-      const previous = viewRef.current;
       viewRef.current = nextView;
       setView(nextView);
-      const res = await gridRequest(gridUrl.view(tableId), "PUT", { view: nextView });
-      if (!res.ok) {
-        viewRef.current = previous;
-        setView(previous);
+      const { answer: res, isNewest } = await viewSaves.save(() => gridRequest(gridUrl.view(tableId), "PUT", { view: nextView }));
+      if (res.ok) savedView.current = nextView;
+      else {
         toast.error(res.error ?? "Could not save the view.");
-        return false;
+        if (isNewest) {
+          viewRef.current = savedView.current;
+          setView(savedView.current);
+        }
       }
-      await reload();
-      return true;
+      // An older save leaves the reload to the newest one.
+      if (isNewest) await reload();
+      return res.ok;
     },
-    [tableId, reload],
+    [tableId, reload, viewSaves],
   );
 
   const resetView = useCallback(async () => {
@@ -458,6 +412,7 @@ export function useGridTable(tableId: string): GridTableState {
     search,
     stale,
     saving,
+    unsaved,
     conflict,
     setSearch,
     reload,

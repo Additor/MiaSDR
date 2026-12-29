@@ -3,7 +3,7 @@
 import { EllipsisIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { ChoiceCard } from "@/components/shell/choice-card";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
@@ -16,6 +16,7 @@ import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { RadioGroup } from "@/components/ui/radio-group";
 import { runApiAction, type ActionOptions } from "@/app/_lib/api-action";
 import { apiMessage, callApi } from "@/app/_lib/api-client";
+import { latestCall } from "@/app/_lib/latest-call";
 import {
   MERGE_TIMEOUT,
   companyChangedText,
@@ -107,6 +108,7 @@ function MergeDialog({ company, open, onOpenChange }: { company: CompanyActionTa
   const [status, setStatus] = useState<string | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
   const firstLine = useRef<HTMLParagraphElement>(null);
+  const [searches] = useState(latestCall);
 
   // Each open starts at step 1 with nothing picked.
   if (open !== wasOpen) {
@@ -131,12 +133,14 @@ function MergeDialog({ company, open, onOpenChange }: { company: CompanyActionTa
   const current: SearchRow = { companyId: company.id, name: company.name, domain: company.domain, contacts: company.contacts, listed: true };
   const pair = picked ? (keepId === company.id ? { kept: current, other: picked } : { kept: picked, other: current }) : null;
 
-  async function search(event: FormEvent) {
+  async function search(event: SubmitEvent) {
     event.preventDefault();
     const q = query.trim();
     if (!q) return;
     setStatus(null);
+    const isLatest = searches.begin();
     const answer = await read<{ companies: SearchRow[] }>(`/api/companies/search?q=${encodeURIComponent(q)}&all=1`);
+    if (!isLatest()) return;
     if (!answer.ok) return setStatus(answer.error ?? "Could not search companies. Try again.");
     const rows = (answer.data?.companies ?? []).filter((row) => row.companyId !== company.id);
     setResults(rows);

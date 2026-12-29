@@ -3,7 +3,7 @@
 
 import { AFTER_REPLY_MODE_LABELS } from "@/contexts/conversations/after-reply/domain/after-reply";
 import { MAX_STEPS, MAX_TAGS } from "@/contexts/conversations/after-reply/domain/follow-ups";
-import { formatCount } from "@/shared/format-number";
+import { countOf } from "@/shared/format-number";
 
 export const MAX_FOLLOW_UP_STEPS = MAX_STEPS;
 const MAX_TAG_LENGTH = 80;
@@ -27,14 +27,6 @@ export function splitDelay(minutes: number): { amount: number; unit: DelayUnit }
 /** Minutes for an amount typed in a unit. Fractions and negative numbers become whole numbers of zero or more. */
 export function delayToMinutes(amount: number, unit: DelayUnit): number {
   return Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) * delayUnitSize(unit) : 0;
-}
-
-/** A stored delay as a person reads it: "3 days", "1 hour", "90 minutes". */
-export function delayText(minutes: number): string {
-  if (minutes === 0) return "No wait";
-  const { amount, unit } = splitDelay(minutes);
-  const singular = unit.slice(0, -1);
-  return `${amount} ${amount === 1 ? singular : unit}`;
 }
 
 export interface EditorStep {
@@ -105,6 +97,8 @@ export function stepsPayload(steps: EditorStep[]) {
 export interface StepIssue {
   /** 1-based, or null for a problem with the whole list. */
   step: number | null;
+  /** The input to mark, when one input holds the problem. */
+  field?: "goal" | "delay";
   message: string;
 }
 
@@ -115,8 +109,8 @@ export function validateSteps(steps: EditorStep[]): StepIssue[] {
   if (steps.length > MAX_FOLLOW_UP_STEPS) issues.push({ step: null, message: `Use at most ${MAX_FOLLOW_UP_STEPS} steps.` });
   steps.forEach((s, index) => {
     const step = index + 1;
-    if (s.aiInstructions.trim() === "") issues.push({ step, message: `Step ${step} needs a goal.` });
-    if (index > 0 && s.delayMinutes < 1) issues.push({ step, message: `Step ${step} must wait at least one minute.` });
+    if (s.aiInstructions.trim() === "") issues.push({ step, field: "goal", message: `Step ${step} needs a goal.` });
+    if (index > 0 && s.delayMinutes < 1) issues.push({ step, field: "delay", message: `Step ${step} must wait at least one minute.` });
     if (s.knowledgeTags.length > MAX_TAGS) issues.push({ step, message: `Step ${step}: use at most ${MAX_TAGS} knowledge tags.` });
     if (s.knowledgeTags.some((t) => t.length > MAX_TAG_LENGTH)) issues.push({ step, message: `Step ${step}: a knowledge tag can have at most ${MAX_TAG_LENGTH} characters.` });
   });
@@ -133,7 +127,7 @@ export function formChanged(input: { mode: string; steps: EditorStep[]; saved: {
 /** "3 follow-ups use an earlier version", or null when every run uses the newest. */
 export function earlierVersionNote(count: number): string | null {
   if (count <= 0) return null;
-  return count === 1 ? "1 follow-up uses an earlier version" : `${formatCount(count)} follow-ups use an earlier version`;
+  return `${countOf(count, "follow-up uses", "follow-ups use")} an earlier version`;
 }
 
 /** The ids of `FIXED_STOP_RULES` that `FIXED_STOPS_LINE` names. A test fails when the rules change and the line does not. */

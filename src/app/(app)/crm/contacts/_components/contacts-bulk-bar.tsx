@@ -11,14 +11,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { callApi } from "@/app/_lib/api-client";
 import { BulkDncDialog } from "./bulk-dnc-dialog";
 import { contactsBarModel, selectedText } from "./contacts-bulk";
+import { downloadFile } from "@/app/_lib/download-file";
 
 const NO_IDS: string[] = [];
-
-/** The file name the export route names in its `content-disposition`, else the route's own pattern. */
-function fileNameOf(response: Response): string {
-  const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
-  return named?.[1] ?? `contacts-${new Date().toISOString().slice(0, 10)}.csv`;
-}
 
 /**
  * The Contacts selection bar on the shell's `BulkBar`, the Leads bar's model: Export selected and Mark do not contact,
@@ -59,23 +54,9 @@ export function ContactsBulkBar({ total, pageIds, query }: { total: number; page
     };
     setBusy("exporting");
     setError(null);
-    try {
-      const response = await fetch("/api/contacts/export", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }) });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        return fail(body?.error ?? "The export did not finish. Try again.");
-      }
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileNameOf(response);
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      fail("The export did not finish. Check your connection and try again.");
-    } finally {
-      setBusy(null);
-    }
+    const problem = await downloadFile("/api/contacts/export", { ids }, `contacts-${new Date().toISOString().slice(0, 10)}.csv`);
+    setBusy(null);
+    if (problem) fail(problem);
   }
 
   return (

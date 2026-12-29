@@ -4,6 +4,7 @@ import { adminRefusal, gatewayErrorFrom, workflowFailure } from "./linkedapi-err
 import { LinkedApiClient, LinkedApiRequestError, type LinkedApiAccountRow, type LinkedApiClientOptions } from "./linkedapi-http";
 import { threadDelivery } from "./linkedapi-inbound";
 import { lookupUrlOf, memberOf, minuteOf, obj, personUrlOf, slugOf, splitName, str, threadOf, type Row } from "./linkedapi-rows";
+import { oneLine } from "@/shared/text";
 
 const MAX_NOTE = 300;
 const MAX_MESSAGE = 1900;
@@ -174,7 +175,7 @@ export class LinkedApiGateway implements LinkedInGateway {
     const personUrl = personUrlOf(input.to);
     const thread = threadOf(input.to);
     if (!personUrl && !thread) return "ask_a_person";
-    const norm = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+    const norm = (value: unknown) => oneLine(String(value ?? ""));
     try {
       const polled = await this.client.account(input.account, "POST", "/inbox/poll", { ...(personUrl ? { personUrl } : { threadId: thread }), type: "st", since: minuteOf(input.since).toISOString() });
       const rows = (Array.isArray(polled.messages) ? polled.messages : []).map(obj);

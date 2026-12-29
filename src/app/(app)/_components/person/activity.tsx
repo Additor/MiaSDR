@@ -10,7 +10,7 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import type { Actor } from "@/shared/errors";
 import { eventLabel } from "../event-labels";
 import { RecordSection } from "../record/record-header";
-import { toJson } from "../serialize";
+import { toJson } from "@/shared/json";
 import { NotesPanel } from "./notes-panel";
 import { TasksPanel } from "./tasks-panel";
 import { listMemberChoices } from "@/contexts/tenancy/application/member-directory";

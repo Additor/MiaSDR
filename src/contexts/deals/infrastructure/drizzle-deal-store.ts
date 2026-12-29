@@ -1,17 +1,18 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbHandle, type DbTx } from "@/platform/db/client";
 import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
 import { dealStages, deals } from "@/platform/db/schema";
 import { DEFAULT_DEAL_STAGES, type DealStageKind } from "../domain/stages";
 import type { DealRow, DealStage, DealStore, NewDeal, StoppedCounts } from "../application/deal-ports";
 import { rowsOf } from "@/platform/db/sql-values";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 /*
  * `deals` and `deal_stages` writes. Every statement filters by organization. Structure changes of the stage list take the
  * organization's pipeline lock (`pipelineLock`); a deal write locks only its own row.
  */
 
-const pipelineLock = (tx: DbHandle, organizationId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`deal-stages:${organizationId}`}, 0))`);
+const pipelineLock = (tx: DbTx, organizationId: string) => advisoryLockTx(tx, lockKeys.dealStages(organizationId));
 
 const stageColumns = { id: dealStages.id, name: dealStages.name, kind: dealStages.kind, position: dealStages.position };
 const asStage = (row: { id: string; name: string; kind: string; position: number }): DealStage => ({ ...row, kind: row.kind as DealStageKind });
@@ -35,8 +36,8 @@ const dealColumns = {
   createdAt: deals.createdAt,
   updatedAt: deals.updatedAt,
 };
-type DealSelect = { [K in keyof typeof dealColumns]: unknown };
-const asDeal = (row: DealSelect): DealRow => ({ ...(row as unknown as DealRow), stageKind: row.stageKind as DealStageKind });
+type DealSelect = Omit<DealRow, "stageKind"> & { stageKind: string };
+const asDeal = (row: DealSelect): DealRow => ({ ...row, stageKind: row.stageKind as DealStageKind });
 
 async function listStages(organizationId: string, handle: DbHandle = db): Promise<DealStage[]> {
   const rows = await handle.select(stageColumns).from(dealStages).where(eq(dealStages.organizationId, organizationId)).orderBy(asc(dealStages.position), asc(dealStages.id));

@@ -5,6 +5,7 @@ import { usageRecord } from "@/contexts/ai/domain/generation";
 import { aiFakeMode, languageModels } from "@/contexts/ai/infrastructure/composition";
 import { answerJsonSchema, answerSchema, buildAnswerPrompt, type AnswerInput, type AnswerOutput } from "../domain/ai-answer";
 import { FakeGridAi } from "./fake-grid-ai";
+import { processGlobal } from "@/shared/process-global";
 
 /** The grid's AI question on one model. AI columns ask it. */
 export interface GridAnswerer {
@@ -31,7 +32,7 @@ export function createGridAnswerer(model: LanguageModel): GridAnswerer {
   };
 }
 
-const globalForGridAi = globalThis as unknown as { __miasdrFakeGridAi?: FakeGridAi };
+const globalForGridAi = processGlobal<{ __miasdrFakeGridAi?: FakeGridAi }>();
 
 /** AI_PROVIDER=fake answers with fixed samples; otherwise the organization's configured language model. */
 export function createGridAnswererResolver(models: LanguageModelResolver = languageModels) {

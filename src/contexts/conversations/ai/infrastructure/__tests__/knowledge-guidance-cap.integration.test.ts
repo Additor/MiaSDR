@@ -3,7 +3,7 @@ import type { InboundEmailInput } from "../../../application/ports";
 import { DEFAULT_REPLY_TYPES } from "../../../domain/default-reply-types";
 import type { Job } from "@/platform/jobs/types";
 import { createTestOrg, describeDb, dropOrgs, testSql, uniqueKey, useTestEnv, type TestOrg } from "@/test-support/db";
-import { replyAiResolverOf } from "@/contexts/conversations/ai/application/ai-ports";
+import { replyAiResolverOf } from "@/test-support/reply-ai";
 import { knowledgeFor } from "../../../infrastructure/thread-context";
 
 describeDb("knowledge tags, default reply type guidance and the unknown-sender AI cap", () => {

@@ -15,6 +15,7 @@ import { AiJobsPanel } from "./ai-jobs-panel";
 import { Tabs } from "@/components/shell/tabs";
 import { JobsHistory } from "./jobs-panel";
 import { AdminNotice } from "../admin-notice";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Jobs" };
 
@@ -40,7 +41,7 @@ async function Jobs() {
     (await isInstanceOperator(ctx.user.id)) ? loadInstallProblems() : { failures: [], problems: [] },
   ]);
   const { failures: tickFailures, problems } = install;
-  const linkedin = JSON.parse(JSON.stringify(overview));
+  const linkedin = toJson(overview);
   return (
     <div className="stack-section max-w-5xl">
       {problems.map((problem) => (
@@ -56,7 +57,7 @@ async function Jobs() {
             label: "Needs attention",
             count: failedAi.total + tickFailures.length + problems.length,
             content: (
-              <AiJobsPanel failed={JSON.parse(JSON.stringify(failedAi))} skipped={JSON.parse(JSON.stringify(skippedAi))} tickFailures={JSON.parse(JSON.stringify(tickFailures))} />
+              <AiJobsPanel failed={toJson(failedAi)} skipped={toJson(skippedAi)} tickFailures={toJson(tickFailures)} />
             ),
           },
           { id: "history", label: "History", content: <JobsHistory overview={linkedin} /> },

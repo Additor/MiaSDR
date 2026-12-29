@@ -72,14 +72,16 @@ describeDb("organization default phone country", () => {
 
   it("falls back to DEFAULT_PHONE_COUNTRY while the setting is empty", async () => {
     const o = await org();
-    process.env.DEFAULT_PHONE_COUNTRY = "kr";
+    // `env()` parses the environment once per process, so the test changes what it answers.
+    const environment = await import("@/shared/env");
+    const spy = vi.spyOn(environment, "env").mockReturnValue({ ...environment.env(), DEFAULT_PHONE_COUNTRY: "KR" });
     try {
       await run(o.id, o.actor("owner").userId, true);
       expect(await phoneOf(o.id)).toBe("+821012345678");
       await settings.updateOrganization(orgDeps, o.actor("owner"), { defaultPhoneCountry: "US" });
       expect(await defaultPhoneCountry(o.id)).toBe("US");
     } finally {
-      delete process.env.DEFAULT_PHONE_COUNTRY;
+      spy.mockRestore();
     }
   });
 

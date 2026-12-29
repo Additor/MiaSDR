@@ -1,5 +1,6 @@
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import { csvLine, UTF8_BOM } from "@/shared/csv";
+import { formatCount } from "@/shared/format-number";
 import { buildImportRecords, isInitialSeedColumn, normalizeMapping, planImportColumns, suggestMapping } from "../domain/import-plan";
 import type { GridQuery } from "../domain/view-query";
 import { GRID_LIMITS } from "./limits";
@@ -29,7 +30,7 @@ function checkSheet(sheet: ParsedSheet): void {
   if (sheet.headers.length > GRID_LIMITS.importColumns) throw new ValidationError(`The file has ${sheet.headers.length} columns. The limit is ${GRID_LIMITS.importColumns}.`);
   if (sheet.rows.length === 0) throw new ValidationError("The file has no data rows.");
   if (sheet.rows.length > GRID_LIMITS.importRows) {
-    throw new ValidationError(`The file has ${sheet.rows.length.toLocaleString("en-US")} rows. The limit is ${GRID_LIMITS.importRows.toLocaleString("en-US")}; split it and import in parts.`);
+    throw new ValidationError(`The file has ${formatCount(sheet.rows.length)} rows. The limit is ${formatCount(GRID_LIMITS.importRows)}; split it and import in parts.`);
   }
 }
 
@@ -136,7 +137,7 @@ export async function exportTableCsv(deps: Deps, actor: Actor, tableId: string, 
   if (input.rowIds !== undefined) {
     const ids = input.rowIds;
     if (ids.length === 0) throw new ValidationError("rowIds must be a non-empty array");
-    if (ids.length > GRID_LIMITS.exportRows) throw new ValidationError(`rowIds cannot contain more than ${GRID_LIMITS.exportRows.toLocaleString("en-US")} values`);
+    if (ids.length > GRID_LIMITS.exportRows) throw new ValidationError(`rowIds cannot contain more than ${formatCount(GRID_LIMITS.exportRows)} values`);
     if (new Set(ids).size !== ids.length) throw new ValidationError("rowIds must contain unique values");
     if ((await deps.rows.countByIds(org, tableId, ids)) !== ids.length) throw new ValidationError("One or more rows do not belong to this table");
     rowCount = ids.length;
@@ -148,7 +149,7 @@ export async function exportTableCsv(deps: Deps, actor: Actor, tableId: string, 
     }
     rowCount = await deps.rows.count(org, tableId, query ? { query, columns: refs } : undefined);
     if (rowCount > GRID_LIMITS.exportRows) {
-      throw new ValidationError(`${query ? "The view matches" : "The table has"} more than ${GRID_LIMITS.exportRows.toLocaleString("en-US")} rows. Export a selection instead.`);
+      throw new ValidationError(`${query ? "The view matches" : "The table has"} more than ${formatCount(GRID_LIMITS.exportRows)} rows. Export a selection instead.`);
     }
   }
 
@@ -161,7 +162,10 @@ export async function exportTableCsv(deps: Deps, actor: Actor, tableId: string, 
       for (let i = 0; i < ids.length; i += 1000) {
         const slice = ids.slice(i, i + 1000);
         const byId = new Map((await deps.rows.listByIds(org, tableId, slice)).map((r) => [r.id, r]));
-        yield slice.map((id) => (byId.has(id) ? cellsOf(byId.get(id)!) : "")).join("");
+        yield slice
+          .flatMap((id) => byId.get(id) ?? [])
+          .map(cellsOf)
+          .join("");
       }
       return;
     }

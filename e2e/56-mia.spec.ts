@@ -112,8 +112,8 @@ test.describe("Mia", () => {
     await expect(page.getByText("Mia settings saved.")).toBeVisible();
     await page.goto("/brain");
     const fill = page.getByRole("button", { name: "Fill with Mia" }).first();
-    await expect(fill).toBeDisabled();
-    await expect(fill).toHaveAttribute("title", /Mia is off/);
+    await expect(fill).toHaveAttribute("aria-disabled", "true");
+    await expect(fill).toHaveAccessibleName(/^Fill with Mia ?, Mia is off/);
     await page.goto("/settings/organization");
     await page.getByRole("checkbox", { name: "Mia is on" }).check();
     await page.locator("form", { has: page.getByRole("checkbox", { name: "Mia is on" }) }).getByRole("button", { name: "Save" }).click();

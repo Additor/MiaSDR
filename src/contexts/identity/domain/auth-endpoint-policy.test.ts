@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedAuthMutations, authEndpointPath, checkAuthEndpoint } from "./auth-endpoint-policy";
+import { ALLOWED_MUTATIONS, authEndpointPath, checkAuthEndpoint } from "./auth-endpoint-policy";
 
 describe("auth endpoint policy", () => {
   it("lets the flows the app uses through", () => {
@@ -52,7 +52,7 @@ describe("auth endpoint policy", () => {
   });
 
   it("keeps the allow-list short", () => {
-    expect(allowedAuthMutations()).toHaveLength(12);
+    expect([...ALLOWED_MUTATIONS]).toHaveLength(12);
   });
 
   it("keeps Better Auth's consent endpoint closed, so an agreement always comes with its grant row", () => {

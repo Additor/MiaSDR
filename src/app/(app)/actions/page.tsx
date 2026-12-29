@@ -44,6 +44,8 @@ import { hasAnyFilter } from "./more-filters";
 import { queueFilterChips, QueueFilters } from "./queue-filters";
 import { QueueGroup, QueueNotice, type QueueItemView } from "./queue-group";
 import { ambiguousTypeNames } from "./type-label";
+import { firstParam } from "@/shared/page-param";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Actions" };
 
@@ -114,18 +116,16 @@ function taskTarget(t: TaskRow): { href: string; action: string } {
 
 const TASK_SECTIONS: Record<QueueScope, string> = { mine: "Your tasks", unassigned: "Unassigned tasks", others: "Tasks held by teammates" };
 
-const toView = (item: QueueItem): QueueItemView => JSON.parse(JSON.stringify(item));
-
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
+const toView = (item: QueueItem): QueueItemView => toJson(item);
 
 async function Queue({ searchParams }: { searchParams: PageProps<"/actions">["searchParams"] }) {
   await connection();
   const actor = toActor(await requireOrgContext());
   const params = await searchParams;
   // The page opens on the viewer's own work. An unknown scope in the URL reads the same way.
-  const scopeParam = first(params.scope);
+  const scopeParam = firstParam(params.scope) ?? "";
   const scope: QueueScope = isQueueScope(scopeParam) ? scopeParam : "mine";
-  const raw: Record<string, string> = { ...Object.fromEntries(ACTIONS_FILTER_KEYS.map((k) => [k, first(params[k])])), scope };
+  const raw: Record<string, string> = { ...Object.fromEntries(ACTIONS_FILTER_KEYS.map((k) => [k, firstParam(params[k]) ?? ""])), scope };
   const query = new URLSearchParams(Object.entries(raw).filter(([, v]) => v !== "")).toString();
   const result = await getWorkQueue(workQueueDeps(), actor, { filter: raw }).then(
     (queue) => ({ queue, filterError: null as string | null }),
@@ -302,7 +302,7 @@ async function Queue({ searchParams }: { searchParams: PageProps<"/actions">["se
             hasAnyFilter(filterValues)
               ? "Clear a filter to see the whole queue."
               : scope === "mine" && unassignedCount > 0
-                ? `${formatCount(unassignedCount)} ${unassignedCount === 1 ? "item has" : "items have"} no one assigned yet.`
+                ? `${countOf(unassignedCount, "item has", "items have")} no one assigned yet.`
                 : scope !== "mine"
                   ? "Work that someone handles shows here. Yours is under Mine."
                   : "A conversation lands here when a reply needs approval, an AI pick waits for you or a follow-up comes due."

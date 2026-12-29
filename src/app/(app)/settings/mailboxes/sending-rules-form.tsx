@@ -2,7 +2,7 @@
 
 import { useServerDraft } from "@/app/_lib/use-server-draft";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { toast } from "sonner";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,7 @@ export function SendingRulesForm({ rules, canEdit }: { rules: Rules; canEdit: bo
   const dirty = !settling && (Number(values.min) !== rules.sendGapMinutes[0] || Number(values.max) !== rules.sendGapMinutes[1] || Number(values.takeover) !== rules.takeoverAfterHours || values.address.trim() !== (rules.senderPostalAddress ?? ""));
   useLeaveGuard(dirty);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = await run("save", async () => {
       setError(null);

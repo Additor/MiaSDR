@@ -12,7 +12,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { contactDeleteDeps } from "@/composition/person-lifecycle";
 import { personReplyHandling } from "@/contexts/conversations/infrastructure/composition";
-import { dealSummaryForPeople, getDeal, isUuid } from "@/contexts/deals/application/deals";
+import { dealSummaryForPeople, getDeal } from "@/contexts/deals/application/deals";
 import { primaryDeal } from "@/contexts/deals/domain/primary-deal";
 import { dealsDeps } from "@/composition/deals";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
@@ -39,8 +39,11 @@ import { personDetailsFields } from "@/app/(app)/_components/person/person-field
 import { ReachLinks } from "@/app/(app)/_components/person/reach-links";
 import { RecordBody, RecordHeader, RecordPage, RecordSection } from "@/app/(app)/_components/record/record-header";
 import { contactReturnPath } from "../../_components/return-path";
-import type { DeletePreview } from "./contact-delete-copy";
 import { ContactMoreMenu } from "./contact-delete";
+import { isUuid } from "@/shared/uuid";
+import { must } from "@/shared/must";
+import { rawEntries } from "@/app/(app)/_components/serialize";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Contact" };
 
@@ -99,7 +102,7 @@ async function Contact({ params, searchParams }: { params: PageProps<"/crm/conta
     }),
   ]);
   // `readLeadActivity` returns an entry for each id it was given; a contact's has no status.
-  const { reach, contact } = activities.get(id)!;
+  const { reach, contact } = must(activities.get(id), "the contact's activity");
   const summary = summaries.get(id) ?? { deals: [], openDeals: 0, latestDealId: null };
   const directory = people.get(id);
   const source = await sourceCampaign(actor, summary.deals);
@@ -108,7 +111,6 @@ async function Contact({ params, searchParams }: { params: PageProps<"/crm/conta
   const name = person.fullName ?? person.email ?? "Contact";
   const doNotContact = policy?.doNotContact ?? false;
   const { values, customFields } = personDetailsFields({ person, customColumns });
-  const toEntries = (raw: Record<string, unknown> | null) => Object.entries(raw ?? {}).map(([key, value]) => ({ key, value: typeof value === "string" ? value : JSON.stringify(value) }));
   const companyLabel = person.companyName ?? person.companyDomain;
   const convertedAt = person.convertedAt;
   const outreachCount = [countOf(enrollments.length, "campaign"), countOf(sends.length, "send")].join(", ");
@@ -117,7 +119,7 @@ async function Contact({ params, searchParams }: { params: PageProps<"/crm/conta
   const companyHref = directory?.companyId ? `/crm/companies/${directory.companyId}` : null;
   const dealPerson = { id, name: person.fullName, email: person.email, companyName: person.companyName, doNotContact, suppressed: Boolean(suppression), openDeals: summary.openDeals };
   // The client row gets the preview as JSON: the blockers' `until` as ISO text.
-  const deletePreview = JSON.parse(JSON.stringify(deletion)) as DeletePreview;
+  const deletePreview = toJson(deletion);
 
   return (
     <>
@@ -198,7 +200,7 @@ async function Contact({ params, searchParams }: { params: PageProps<"/crm/conta
                 </details>
               )}
 
-              <SourceDataCard person={toEntries(person.raw)} company={toEntries(person.companyRaw)} companyName={person.companyName} />
+              <SourceDataCard person={rawEntries(person.raw)} company={rawEntries(person.companyRaw)} companyName={person.companyName} />
             </>
           }
           aside={

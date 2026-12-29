@@ -13,6 +13,7 @@ import { linkedinCampaignDeps, linkedinSearchBatchDeps } from "@/contexts/outrea
 import { toActor } from "@/app/_lib/api";
 import { UploadSheet } from "../upload-sheet";
 import { BatchesPanel } from "./batches-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Search batches" };
 
@@ -55,5 +56,5 @@ async function Batches() {
   const actor = toActor(await requireOrgContext());
   const state = await listLinkedInSearchBatches(linkedinSearchBatchDeps(), actor);
   // Dates cross to the client as ISO strings.
-  return <BatchesPanel state={JSON.parse(JSON.stringify(state))} />;
+  return <BatchesPanel state={toJson(state)} />;
 }

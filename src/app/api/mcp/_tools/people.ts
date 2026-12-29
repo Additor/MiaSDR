@@ -6,7 +6,8 @@ import { LIFECYCLE_FILTERS, parseLeadFilter } from "@/contexts/people/domain/lea
 import { ValidationError } from "@/shared/errors";
 import { isUuid } from "@/shared/uuid";
 import { defineTool, READ_ONLY } from "./define";
-import { appLinks, counted, fencedField, iso } from "./output";
+import { appLinks, fencedField, iso } from "./output";
+import { countOf } from "@/shared/format-number";
 
 /** The page's URL reader drops an id it cannot read, which would answer every lead as if the campaign filter had applied. */
 function refuseUnreadable(what: string, value: string | undefined, words: readonly string[]): void {
@@ -68,7 +69,8 @@ export const searchPeopleTool = defineTool({
     const filter = parseLeadFilter((key) => params[key]);
     const result = await listLeads(actor, { filter, page: input.page });
     // listLeads answers the last page for a page past the end; the agent reads an empty page as the end instead.
-    const pastEnd = input.page !== undefined && input.page > result.pageCount;
+    const page = Math.max(input.page ?? 1, result.page);
+    const pastEnd = page > result.pageCount;
     const links = appLinks(out);
     const people = (pastEnd ? [] : result.rows).map((r) => ({
       personId: r.id,
@@ -80,8 +82,8 @@ export const searchPeopleTool = defineTool({
       doNotContact: r.doNotContact,
       appUrl: links.person(r.id, r.lifecycle),
     }));
-    const summary = `${counted(result.total, "person", "people")} ${result.total === 1 ? "matches" : "match"}. Page ${pastEnd ? input.page : result.page} of ${result.pageCount}: ${people.map((p) => p.name ?? p.email ?? p.personId).join(", ") || "none"}.`;
-    return { summary, structured: { total: result.total, page: pastEnd ? input.page! : result.page, pageCount: result.pageCount, people } };
+    const summary = `${countOf(result.total, "person", "people")} ${result.total === 1 ? "matches" : "match"}. Page ${page} of ${result.pageCount}: ${people.map((p) => p.name ?? p.email ?? p.personId).join(", ") || "none"}.`;
+    return { summary, structured: { total: result.total, page: page, pageCount: result.pageCount, people } };
   },
 });
 
@@ -120,7 +122,7 @@ export const getPersonTool = defineTool({
     const customFields = Object.fromEntries(
       Object.entries(p.custom)
         .filter(([key]) => labels.has(key))
-        .map(([key, value]) => [labels.get(key)!, typeof value === "string" ? fencedField(out, value) : value]),
+        .map(([key, value]) => [labels.get(key) ?? key, typeof value === "string" ? fencedField(out, value) : value]),
     );
     const structured = {
       personId: p.id,
@@ -140,7 +142,7 @@ export const getPersonTool = defineTool({
       sends: lead.sends.map((s) => ({ campaignName: s.campaignName, stepNumber: s.stepNumber, channel: s.channel, status: s.status, subject: fencedField(out, s.subject), sentAt: iso(s.sentAt) })),
       appUrl: appLinks(out).person(p.id, p.lifecycle),
     };
-    const summary = `${p.fullName ?? p.email ?? p.id}, ${p.lifecycle}${structured.status ? `, ${structured.status}` : ""}. ${counted(lead.enrollments.length, "enrollment")}, ${counted(lead.sends.length, "campaign send")}.`;
+    const summary = `${p.fullName ?? p.email ?? p.id}, ${p.lifecycle}${structured.status ? `, ${structured.status}` : ""}. ${countOf(lead.enrollments.length, "enrollment")}, ${countOf(lead.sends.length, "campaign send")}.`;
     return { summary, structured };
   },
 });

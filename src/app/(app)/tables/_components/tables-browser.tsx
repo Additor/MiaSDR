@@ -2,7 +2,7 @@
 
 import { FolderIcon, FolderPlusIcon, MoreHorizontalIcon, PlusIcon, SearchIcon, Table2Icon, UploadIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useLoad } from "@/app/_lib/use-load";
 import { gridRequest, gridUrl } from "../_lib/data/client";
 import type { FolderSummary, WorkbookSummary } from "../_lib/data/types";
 import { TableImportDialog } from "./table-import-dialog";
@@ -49,7 +50,8 @@ export function TablesBrowser() {
   const fromFileInput = useRef<HTMLInputElement>(null);
   const fromFileImported = useRef(false);
 
-  const load = useCallback(async () => {
+  const [levelReads, setLevelReads] = useState(0);
+  const readLevel = useCallback(async () => {
     const [everyFolder, content] = await Promise.all([
       gridRequest<{ folders: FolderNode[] }>(gridUrl.folders, "GET"),
       folderId
@@ -58,36 +60,35 @@ export function TablesBrowser() {
             f.ok && w.ok && f.data && w.data ? { ok: true as const, error: null, data: { folders: f.data.folders, workbooks: w.data.workbooks, path: [] } } : { ok: false as const, error: f.error ?? w.error, data: null },
           ),
     ]);
-    if (everyFolder.ok && everyFolder.data) setAllFolders(everyFolder.data.folders);
-    if (!content.ok || !content.data) {
-      setError(content.error);
-      setStatus("error");
-      return;
-    }
-    setFolders(content.data.folders);
-    setWorkbooks(content.data.workbooks);
-    setPath(content.data.path);
-    setError(null);
-    setStatus("ready");
+    return () => {
+      if (everyFolder.ok && everyFolder.data) setAllFolders(everyFolder.data.folders);
+      if (!content.ok || !content.data) {
+        setError(content.error);
+        setStatus("error");
+        return;
+      }
+      setFolders(content.data.folders);
+      setWorkbooks(content.data.workbooks);
+      setPath(content.data.path);
+      setError(null);
+      setStatus("ready");
+      setLevelReads((n) => n + 1);
+    };
   }, [folderId]);
 
-  useEffect(() => {
-    const handle = setTimeout(() => void load(), 0);
-    return () => clearTimeout(handle);
-  }, [load]);
+  const load = useLoad(readLevel);
 
   // Search covers every folder and workbook, not just this level.
   const [everyWorkbook, setEveryWorkbook] = useState<WorkbookSummary[] | null>(null);
-  useEffect(() => {
-    if (!query.trim()) return;
-    let cancelled = false;
-    void gridRequest<{ workbooks: WorkbookSummary[] }>(gridUrl.workbooks, "GET").then((res) => {
-      if (!cancelled && res.ok && res.data) setEveryWorkbook(res.data.workbooks);
-    });
+  const readEveryWorkbook = useCallback(async () => {
+    const res = await gridRequest<{ workbooks: WorkbookSummary[] }>(gridUrl.workbooks, "GET");
     return () => {
-      cancelled = true;
+      if (res.ok && res.data) setEveryWorkbook(res.data.workbooks);
+      else toast.error(res.error ?? "Could not search every folder. Showing this folder only.", { id: "workbook-search" });
     };
-  }, [query, workbooks]);
+  }, []);
+  // One read when a search starts, and again with each read of this level: a change to a match in another folder reads it too.
+  useLoad(readEveryWorkbook, { active: query.trim() !== "", again: levelReads });
 
   const q = query.trim().toLowerCase();
   const shownFolders = q ? allFolders.filter((f) => f.name.toLowerCase().includes(q)).map((f) => folders.find((x) => x.id === f.id) ?? { ...f, folderCount: 0, workbookCount: 0 }) : folders;

@@ -114,6 +114,12 @@ describeDb("deals context", () => {
       const conflict = (await failure(deals.createDealFromLead(deps(), f.owner, personId))) as ConflictError;
       expect(conflict.details).toEqual({ code: "already_converted", dealId: first.dealId });
       expect(await kit.count("deals", f.org)).toBe(1);
+      // A newer deal that was lost does not hide the open one.
+      const [{ id: lost }] = await kit.sql`
+        insert into deals (organization_id, person_id, stage_id, stage_kind, title, closed_at, lost_reason, created_at)
+        select ${f.org}, ${personId}, id, 'lost', 'Lost since', now(), 'Budget', now() + interval '1 minute' from deal_stages where organization_id = ${f.org} and kind = 'lost' limit 1 returning id`;
+      expect(((await failure(deals.createDealFromLead(deps(), f.owner, personId))) as ConflictError).details).toEqual({ code: "already_converted", dealId: first.dealId });
+      await kit.sql`delete from deals where id = ${lost}`;
       // A contact with no deal (deleted) answers already_converted with null.
       await deals.deleteDeal(deps(), f.owner, first.dealId);
       expect(((await failure(deals.createDealFromLead(deps(), f.owner, personId))) as ConflictError).details).toEqual({ code: "already_converted", dealId: null });

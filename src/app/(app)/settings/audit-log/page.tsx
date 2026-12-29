@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { parsePageParam } from "@/shared/page-param";
+import { parsePageParam, firstParam } from "@/shared/page-param";
 import { Suspense } from "react";
 import { PageSkeleton } from "@/components/shell/page-skeleton";
 import { requireOrgContext } from "@/contexts/identity/infrastructure/session";
@@ -10,11 +10,11 @@ import { isOwnerOrAdmin } from "@/contexts/tenancy/domain/roles";
 import { toActor } from "@/app/_lib/api";
 import { AdminNotice } from "../admin-notice";
 import { AuditLogPanel } from "./audit-log-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "Audit log" };
 
 const PAGE_SIZE = 50;
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
 export default function AuditLogPage({ searchParams }: PageProps<"/settings/audit-log">) {
   return (
@@ -31,8 +31,8 @@ async function AuditLog({ searchParams }: { searchParams: PageProps<"/settings/a
   const ctx = await requireOrgContext();
   if (!isOwnerOrAdmin(ctx.role)) return <AdminNotice action="read the audit log" replacesPage />;
   const params = await searchParams;
-  const area = AUDIT_AREAS.find((a) => a === first(params.area)) ?? "all";
-  const page = parsePageParam(first(params.page));
+  const area = AUDIT_AREAS.find((a) => a === firstParam(params.area)) ?? "all";
+  const page = parsePageParam(firstParam(params.page));
   const result = await listAuditLog(auditLogStore, toActor(ctx), { area: area === "all" ? null : area, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
-  return <AuditLogPanel rows={JSON.parse(JSON.stringify(result.rows))} total={result.total} page={page} pageSize={PAGE_SIZE} area={area} />;
+  return <AuditLogPanel rows={toJson(result.rows)} total={result.total} page={page} pageSize={PAGE_SIZE} area={area} />;
 }

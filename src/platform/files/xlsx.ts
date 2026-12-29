@@ -1,6 +1,7 @@
 import { readSheet } from "read-excel-file/universal";
 import { unzipSync, zipSync } from "fflate";
 import { CsvError, MAX_FILE_BYTES, uniqueHeaders, type ParsedCsv } from "./csv";
+import { countOf } from "@/shared/format-number";
 
 /*
  * XLSX is a zip of XML files, so the risks are a zip bomb, macros and hostile
@@ -151,13 +152,13 @@ export async function parseXlsx(buffer: Buffer | Uint8Array, options: ParseXlsxO
   const { bytes: clean, sheets } = sanitize(bytes);
   const sheet = options.sheet ?? 1;
   if (!Number.isInteger(sheet) || sheet < 1 || sheet > Math.max(sheets.length, 1)) {
-    throw new CsvError(`The workbook has ${sheets.length} sheet${sheets.length === 1 ? "" : "s"}. Choose a sheet from 1 to ${sheets.length}.`);
+    throw new CsvError(`The workbook has ${countOf(sheets.length, "sheet")}. Choose a sheet from 1 to ${sheets.length}.`);
   }
   const label = sheet === 1 ? "The first sheet" : `Sheet "${sheets[sheet - 1]}"`;
   let grid: unknown[][];
   try {
     const arrayBuffer = clean.buffer.slice(clean.byteOffset, clean.byteOffset + clean.byteLength) as ArrayBuffer;
-    grid = (await readSheet(arrayBuffer, sheet, { parseNumber: (text: string) => text, trim: true })) as unknown[][];
+    grid = (await readSheet(arrayBuffer, sheet, { parseNumber: (text: string) => text, trim: true }));
   } catch {
     throw new CsvError("The file could not be read as an .xlsx workbook.");
   }

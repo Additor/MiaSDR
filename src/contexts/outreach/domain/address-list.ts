@@ -40,7 +40,7 @@ function splitTopLevel(value: string): string[] {
   let angle = false;
   let comment = 0;
   for (let i = 0; i < value.length; i++) {
-    const ch = value[i]!;
+    const ch = value[i];
     if (quoted) {
       current += ch;
       if (ch === "\\" && i + 1 < value.length) current += value[++i];
@@ -75,7 +75,7 @@ function stripComments(text: string): string {
   let depth = 0;
   let quoted = false;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+    const ch = text[i];
     if (quoted) {
       out += ch;
       if (ch === "\\" && i + 1 < text.length) out += text[++i];
@@ -104,7 +104,7 @@ function parseMailbox(entry: string): ParsedAddress | null {
   let email: string;
   let name: string | null = null;
   if (angle) {
-    email = lowerAddress(unquote(angle[1]!));
+    email = lowerAddress(unquote(angle[1]));
     name = unquote(text.slice(0, angle.index)).trim() || null;
   } else {
     email = lowerAddress(unquote(text));

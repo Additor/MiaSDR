@@ -66,10 +66,10 @@ export function launchToken(purpose: LaunchPurpose, state: LaunchState, pending:
  * now than at the preview; fewer is fine, as the campaign may have finished some or a person removed them.
  */
 export function launchTokenMatches(token: string, purpose: LaunchPurpose, state: LaunchState, pending: number): boolean {
-  const [version, tokenPurpose, held, hash] = token.split(".");
-  if (version !== VERSION || tokenPurpose !== purpose || !hash) return false;
-  if (purpose === "enroll") return held === "-" && hash === digest(purpose, state, null);
+  const [version, tokenPurpose, held, shownHash] = token.split(".");
+  if (version !== VERSION || tokenPurpose !== purpose || !shownHash) return false;
+  if (purpose === "enroll") return held === "-" && shownHash === digest(purpose, state, null);
   const previewed = Number(held);
   if (!Number.isInteger(previewed) || previewed < 0 || pending > previewed) return false;
-  return hash === digest(purpose, state, previewed);
+  return shownHash === digest(purpose, state, previewed);
 }

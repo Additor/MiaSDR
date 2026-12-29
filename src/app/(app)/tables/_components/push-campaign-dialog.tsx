@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { CampaignStatusToken } from "@/app/(app)/campaigns/[id]/_components/campaign-status-token";
 import { ConfirmDialog } from "@/components/shell/confirm-dialog";
@@ -19,6 +19,7 @@ import { gridRequest, gridUrl } from "../_lib/data/client";
 import { useCellRequest } from "../_lib/data/cell-request";
 import type { GridColumn } from "../_lib/data/types";
 import { ColumnSelect, ItemSelect } from "./form-bits";
+import { useLoad } from "@/app/_lib/use-load";
 
 interface Campaign {
   id: string;
@@ -60,7 +61,6 @@ interface Props {
   onClose: () => void;
 }
 
-/** Sends the chosen rows to a campaign as leads and enrollments. Nothing is sent: the campaign keeps its status. */
 /** "2 Valid, 1 Catch-all" from verdict counts, in the order the verdicts are listed. */
 function verdictList(counts: Partial<Record<PushVerdict, number>>, only: (v: PushVerdict) => boolean): string {
   return (Object.keys(VERDICT_LABELS) as PushVerdict[])
@@ -69,6 +69,7 @@ function verdictList(counts: Partial<Record<PushVerdict, number>>, only: (v: Pus
     .join(", ");
 }
 
+/** Sends the chosen rows to a campaign as leads and enrollments. Nothing is sent: the campaign keeps its status. */
 export function PushCampaignDialog({ tableId, columns, rowIds, rowNumbers, allRows, onClose }: Props) {
   const cellRequest = useCellRequest();
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
@@ -84,18 +85,15 @@ export function PushCampaignDialog({ tableId, columns, rowIds, rowNumbers, allRo
   const [allowCatchAll, setAllowCatchAll] = useState(false);
   const [counts, setCounts] = useState<{ columnKey: string; verdicts: Partial<Record<PushVerdict, number>> } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void gridRequest<Campaign[]>("/api/campaigns", "GET").then((res) => {
-      if (cancelled) return;
+  const readCampaigns = useCallback(async () => {
+    const res = await gridRequest<Campaign[]>("/api/campaigns", "GET");
+    return () => {
       const list = res.ok && Array.isArray(res.data) ? res.data : [];
       setCampaigns(list.filter(acceptsEnrollments));
       if (!res.ok) setError(res.error);
-    });
-    return () => {
-      cancelled = true;
     };
   }, []);
+  useLoad(readCampaigns);
 
   const mapped = useMemo(() => Object.fromEntries(Object.entries(fields).filter((e): e is [string, string] => !!e[1])), [fields]);
   const check = checks.find((c) => c.emailColumnKey && c.emailColumnKey === mapped.email) ?? checks[0];
@@ -106,16 +104,14 @@ export function PushCampaignDialog({ tableId, columns, rowIds, rowNumbers, allRo
   const passing = verdicts ? allow.reduce((sum, v) => sum + (verdicts[v] ?? 0), 0) : null;
 
   // The verdict counts of the rows being pushed, for the line under the check.
-  useEffect(() => {
-    if (!check) return;
-    let cancelled = false;
-    void cellRequest<{ verdicts: Partial<Record<PushVerdict, number>> }>(gridUrl.sub(tableId, "campaigns"), "POST", { rowIds, preview: true, verifiedBy: { columnKey: check.key }, emailKey: mapped.email }).then((res) => {
-      if (!cancelled && res.ok && res.data) setCounts({ columnKey: check.key, verdicts: res.data.verdicts });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [check, rowIds, tableId, mapped.email, cellRequest]);
+  const checkKey = check?.key;
+  const readCounts = useCallback(async () => {
+    if (!checkKey) return null;
+    const res = await cellRequest<{ verdicts: Partial<Record<PushVerdict, number>> }>(gridUrl.sub(tableId, "campaigns"), "POST", { rowIds, preview: true, verifiedBy: { columnKey: checkKey }, emailKey: mapped.email });
+    const verdicts = res.data?.verdicts;
+    return verdicts ? () => setCounts({ columnKey: checkKey, verdicts }) : null;
+  }, [checkKey, rowIds, tableId, mapped.email, cellRequest]);
+  useLoad(readCounts, { active: checkKey !== undefined });
   const hasAddress = !!mapped.email || !!mapped.linkedin;
   const usedKeys = new Set(Object.values(mapped));
   const customOptions = columns.filter((c) => !usedKeys.has(c.key));

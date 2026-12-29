@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fence, UNTRUSTED_DATA_RULES } from "@/contexts/ai/domain/prompt-fence";
+import { truncated } from "@/shared/text";
 
 /**
  * The grid's AI question: the requested fields for one row, filled from a few cell values. AI columns ask it. The output is closed: exactly the requested fields, nothing that can trigger an action.
@@ -31,7 +32,7 @@ export function answerSchema(outputs: readonly AnswerField[]) {
   if (outputs.length === 0) throw new Error("An answer needs at least one output field.");
   const shape: Record<string, z.ZodType> = {};
   for (const f of outputs) {
-    const base = f.type === "number" ? z.number().finite() : f.type === "boolean" ? z.boolean() : z.string();
+    const base = f.type === "number" ? z.number() : f.type === "boolean" ? z.boolean() : z.string();
     shape[f.key] = base.nullable();
   }
   return z.strictObject(shape);
@@ -64,11 +65,9 @@ export const ANSWER_SYSTEM = [
 
 const MAX_CELL_CHARS = 4000;
 
-const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n[truncated]` : text);
-
 export function buildAnswerPrompt(input: AnswerInput, nonce: string): { system: string; user: string } {
   const cells = input.cells
-    .map((cell, index) => fence("cell", `column: ${cell.key}\n\n${clip(cell.value, MAX_CELL_CHARS)}`, `${nonce}_${index}`))
+    .map((cell, index) => fence("cell", `column: ${cell.key}\n\n${truncated(cell.value, MAX_CELL_CHARS)}`, `${nonce}_${index}`))
     .join("\n");
   const fields = input.outputs.map((f) => `- ${f.key} (${f.type})${f.description ? `: ${f.description}` : ""}`).join("\n");
   const parts = [

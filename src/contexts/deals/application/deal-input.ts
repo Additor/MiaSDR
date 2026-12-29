@@ -3,6 +3,7 @@ import { parseCloseDate, parseDealTitle } from "../domain/deal";
 import { parseAmountToMinor, parseCurrency } from "../domain/money";
 import { firstOpenStage } from "../domain/stages";
 import type { DealPerson, DealsDeps, DealStage } from "./deal-ports";
+import { isUuid } from "@/shared/uuid";
 
 export { MAX_BULK_CONVERT_IDS } from "./deal-limits";
 /** The time one bulk request spends on conversions; the ids it did not reach come back `retryable`. */
@@ -12,10 +13,6 @@ export const MAX_BOARD_LIMIT = 100;
 export const CLOSED_WINDOW_DAYS = 30;
 export const CRM_PAGE_SIZE = 25;
 export const MAX_IDEMPOTENCY_KEY = 200;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
-
 
 export const isAlreadyConverted = (error: unknown) => error instanceof ConflictError && error.details?.code === "already_converted";
 

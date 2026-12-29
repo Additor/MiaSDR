@@ -67,7 +67,8 @@ describeDb("immutable identity and versions", () => {
       // updated_at touches (reply and inbound stores), status, and a same-value write.
       await sql`update threads set updated_at = now() where id = ${w.thread}`;
       await sql`update threads set status = 'closed' where id = ${w.thread}`;
-      await sql`update threads set channel = channel, account_ref = account_ref, provider_thread_id = provider_thread_id where id = ${w.thread}`;
+      const stored = await sql`update threads set channel = channel, account_ref = account_ref, provider_thread_id = provider_thread_id where id = ${w.thread} returning status`;
+      expect(stored).toEqual([{ status: "closed" }]);
     });
   });
 
@@ -86,7 +87,8 @@ describeDb("immutable identity and versions", () => {
       await sql`
         update reply_types set name = 'Renamed', description = 'd', classification_guidance = 'g', reply_draft = false, follow_ups = 'stop', sort_order = 5
         where id = ${w.subA}`;
-      await sql`update reply_types set key = key, group_key = group_key where id = ${w.subA}`;
+      const stored = await sql`update reply_types set key = key, group_key = group_key where id = ${w.subA} returning name, follow_ups, sort_order`;
+      expect(stored).toEqual([{ name: "Renamed", follow_ups: "stop", sort_order: 5 }]);
     });
   });
 
@@ -107,6 +109,8 @@ describeDb("immutable identity and versions", () => {
         await tx`insert into knowledge_document_versions (organization_id, document_id, version, content) values (${w.org}, ${w.knowledgeDoc}, 2, 'second')`;
         await tx`update knowledge_documents set latest_version = 2, updated_at = now() where id = ${w.knowledgeDoc}`;
       });
+      const versions = await sql`select version from knowledge_document_versions where document_id = ${w.knowledgeDoc} order by version`;
+      expect(versions.map((row) => row.version)).toEqual([1, 2]);
     });
 
     it("knowledge_versions_no_delete_trg: a direct delete raises, the purge flag allows it, a document delete cascades", async () => {
@@ -204,6 +208,7 @@ describeDb("immutable identity and versions", () => {
         insert into follow_up_steps (organization_id, follow_up_version_id, position, step_type, name, delay_minutes, ai_instructions)
         values (${w.org}, ${draft.id}, 1, 'reply', 'Reply', 0, 'v2')`;
       await sql`update follow_up_steps set ai_instructions = 'v3' where follow_up_version_id = ${draft.id}`;
+      expect(await sql`select ai_instructions from follow_up_steps where follow_up_version_id = ${draft.id}`).toEqual([{ ai_instructions: "v3" }]);
     });
   });
 

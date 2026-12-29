@@ -1,8 +1,9 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { ConflictError } from "@/shared/errors";
 import type { DbTx } from "@/platform/db/client";
 import { entityColumns } from "@/platform/db/schema";
 import { findDuplicate, newColumnKey } from "../domain/custom-columns";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
 
 export interface ColumnRequest {
   /** The key the caller derived from the label. */
@@ -35,7 +36,7 @@ export async function resolvePeopleColumns(
 ): Promise<Map<string, { key: string; name: string }>> {
   const resolved = new Map<string, { key: string; name: string }>();
   if (requests.length === 0) return resolved;
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-columns:" + organizationId + ":people"}, 0))`);
+  await advisoryLockTx(tx, lockKeys.fields(organizationId, "people"));
   const all = await tx
     .select(returning)
     .from(entityColumns)
@@ -65,6 +66,6 @@ export async function resolvePeopleColumns(
     all.push(row);
     resolved.set(request.key, { key: row.key, name: row.name });
   }
-  if (restore.length > 0) await tx.update(entityColumns).set({ archivedAt: null }).where(inArray(entityColumns.id, restore));
+  if (restore.length > 0) await tx.update(entityColumns).set({ archivedAt: null }).where(and(eq(entityColumns.organizationId, organizationId), inArray(entityColumns.id, restore)));
   return resolved;
 }

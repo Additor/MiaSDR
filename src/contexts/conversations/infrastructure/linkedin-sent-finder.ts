@@ -1,4 +1,4 @@
-import { LinkedInGatewayError, type LinkedInGateway, type LinkedInGatewayProvider } from "@/contexts/outreach/linkedin/application/linkedin-ports";
+import { LinkedInGatewayError, type LinkedInGatewayProvider } from "@/contexts/outreach/linkedin/application/linkedin-ports";
 import { LinkedInReplyError, type LinkedInSentFinder } from "../application/linkedin-reply-ports";
 
 /** A gateway refusal as the reply path reads it. A refusal about this person's thread says nothing about the account, so it pauses nothing. */
@@ -11,7 +11,7 @@ export function toReplyError(error: LinkedInGatewayError): LinkedInReplyError {
 /** Looks in a LinkedIn chat for a reply that may have gone out. It holds no way to send. */
 export function createLinkedInSentFinder(gateways: LinkedInGatewayProvider): LinkedInSentFinder {
   const operationsOf = async (input: { organizationId: string; accountId: string }) => {
-    const operations = ((await gateways.forAccount(input)) as LinkedInGateway | null)?.operations;
+    const operations = ((await gateways.forAccount(input)))?.operations;
     if (!operations) throw new Error("LinkedIn is not connected");
     return operations;
   };

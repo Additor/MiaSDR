@@ -1,5 +1,5 @@
 import type { LeadsAudit } from "./leads-audit";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import type { LeadCurrent, LeadEditPlan } from "../domain/lead-edit";
 import type { LeadFilter } from "../domain/lead-filter";
 import type { BlockReason, LeadOutreachBlocker } from "../domain/person-delete-policy";
@@ -157,40 +157,40 @@ export interface LeadDeleteStore {
   /** Ids of the people that match the filter, for a delete by filter. */
   idsMatching(organizationId: string, filter: LeadFilter): Promise<string[]>;
   /** `statement_timeout` for the rest of the transaction. */
-  limitStatements(tx: DbHandle): Promise<void>;
+  limitStatements(tx: DbTx): Promise<void>;
   /** The people of the organization among `ids`, without a lock. */
-  read(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<LeadForDelete[]>;
+  read(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<LeadForDelete[]>;
   /**
    * The outreach advisory lock of every id in one statement, then `HELD_LOCK_TIMEOUT`, then the people rows `FOR UPDATE` in
    * id order. Ids of another organization or of a deleted person drop out.
    */
-  lock(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<LeadForDelete[]>;
+  lock(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<LeadForDelete[]>;
   /** A person marked do not contact leaves their address on the suppression list. */
-  keepSuppressed(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<void>;
+  keepSuppressed(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<void>;
   /** Deletes the do not contact rows and the people rows. Returns how many people went. */
-  deletePeople(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<number>;
+  deletePeople(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<number>;
 }
 
 /** Outreach: `person-outreach.ts`. */
 export interface LeadDeleteOutreach {
   /** The enrollments of these people `FOR UPDATE` in id order, so no send claim lands between the check and the purge. */
-  lockEnrollments(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<unknown>;
+  lockEnrollments(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<unknown>;
   /** The outreach blockers of each person. A person without one is left out. */
-  blockers(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<Map<string, LeadOutreachBlocker[]>>;
+  blockers(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<Map<string, LeadOutreachBlocker[]>>;
   /** Deletes the failed sends of these people, then their enrollments. */
-  purge(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<unknown>;
+  purge(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<unknown>;
 }
 
 /** Mia: what its chats said about these people. `mia/infrastructure/drizzle-mia-chat-store.ts`. */
 export interface PersonAssistantCopies {
   /** Deletes the chat turns that read these people, after the people are locked and before they are deleted. */
-  purge(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<unknown>;
+  purge(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<unknown>;
 }
 
 /** Conversations: `person-handling.ts`. */
 export interface LeadDeleteHandling {
   /** The people among `ids` with a conversation or an event. */
-  peopleWithHistory(tx: DbHandle, organizationId: string, ids: readonly string[]): Promise<Set<string>>;
+  peopleWithHistory(tx: DbTx, organizationId: string, ids: readonly string[]): Promise<Set<string>>;
 }
 
 /** The lead delete and its check. `src/composition/person-lifecycle.ts` wires it. */
@@ -204,7 +204,7 @@ export interface LeadDeleteDeps {
   agentProtected: AgentProtected;
   audit: LeadsAudit;
   /** One transaction with `lock_timeout` set to `CONVERSION_LOCK_TIMEOUT`. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
 }
 
-export type AgentProtected = (tx: DbHandle, organizationId: string, ids: readonly string[], options: { lock: boolean }) => Promise<ReadonlySet<string>>;
+export type AgentProtected = (tx: DbTx, organizationId: string, ids: readonly string[], options: { lock: boolean }) => Promise<ReadonlySet<string>>;

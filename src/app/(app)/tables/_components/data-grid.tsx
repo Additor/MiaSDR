@@ -1,7 +1,8 @@
 "use client";
 
 import { AlertCircleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, CircleDashedIcon, Clock3Icon, ExpandIcon, PlayIcon, RefreshCwIcon } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAfterRender } from "@/app/_lib/use-after-render";
 import { toast } from "sonner";
 import { Spinner } from "@/components/shell/spinner";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -77,6 +78,7 @@ export function DataGrid(props: Props) {
   const pinnedCount = Math.min(props.pinnedCount ?? 0, columns.length);
   const scroller = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 480 });
+  const afterRender = useAfterRender();
   const [range, setRange] = useState<CellRange>(single({ row: 0, col: 0 }));
   const [editing, setEditing] = useState<Editing | null>(null);
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -159,13 +161,11 @@ export function DataGrid(props: Props) {
     const key = props.reveal?.key;
     const col = key ? columns.findIndex((c) => c.key === key) : -1;
     if (col < 0) return;
-    const frame = requestAnimationFrame(() => {
+    afterRender(() => {
       moveTo({ row: 0, col }, false);
       focusGrid();
     });
-    return () => cancelAnimationFrame(frame);
-    // Runs once per token: the column list changing later must not move the selection again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Runs once per token: the column list changing later must not move the selection again.
   }, [revealToken]);
 
   const pinnedKeys = props.pinnedKeys ?? [];
@@ -341,25 +341,21 @@ export function DataGrid(props: Props) {
     window.addEventListener("pointercancel", end);
   }, []);
 
-  // The newest rows and columns for the pointerup handler, which is registered once.
-  const latest = useRef({ rows, columns, onEdit, fillTo });
-  useEffect(() => {
-    latest.current = { rows, columns, onEdit, fillTo };
+  const endDrag = useEffectEvent(() => {
+    dragging.current = false;
+    const drag = fill.current;
+    if (!drag) return;
+    fill.current = null;
+    const reached = fillTo;
+    setFillTo(null);
+    if (reached === null || reached <= drag.source.r1) return;
+    const plan = planFill(drag.source, reached, rows, columns);
+    if (plan.updates.length > 0) onEdit(plan.updates);
+    if (plan.skippedRunner > 0) toast.message(skippedCellsText(plan.skippedRunner));
+    setRange({ anchor: { row: drag.source.r0, col: drag.source.c0 }, focus: { row: Math.min(reached, rows.length - 1), col: drag.source.c1 } });
   });
   useEffect(() => {
-    const up = () => {
-      dragging.current = false;
-      const drag = fill.current;
-      if (!drag) return;
-      fill.current = null;
-      const reached = latest.current.fillTo;
-      setFillTo(null);
-      if (reached === null || reached <= drag.source.r1) return;
-      const plan = planFill(drag.source, reached, latest.current.rows, latest.current.columns);
-      if (plan.updates.length > 0) latest.current.onEdit(plan.updates);
-      if (plan.skippedRunner > 0) toast.message(skippedCellsText(plan.skippedRunner));
-      setRange({ anchor: { row: drag.source.r0, col: drag.source.c0 }, focus: { row: Math.min(reached, latest.current.rows.length - 1), col: drag.source.c1 } });
-    };
+    const up = () => endDrag();
     // pointerup ends a mouse, touch or pen drag; the fill handle cancels the compatibility mouseup.
     window.addEventListener("pointerup", up);
     return () => window.removeEventListener("pointerup", up);

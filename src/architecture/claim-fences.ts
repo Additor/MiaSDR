@@ -9,12 +9,15 @@ import { parseSource, walk } from "./source-ast";
 /** Statuses that mean a worker holds a lease on the row. */
 export const LEASE_STATUSES = ["running", "drafting", "processing"];
 
-/** Queue tables whose claims carry a token: every update or delete of them filters with `heldBy` or has a reason. */
+/** Queue tables whose claims carry a token: every update or delete of them filters with `heldBy` (or `heldSince`) or has a reason. */
 export const FENCED_TABLES = [
   { drizzle: "aiJobs", raw: "ai_jobs" },
   { drizzle: "inboundEvents", raw: "inbound_events" },
   { drizzle: "followUpStepRuns", raw: "follow_up_step_runs" },
   { drizzle: "miaRuns", raw: "mia_runs" },
+  { drizzle: "gridJobs", raw: "grid_jobs" },
+  { drizzle: "linkedinSearchQueries", raw: "linkedin_search_queries" },
+  { drizzle: "jobRuns", raw: "job_runs" },
 ];
 
 export interface Source {
@@ -110,7 +113,7 @@ export function leaseWritesWithoutToken(sources: Source[]): string[] {
   return [...found].sort();
 }
 
-/** Names of the top-level functions and constants of a file that call `heldBy`, directly or through each other. */
+/** Names of the top-level functions and constants of a file that call `heldBy` or `heldSince`, directly or through each other. */
 function fenceHelpers(source: Source): Set<string> {
   const bodies = new Map<string, ts.Node>();
   for (const statement of source.ast.statements) {
@@ -119,7 +122,7 @@ function fenceHelpers(source: Source): Set<string> {
       for (const d of statement.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) bodies.set(d.name.text, d.initializer);
     }
   }
-  const helpers = new Set(["heldBy"]);
+  const helpers = new Set(["heldBy", "heldSince"]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const [name, body] of bodies) {
@@ -233,12 +236,15 @@ function fencedTableNames(source: Source): Set<string> {
   return names;
 }
 
+/** `aiJobs` for `aiJobs` and for `schema.aiJobs`. */
+const tableName = (node: ts.Expression) => (ts.isPropertyAccessExpression(node) ? node.name.text : node.getText());
+
 /** The Drizzle table an `.insert(t)` call chain under `node` writes, when the chain ends in `.onConflictDoUpdate`. */
 function upsertTable(node: ts.CallExpression): string | null {
   if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "onConflictDoUpdate") return null;
   for (let n: ts.Expression = node.expression.expression; ; ) {
     if (ts.isCallExpression(n)) {
-      if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "insert" && n.arguments.length === 1) return n.arguments[0].getText();
+      if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "insert" && n.arguments.length === 1) return tableName(n.arguments[0]);
       n = n.expression;
     } else if (ts.isPropertyAccessExpression(n)) n = n.expression;
     else return null;
@@ -259,7 +265,7 @@ function statementOf(node: ts.Node): ts.Node {
  * The check is per statement: the fence must sit in the statement that writes (`.where(heldClaim(job))`), so a fence
  * built in a variable before the statement does not count. Raw SQL is read for `update`, `delete from` and
  * `insert ... on conflict do update` on the table name (also quoted, schema-qualified or interpolated), and a raw
- * write whose table comes from `sql.raw(...)` counts too, because the scan cannot tell which table it is.
+ * write whose table comes from `sqlName(...)` or `sql.raw(...)` counts too, because the scan cannot tell which table it is.
  */
 export function fencedTableWritesWithoutFence(sources: Source[]): string[] {
   const found = new Set<string>();
@@ -268,14 +274,14 @@ export function fencedTableWritesWithoutFence(sources: Source[]): string[] {
     const helpers = fenceHelpers(source);
     const names = fencedTableNames(source);
     const nameList = [...names].join("|");
-    const target = `(?:(?:public\\.)?(?:"(?:${tables})"|(?:${tables})\\b)|\\$\\{(?:${nameList})\\}|\\$\\{sql\\.raw\\()`;
+    const target = `(?:(?:public\\.)?(?:"(?:${tables})"|(?:${tables})\\b)|\\$\\{(?:\\w+\\.)?(?:${nameList})\\}|\\$\\{(?:sql\\.raw|sqlName)\\()`;
     const rawWrite = new RegExp(`\\b(?:update|delete\\s+from)\\s+${target}`, "i");
     const rawUpsert = new RegExp(`\\binsert\\s+into\\s+${target}[\\s\\S]*\\bon\\s+conflict\\b[\\s\\S]*\\bdo\\s+update\\b`, "i");
     walk(source.ast, (node) => {
       let writes = false;
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const method = node.expression.name.text;
-        if (["update", "delete"].includes(method) && node.arguments.length === 1 && names.has(node.arguments[0].getText())) writes = true;
+        if (["update", "delete"].includes(method) && node.arguments.length === 1 && names.has(tableName(node.arguments[0]))) writes = true;
         const upserted = upsertTable(node);
         if (upserted && names.has(upserted)) writes = true;
       } else if (isSqlTemplate(node) && !(node.parent && ts.isTemplateSpan(node.parent))) {

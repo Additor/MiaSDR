@@ -1,6 +1,7 @@
 import { ConflictError } from "@/shared/errors";
 import type { McpSettings } from "./mcp-settings";
 import type { AgentActionRefusal, AgentSpendPolicy } from "./mcp-policy";
+import { DAY_MS } from "@/shared/utc-day";
 
 /**
  * The organization's daily limits on what agents spend and cannot undo. Each kind reserves against its own limit before
@@ -26,7 +27,6 @@ const CAP_REFUSAL: Record<AgentUsageKind, AgentUsageRefusal> = { spend_cents: "a
 /** The refusal for a reservation over today's limit, with the wait until midnight UTC. */
 export const agentUsageCapRefusal = (kind: AgentUsageKind, now: Date) => agentUsageRefusal(CAP_REFUSAL[kind], secondsToUtcMidnight(now));
 
-const DAY_MS = 86_400_000;
 const secondsToUtcMidnight = (now: Date) => (Math.floor(now.getTime() / DAY_MS) * DAY_MS + DAY_MS - now.getTime()) / 1000;
 
 /** The UTC day a reservation counts in, as the `mcp_agent_usage.day` column holds it. */

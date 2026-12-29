@@ -18,8 +18,9 @@ import { drizzleProviderStore } from "./enrichment-provider-store";
 import { drizzleGridRunStore } from "./enrichment-run-store";
 import { drizzleGridWorkerStore } from "./enrichment-worker-store";
 import { createEnrichmentVerifier } from "./vendors";
+import { processGlobal } from "@/shared/process-global";
 
-const globalForGrid = globalThis as unknown as { __miasdrFakeGridProvider?: FakeEnrichmentProvider };
+const globalForGrid = processGlobal<{ __miasdrFakeGridProvider?: FakeEnrichmentProvider }>();
 
 const fakeMode = () => env().GRID_PROVIDER === "fake";
 

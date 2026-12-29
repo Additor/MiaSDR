@@ -15,6 +15,7 @@ import { env } from "@/shared/env";
 import { getOrgTimeZone } from "@/components/shell/org-time-zone";
 import { timeZoneOptions } from "../time-zone-options";
 import { LinkedInPanel } from "./linkedin-panel";
+import { toJson } from "@/shared/json";
 
 export const metadata: Metadata = { title: "LinkedIn" };
 
@@ -41,5 +42,5 @@ async function LinkedIn() {
   ]);
   const zones = timeZoneOptions(Intl.supportedValuesOf("timeZone"), orgTimeZone);
   for (const account of state?.accounts ?? []) if (account.workingHours && !zones.includes(account.workingHours.timeZone)) zones.push(account.workingHours.timeZone);
-  return <LinkedInPanel state={state ? JSON.parse(JSON.stringify(state)) : null} canManage={canManage} zones={zones} members={members} ownerOnConnect={!isLocalOrigin(env().APP_URL)} />;
+  return <LinkedInPanel state={state ? toJson(state) : null} canManage={canManage} zones={zones} members={members} ownerOnConnect={!isLocalOrigin(env().APP_URL)} />;
 }

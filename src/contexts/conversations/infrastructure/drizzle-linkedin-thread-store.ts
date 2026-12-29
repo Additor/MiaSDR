@@ -1,10 +1,11 @@
+import { must } from "@/shared/must";
 import { and, eq, sql } from "drizzle-orm";
 import { findOrCreateLeadByLinkedInTx } from "@/contexts/people/infrastructure/inbound-leads";
 import { db } from "@/platform/db/client";
 import { threads, messages, people, conversations } from "@/platform/db/schema";
 import type { InboundLinkedInInput, InboundLinkedInStore } from "../application/linkedin-ports";
 import { detectsStopRequest } from "../stopping/domain/stop-request";
-import { defaultReplyTypeSetId, findOrCreateConversation, type Tx } from "./drizzle-thread-store";
+import { defaultReplyTypeSetId, findOrCreateConversation, storedThread, type Tx } from "./drizzle-thread-store";
 import { stopContactTx } from "../stopping/infrastructure/stop-contact";
 import { autoAssignTx } from "../actions/infrastructure/assignment-sql";
 import { recordInboundTx } from "./conversation-context";
@@ -43,14 +44,7 @@ export const drizzleLinkedInThreadStore: InboundLinkedInStore = {
         return { status: "duplicate" as const, threadId: stored.threadId, messageId: stored.id, personId: stored.personId, personCreated: false };
       }
 
-      const threadScope = and(
-        eq(threads.organizationId, input.organizationId),
-        eq(threads.channel, "linkedin"),
-        eq(threads.accountRef, input.accountRef),
-        eq(threads.providerThreadId, input.providerThreadId),
-      );
-      const findThread = async () =>
-        (await tx.select({ id: threads.id, conversationId: threads.conversationId }).from(threads).where(threadScope))[0];
+      const findThread = () => storedThread(tx, "linkedin", input);
 
       // A message in a known chat joins that conversation.
       let thread = await findThread();
@@ -77,14 +71,14 @@ export const drizzleLinkedInThreadStore: InboundLinkedInStore = {
             providerContactId: input.counterparty.providerId,
           })
           .onConflictDoNothing();
-        thread = await findThread();
+        thread = must(await findThread(), "the chat this transaction stored");
       }
 
       const [owner] = await tx
         .select({ personId: conversations.personId, fullName: people.fullName, firstName: people.firstName, slug: people.linkedinSlug })
         .from(conversations)
         .innerJoin(people, eq(people.id, conversations.personId))
-        .where(eq(conversations.id, thread.conversationId));
+        .where(and(eq(conversations.organizationId, input.organizationId), eq(conversations.id, thread.conversationId)));
       const sender = input.counterparty.name ?? owner.fullName ?? owner.firstName ?? input.counterparty.profileUrl ?? "LinkedIn member";
 
       const [message] = await tx
@@ -117,7 +111,7 @@ export const drizzleLinkedInThreadStore: InboundLinkedInStore = {
       await autoAssignTx(tx, { organizationId: input.organizationId, conversationId: thread.conversationId, personId: owner.personId });
       // A reply ends all outreach to the person, on every channel and campaign, in the same transaction.
       const stop = await stopContactTx(tx, { organizationId: input.organizationId, personId: owner.personId }, { kind: "reply", channel: "linkedin", now: new Date() });
-      await tx.update(threads).set({ updatedAt: sql`now()` }).where(eq(threads.id, thread.id));
+      await tx.update(threads).set({ updatedAt: sql`now()` }).where(and(eq(threads.organizationId, input.organizationId), eq(threads.id, thread.id)));
 
       return { status: "created" as const, threadId: thread.id, messageId: message.id, personId: owner.personId, personCreated, outreachStopped: stop.enrollments };
     });

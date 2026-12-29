@@ -1,6 +1,6 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { APICallError, generateText, stepCountIs, streamText, tool, type LanguageModel as SdkModel, type ModelMessage, type ToolSet } from "ai";
+import { APICallError, generateText, stepCountIs, streamText, tool, type LanguageModel as SdkModel, type LanguageModelUsage, type ModelMessage, type ProviderMetadata, type ToolSet } from "ai";
 import type { AiConnectionSpec } from "@/contexts/integrations/domain/ai-connections";
 import type { AgentChatRequest, AgentChatResult, AgentMessage, AgentModel, AgentStepRequest, AgentStepResult, AgentTool } from "../application/agent-ports";
 import { AiError } from "../domain/ai-error";
@@ -23,7 +23,7 @@ interface SdkAgentOptions {
 
 const STOP: Record<string, AgentStepResult["stop"]> = { stop: "end", "tool-calls": "tools", length: "max_tokens", "content-filter": "refusal" };
 
-function usageOf(result: Pick<Awaited<ReturnType<typeof generateText>>, "usage" | "providerMetadata">): AiUsage {
+function usageOf(result: { usage: LanguageModelUsage; providerMetadata: ProviderMetadata | undefined }): AiUsage {
   const { usage, providerMetadata } = result;
   const details = usage.inputTokenDetails;
   const cost = (providerMetadata?.openrouter as { usage?: { cost?: unknown } } | undefined)?.usage?.cost;
@@ -37,17 +37,17 @@ function usageOf(result: Pick<Awaited<ReturnType<typeof generateText>>, "usage" 
   };
 }
 
-function toolSet(tools: readonly AgentTool<never>[]): ToolSet {
+function toolSet(tools: readonly AgentTool[]): ToolSet {
   return Object.fromEntries(
     tools.map((t) => [
       t.name,
       tool({
         description: t.description,
-        inputSchema: t.input as never,
-        execute: (input: never, options: { abortSignal?: AbortSignal }) => t.execute(input, options.abortSignal),
+        inputSchema: t.input,
+        execute: (input: unknown, options: { abortSignal?: AbortSignal }) => t.execute(input, options.abortSignal),
       }),
     ]),
-  ) as ToolSet;
+  );
 }
 
 export class SdkAgentModel implements AgentModel {
@@ -75,6 +75,7 @@ export class SdkAgentModel implements AgentModel {
           content: segment.text,
           ...(this.cacheProvider ? { providerOptions: { [this.cacheProvider]: { cacheControl: { type: "ephemeral" } } } } : {}),
         })),
+        // eslint-disable-next-line no-restricted-syntax -- The caller stores the SDK's own messages as opaque JSON and hands them back unread.
         messages: request.messages as unknown as ModelMessage[],
         tools: toolSet(request.tools),
         ...(request.activeTools ? { activeTools: [...request.activeTools] } : {}),
@@ -88,7 +89,7 @@ export class SdkAgentModel implements AgentModel {
     const content = result.content as ReadonlyArray<{ type: string; toolCallId?: string }>;
     const failedCalls = new Set(content.filter((part) => part.type === "tool-error").map((part) => part.toolCallId));
     return {
-      messages: [...request.messages, ...(result.response.messages as unknown as AgentMessage[])],
+      messages: [...request.messages, ...result.finalStep.response.messages.map((message): AgentMessage => ({ ...message }))],
       toolCalls: result.toolCalls.map((call) => ({ name: call.toolName, failed: failedCalls.has(call.toolCallId) })),
       stop: STOP[result.finishReason] ?? "other",
       usage: usageOf(result),
@@ -117,7 +118,7 @@ export class SdkAgentModel implements AgentModel {
         content: segment.text,
         ...(this.cacheProvider ? { providerOptions: { [this.cacheProvider]: { cacheControl: { type: "ephemeral" } } } } : {}),
       })),
-      messages: request.messages as ModelMessage[],
+      messages: request.messages,
       tools: toolSet(request.tools),
       maxOutputTokens: request.maxTokens,
       maxRetries: 0,
@@ -127,7 +128,7 @@ export class SdkAgentModel implements AgentModel {
       prepareStep: ({ stepNumber, steps }) => (answerNow(stepNumber, spent(steps)) ? { activeTools: [] } : undefined),
     });
     try {
-      for await (const part of result.fullStream) {
+      for await (const part of result.stream) {
         if (part.type === "text-delta") {
           text += part.text;
           request.onText(part.text);
@@ -136,7 +137,7 @@ export class SdkAgentModel implements AgentModel {
         } else if (part.type === "finish-step") {
           steps += 1;
           finish = part.finishReason;
-          const step = usageOf({ usage: part.usage, providerMetadata: part.providerMetadata } as never);
+          const step = usageOf({ usage: part.usage, providerMetadata: part.providerMetadata });
           usage.inputTokens += step.inputTokens;
           usage.outputTokens += step.outputTokens;
           usage.cacheReadTokens = (usage.cacheReadTokens ?? 0) + (step.cacheReadTokens ?? 0);

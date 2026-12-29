@@ -3,7 +3,7 @@ import type { UnconfirmedSend } from "../../application/management-ports";
 import type { EnrollOptions } from "../../application/enroll-options";
 import type { EnrollSkipCounts } from "../../domain/enrollment-eligibility";
 import { isLiveEnrollment } from "../../domain/enrollment-status";
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import type { AuditEntry, AuditSink } from "@/contexts/tenancy/application/audit-log";
 import { NotFoundError, ValidationError, type Actor } from "@/shared/errors";
 import type { ArchiveFilter, CampaignStatus, CampaignStatusChange } from "../../domain/campaign";
@@ -97,26 +97,27 @@ export interface LinkedInAccountLimits {
 export interface LinkedInCampaignStore {
   list(organizationId: string, archived?: ArchiveFilter): Promise<Array<LinkedInCampaignRecord & { enrolled: number; invited: number; connected: number; replied: number }>>;
   /** Runs `fn` in one transaction, as a savepoint inside `within` when the caller already holds one. */
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>, within?: DbHandle): Promise<T>;
-  get(organizationId: string, id: string, tx?: DbHandle): Promise<LinkedInCampaignRecord | null>;
-  create(organizationId: string, input: { name: string; createdBy: string; steps: LinkedInStep[] }, tx?: DbHandle): Promise<string>;
-  furthestStep(organizationId: string, id: string, tx?: DbHandle): Promise<number>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>, within?: DbHandle): Promise<T>;
+  get(organizationId: string, id: string, tx?: DbTx): Promise<LinkedInCampaignRecord | null>;
+  create(organizationId: string, input: { name: string; createdBy: string; steps: LinkedInStep[] }, tx?: DbTx): Promise<string>;
+  furthestStep(organizationId: string, id: string, tx?: DbTx): Promise<number>;
   /** A patch with steps applies only while the campaign is in `STEPS_EDITABLE`. Returns false when it no longer is. */
-  update(organizationId: string, id: string, patch: { name?: string; steps?: LinkedInStep[] }, tx?: DbHandle): Promise<boolean>;
+  update(organizationId: string, id: string, patch: { name?: string; steps?: LinkedInStep[] }, tx?: DbTx): Promise<boolean>;
   /** Returns false when the campaign moved off `change.from` or its steps changed since the check. */
-  setStatus(organizationId: string, id: string, change: CampaignStatusChange<LinkedInStep>, tx?: DbHandle): Promise<boolean>;
-  /** Deletes a draft. Returns false when no draft matched. */
+  setStatus(organizationId: string, id: string, change: CampaignStatusChange<LinkedInStep>, tx?: DbTx): Promise<boolean>;
   /** Sends in status `unknown` claimed before `olderThan`: the total and the oldest `limit`. */
   unconfirmedSends(organizationId: string, id: string, olderThan: Date, limit: number): Promise<{ total: number; rows: UnconfirmedSend[] }>;
   /** Deletes a draft and writes `audit` in one transaction. False when it is no longer a draft. */
   delete(organizationId: string, id: string, audit: AuditEntry): Promise<boolean>;
   /** Sets or clears `archivedAt`. Archiving applies to a completed campaign only. Returns false when no row matched. */
   setArchived(organizationId: string, id: string, archived: boolean): Promise<boolean>;
-  /** People with a LinkedIn profile become enrollments with their LinkedIn progress row, in one transaction. */
-  /** With `dryRun` nothing is written and `wouldAdd` says how many people the same call would enroll. */
-  /** `viaTokenId` names the agent's token on each inserted row (`enrolled_via_token_id`); null for a person. */
-  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbHandle): Promise<LinkedInEnrollResult>;
-  countConnectedAccounts(organizationId: string, tx?: DbHandle): Promise<number>;
+  /**
+   * People with a LinkedIn profile become enrollments with their LinkedIn progress row, in one transaction. With `dryRun`
+   * nothing is written and `wouldAdd` says how many people the same call would enroll. `viaTokenId` names the agent's token on
+   * each inserted row (`enrolled_via_token_id`); null for a person.
+   */
+  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbTx): Promise<LinkedInEnrollResult>;
+  countConnectedAccounts(organizationId: string, tx?: DbTx): Promise<number>;
   /** `total` counts the rows of the active tab and search. `counts` and `sent` cover the whole campaign. */
   listEnrollments(organizationId: string, id: string, query: EnrollmentListQuery): Promise<{ rows: LinkedInEnrollmentRow[]; total: number; counts: TabCounts; sent: number }>;
   /** Variables of the first enrolled person with a LinkedIn profile, or the first such lead; null when there are none. */
@@ -144,17 +145,15 @@ const linkedin = (deps: LinkedInCampaignDeps): CampaignChannel<LinkedInStep> => 
   noConnectedSender: "Connect a LinkedIn account in Settings before starting a campaign.",
 });
 
-const load = (deps: LinkedInCampaignDeps, actor: Actor, id: string, tx?: DbHandle) => loadCampaign(deps.campaigns, actor, id, tx);
+const load = (deps: LinkedInCampaignDeps, actor: Actor, id: string, tx?: DbTx) => loadCampaign(deps.campaigns, actor, id, tx);
 
 export const listLinkedInCampaigns = (deps: LinkedInCampaignDeps, actor: Actor, archived: ArchiveFilter = "hide") => deps.campaigns.list(actor.organizationId, archived);
 
-export const getLinkedInCampaign = (deps: LinkedInCampaignDeps, actor: Actor, id: string) => load(deps, actor, id);
-
-export function createLinkedInCampaign(deps: LinkedInCampaignDeps, actor: Actor, input: { name: string; senderIds?: string[] }, tx?: DbHandle): Promise<{ id: string }> {
+export function createLinkedInCampaign(deps: LinkedInCampaignDeps, actor: Actor, input: { name: string; senderIds?: string[] }, tx?: DbTx): Promise<{ id: string }> {
   return createCampaignOn(lifecycle(deps), linkedin(deps), actor, input, (name) => ({ name, createdBy: actor.userId, steps: DEFAULT_LINKEDIN_STEPS }), tx);
 }
 
-export function updateLinkedInCampaign(deps: LinkedInCampaignDeps, actor: Actor, id: string, patch: { name?: string; steps?: LinkedInStep[]; senderIds?: string[] }, tx?: DbHandle): Promise<void> {
+export function updateLinkedInCampaign(deps: LinkedInCampaignDeps, actor: Actor, id: string, patch: { name?: string; steps?: LinkedInStep[]; senderIds?: string[] }, tx?: DbTx): Promise<void> {
   return updateCampaignOn(lifecycle(deps), linkedin(deps), actor, id, patch, tx);
 }
 
@@ -163,7 +162,7 @@ export async function linkedInStartProblems(deps: LinkedInCampaignDeps, actor: A
   return startProblemsOn(lifecycle(deps), linkedin(deps), actor, id, await load(deps, actor, id));
 }
 
-export function changeLinkedInCampaignStatus(deps: LinkedInCampaignDeps, actor: Actor, id: string, to: CampaignStatus, tx?: DbHandle): Promise<void> {
+export function changeLinkedInCampaignStatus(deps: LinkedInCampaignDeps, actor: Actor, id: string, to: CampaignStatus, tx?: DbTx): Promise<void> {
   return changeStatusOn(lifecycle(deps).campaigns, actor, id, to, (campaign) => startProblemsOn(lifecycle(deps), linkedin(deps), actor, id, campaign, tx), tx);
 }
 
@@ -173,7 +172,7 @@ export const unarchiveLinkedInCampaign = (deps: LinkedInCampaignDeps, actor: Act
 
 export const deleteLinkedInCampaign = (deps: LinkedInCampaignDeps, actor: Actor, id: string): Promise<void> => deleteOn(lifecycle(deps), "linkedin", actor, id);
 
-export function enrollLinkedInLeads(deps: LinkedInCampaignDeps, actor: Actor, id: string, input: { query?: string; limit?: number; dryRun?: boolean }, options: EnrollOptions = {}, tx?: DbHandle): Promise<LinkedInEnrollResult> {
+export function enrollLinkedInLeads(deps: LinkedInCampaignDeps, actor: Actor, id: string, input: { query?: string; limit?: number; dryRun?: boolean }, options: EnrollOptions = {}, tx?: DbTx): Promise<LinkedInEnrollResult> {
   return enrollOn(lifecycle(deps).campaigns, actor, id, input, options, tx);
 }
 
@@ -195,7 +194,7 @@ export async function previewLinkedInStep(deps: LinkedInCampaignDeps, actor: Act
     limit: isInvitation ? INVITE_NOTE_MAX : null,
     overLimit: isInvitation && text.length > INVITE_NOTE_MAX,
     usedSampleLead: real === null,
-    leadName: (real?.fullName ?? real?.firstName ?? null) as string | null,
+    leadName: (real?.fullName ?? real?.firstName ?? null),
     unresolved: await unresolvedForLead(deps.fields, actor.organizationId, [step.body], variables),
   };
 }
@@ -217,7 +216,7 @@ export async function getLinkedInCampaignDetail(deps: LinkedInCampaignDeps, acto
   return { campaign, enrollments: { total: enrollments.total, counts: enrollments.counts, sent: enrollments.sent, rows }, accounts, unconfirmed, connectedAccounts: accounts.filter((a) => a.status === "connected").length };
 }
 
-export async function enrollPickedLinkedInLeads(deps: LinkedInCampaignDeps, actor: Actor, id: string, personIds: string[], options: EnrollOptions = {}, tx?: DbHandle): Promise<PickedEnrollCounts & LinkedInEnrollResult> {
+export async function enrollPickedLinkedInLeads(deps: LinkedInCampaignDeps, actor: Actor, id: string, personIds: string[], options: EnrollOptions = {}, tx?: DbTx): Promise<PickedEnrollCounts & LinkedInEnrollResult> {
   const counts = await enrollPickedOn(lifecycle(deps), "linkedin", actor, id, personIds, options, tx);
   return { ...counts, alreadyEnrolled: counts.skippedDuplicate, skippedNoProfile: counts.skippedMissingIdentity };
 }

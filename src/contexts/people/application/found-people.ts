@@ -1,16 +1,10 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { normalizeLinkedinSlug } from "../domain/normalize";
 import { toFoundCandidates, type FoundCandidate, type FoundPersonInput } from "../domain/found-people";
 
-export interface FoundPersonResult {
-  key: string;
-  personId: string;
-  created: boolean;
-}
-
 /** Port. One transaction under the organization's import lock, so a search and a CSV import cannot race on the same profile. */
 export interface FoundPeopleStore {
-  upsert(input: { organizationId: string; source: string; candidates: FoundCandidate[]; tx?: DbHandle }): Promise<Array<{ slug: string | null; memberId: string | null; personId: string; created: boolean }>>;
+  upsert(input: { organizationId: string; source: string; candidates: FoundCandidate[]; tx?: DbTx }): Promise<Array<{ slug: string | null; memberId: string | null; personId: string; created: boolean }>>;
 }
 
 export interface FoundPeopleReport {
@@ -24,7 +18,7 @@ export interface FoundPeopleReport {
  * Creates leads for people found by a LinkedIn search, or matches the lead with the same profile slug.
  * Idempotent: a second call with the same people changes nothing and returns the same ids.
  */
-export async function importFoundPeople(deps: { store: FoundPeopleStore }, input: { organizationId: string; source: string; people: FoundPersonInput[]; tx?: DbHandle }): Promise<FoundPeopleReport> {
+export async function importFoundPeople(deps: { store: FoundPeopleStore }, input: { organizationId: string; source: string; people: FoundPersonInput[]; tx?: DbTx }): Promise<FoundPeopleReport> {
   const { candidates, skipped } = toFoundCandidates(input.people);
   const saved = candidates.length === 0 ? [] : await deps.store.upsert({ organizationId: input.organizationId, source: input.source, candidates, tx: input.tx });
   const bySlug = new Map(saved.flatMap((s) => (s.slug ? [[s.slug, s] as const] : [])));

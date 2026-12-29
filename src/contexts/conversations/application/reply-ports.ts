@@ -108,7 +108,6 @@ export interface NewDraft {
   response: unknown;
   /** Draft this one replaces: it becomes `discarded`, and the lineage is recorded in `request`. */
   regeneratesDraftId?: string;
-  /** Any other open draft of the conversation turns `stale`. */
 }
 
 export type { DraftStatus };
@@ -208,17 +207,18 @@ export interface ReplyStore {
   draftContext(organizationId: string, threadId: string): Promise<DraftContext | null>;
   /** With the conversation's `workflowState`, so Regenerate refuses reply handling marked done. */
   draftContextForDraft(organizationId: string, draftId: string): Promise<(DraftContext & { draft: DraftRow; workflowState: string }) | null>;
-  /** Writes an AI draft. `stale` is true when the conversation's version moved past the draft's, so it went in stale. */
-  /** `handling_closed`, with nothing written, when reply handling is marked done (`insertDraftTx`). */
+  /**
+   * Writes an AI draft. `stale` is true when the conversation's version moved past the draft's, so it went in stale.
+   * `handling_closed`, with nothing written, when reply handling is marked done (`insertDraftTx`).
+   */
   insertDraft(draft: NewDraft & { feedback?: string | null }): Promise<{ id: string; stale: boolean } | "handling_closed">;
   getDraft(organizationId: string, draftId: string): Promise<DraftRow | null>;
   /**
    * A draft a person typed (source `manual`), written in `awaiting_review` for the conversation's current context version.
-   * Older open drafts of the conversation turn `stale`. Refuses a conversation that is not an open email thread, a suppressed
+   * Older open drafts of the conversation turn `stale`. Refuses a closed thread, a suppressed
    * address, a do-not-contact person, and a thread with a send in flight. 404 when the conversation is not in this organization.
-   */
-  /** Saves a typed draft on a conversation of `channel`; a conversation of the other channel answers `wrong_channel`. LinkedIn drafts have no subject or CC. */
-  /**
+   * `channel` is the conversation's: one of the other channel answers `wrong_channel`. LinkedIn drafts have no subject or CC.
+   *
    * The new draft turns the conversation's open one stale. With `expectedOpenRevision`, that happens only when the open draft is the
    * one the caller read: null says it read none. Every draft starts at revision 1, so `expectedOpenDraftId` names which draft
    * that revision belongs to. Any other open draft answers 409 `draft_open`, checked under the conversation lock.
@@ -286,10 +286,10 @@ export interface AiJobWorkerStore {
   insertDraft(job: ClaimedJob, draft: NewDraft): Promise<{ id: string; stale: boolean } | "handling_closed" | null>;
 }
 
-/** The AI queue outside a claim: enqueueing, the failed and skipped lists, requeue, and the job handlers' reads. */
 /** The audit row of a requeue, given the ids. The store writes it with the requeue, and writes nothing when none moved. */
 export type RequeueAudit = (ids: string[]) => { organizationId: string; actorUserId: string | null; action: string; entityType?: string; entityId?: string; meta?: Record<string, unknown> };
 
+/** The AI queue outside a claim: enqueueing, the failed and skipped lists, requeue, and the job handlers' reads. */
 export interface AiJobQueueStore {
   /** Queues a classification job for every conversation whose latest inbound message has none. */
   enqueueMissing(now: Date): Promise<number>;

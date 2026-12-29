@@ -324,6 +324,23 @@ describeDb("LinkedIn conversation replies", () => {
     expect(await send(g, "One")).toMatchObject({ status: "sent" });
     await expect(send(g, "Two")).rejects.toMatchObject({ details: { code: "too_fast", retryAfterSeconds: expect.any(Number) } });
     expect(g.fake.messages).toHaveLength(1);
+
+    // A refused attempt starts the gap as well, so a burst of retries does not get through.
+    const h = await fixture({ gap: 30 });
+    h.fake.messageBehavior = () => ({ refuse: "rejected" });
+    expect(await send(h, "One")).toMatchObject({ status: "failed" });
+    h.fake.messageBehavior = () => "ok";
+    await expect(send(h, "One")).rejects.toMatchObject({ details: { code: "too_fast" } });
+    expect(h.fake.messages).toHaveLength(0);
+  });
+
+  it("stops before the call when the account was paused after the claim", async () => {
+    const f = await fixture();
+    const begun = await store.begin({ organizationId: f.org, threadId: f.threadId, text: "Too late", idempotencyKey: key(), actorUserId: f.user, now: new Date() });
+    if (begun.kind !== "started") throw new Error(`The claim answered ${begun.kind}.`);
+    expect(await store.checkBlockers(begun.send, new Date())).toBeNull();
+    await sql`update linkedin_accounts set limit_reached_until = now() + interval '1 hour' where id = ${f.account}`;
+    expect(await store.checkBlockers(begun.send, new Date())).toMatchObject({ reason: "paused" });
   });
 
   it("refuses a person marked do not contact after the claim, before the call", async () => {
@@ -457,6 +474,9 @@ describeDb("LinkedIn conversation replies", () => {
       expect(await attempt(f)).toMatchObject({ status: "sending", provider_operation_id: expect.any(String), provider_operation_account: "acct-" + f.tag });
       expect((await store.panel(f.org, f.threadId, new Date()))?.draft).toMatchObject({ status: "sending", awaitingVendor: true });
       await expect(send(f, "Another")).rejects.toBeInstanceOf(ConflictError);
+      // The vendor still runs it, so the search for lost sends leaves it alone.
+      const unsettled = await store.listUnsettled(new Date(Date.now() + 60_000), 10_000);
+      expect(unsettled.filter((item) => item.send.organizationId === f.org)).toEqual([]);
 
       await f.fake.finishOperations();
       await app.reconcileLinkedInReplies(f.deps);

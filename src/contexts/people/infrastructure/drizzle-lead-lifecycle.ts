@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { db, type DbHandle } from "@/platform/db/client";
+import { db, type DbTx } from "@/platform/db/client";
 import { people } from "@/platform/db/schema";
 import type { LeadLifecycleStore, Lifecycle } from "../application/convert-to-contact";
 
@@ -14,7 +14,7 @@ const CHUNK = 500;
  * Marks a lead as a contact at `at`. Idempotent: a person who is already a contact keeps the first `converted_at` and the
  * call returns false. Scoped to the organization, so another organization's id changes nothing.
  */
-export async function markConverted(tx: DbHandle, organizationId: string, personId: string, at: Date): Promise<boolean> {
+export async function markConverted(tx: DbTx, organizationId: string, personId: string, at: Date): Promise<boolean> {
   const rows = await tx
     .update(people)
     .set({ lifecycle: "contact", convertedAt: at, updatedAt: at })

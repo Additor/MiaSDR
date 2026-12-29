@@ -1,4 +1,4 @@
-import { sqlValues } from "@/platform/db/sql-values";
+import { sqlName, sqlValues } from "@/platform/db/sql-values";
 import { APPLIED_PICK_STATUSES } from "../../domain/reply-type-pick";
 import { sql, type SQL } from "drizzle-orm";
 
@@ -26,7 +26,7 @@ export const startableCampaignSql = (campaign: { channel: SQL; status: SQL; arch
  * A run's flow may keep running: switching Follow-ups after a reply off archives it and ends its runs.
  * The interrupt sweep and the step claim both use this condition, so they agree.
  */
-export const flowRunnableSql = (alias: string) => sql`${sql.raw(alias)}.status = 'active'`;
+export const flowRunnableSql = (alias: string) => sql`${sqlName(alias)}.status = 'active'`;
 
 /**
  * The rules a run start reads for conversation `alias`, joined to its type as `type`: the snapshot of the newest pick that
@@ -38,9 +38,9 @@ export const flowRunnableSql = (alias: string) => sql`${sql.raw(alias)}.status =
  */
 const pickRulesSql = (alias: string) =>
   sql`(select ap.rules from reply_type_picks ap
-       where ap.message_id = ${sql.raw(alias)}.latest_inbound_message_id and ap.expected_context_version = ${sql.raw(alias)}.context_version
-         and ap.status in ${sqlValues(APPLIED_PICK_STATUSES)} and ap.applied_reply_type_id = ${sql.raw(alias)}.reply_type_id and ap.rules is not null
+       where ap.message_id = ${sqlName(alias)}.latest_inbound_message_id and ap.expected_context_version = ${sqlName(alias)}.context_version
+         and ap.status in ${sqlValues(APPLIED_PICK_STATUSES)} and ap.applied_reply_type_id = ${sqlName(alias)}.reply_type_id and ap.rules is not null
        order by ap.created_at desc limit 1)`;
 
-export const startFollowUpsSql = (alias: string, type: string) => sql`coalesce(${pickRulesSql(alias)}->>'followUps', ${sql.raw(type)}.follow_ups)`;
-export const startReplyDraftSql = (alias: string, type: string) => sql`coalesce((${pickRulesSql(alias)}->>'replyDraft')::boolean, ${sql.raw(type)}.reply_draft)`;
+export const startFollowUpsSql = (alias: string, type: string) => sql`coalesce(${pickRulesSql(alias)}->>'followUps', ${sqlName(type)}.follow_ups)`;
+export const startReplyDraftSql = (alias: string, type: string) => sql`coalesce((${pickRulesSql(alias)}->>'replyDraft')::boolean, ${sqlName(type)}.reply_draft)`;

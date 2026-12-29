@@ -1,4 +1,5 @@
 import { parseNumericText } from "./cell-values";
+import { isRecord } from "@/shared/record-of";
 
 /**
  * Saved views and transient queries over a table: filters, sorts and search.
@@ -53,15 +54,13 @@ export const parseFilterNumber = (value: string): number | null => parseNumericT
 
 export const isFilterGroup = (c: FilterCondition | FilterGroup): c is FilterGroup => (c as FilterGroup).conditions !== undefined;
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 function pruneGroup(group: unknown, known: ReadonlySet<string>, depth: number, budget: { left: number }): FilterGroup {
-  const raw = isObject(group) && Array.isArray(group.conditions) ? group : { conditions: [] };
+  const raw = isRecord(group) && Array.isArray(group.conditions) ? group : { conditions: [] };
   const conditions: (FilterCondition | FilterGroup)[] = [];
   for (const c of raw.conditions as unknown[]) {
     if (budget.left <= 0) break;
     budget.left -= 1;
-    if (!isObject(c)) continue;
+    if (!isRecord(c)) continue;
     if (Array.isArray(c.conditions)) {
       if (depth < MAX_VIEW_DEPTH) conditions.push(pruneGroup(c, known, depth + 1, budget));
       continue;
@@ -82,7 +81,7 @@ function pruneGroup(group: unknown, known: ReadonlySet<string>, depth: number, b
 function pruneSorts(sorts: unknown, known: ReadonlySet<string>): SortSpec[] {
   if (!Array.isArray(sorts)) return [];
   return sorts
-    .filter((s): s is SortSpec => isObject(s) && typeof s.columnKey === "string" && known.has(s.columnKey) && (s.direction === "asc" || s.direction === "desc"))
+    .filter((s): s is SortSpec => isRecord(s) && typeof s.columnKey === "string" && known.has(s.columnKey) && (s.direction === "asc" || s.direction === "desc"))
     .slice(0, MAX_SORTS)
     .map((s) => ({ columnKey: s.columnKey, direction: s.direction }));
 }
@@ -92,7 +91,7 @@ function pruneSorts(sorts: unknown, known: ReadonlySet<string>): SortSpec[] {
  * A view outlives the columns it names, so reads degrade to "that filter is ignored".
  */
 export function sanitizeView(view: unknown, known: ReadonlySet<string>): TableView {
-  if (!isObject(view)) return {};
+  if (!isRecord(view)) return {};
   const keys = (value: unknown) => (Array.isArray(value) ? value.filter((k): k is string => typeof k === "string" && known.has(k)) : undefined);
   const out: TableView = {};
   const hidden = keys(view.hiddenColumns);
@@ -100,7 +99,7 @@ export function sanitizeView(view: unknown, known: ReadonlySet<string>): TableVi
   const pinned = keys(view.pinnedColumns)?.filter((k, i, all) => all.indexOf(k) === i).slice(0, MAX_PINNED_COLUMNS);
   if (hidden) out.hiddenColumns = hidden;
   if (pinned) out.pinnedColumns = pinned;
-  if (isObject(view.filters)) out.filters = pruneGroup(view.filters, known, 0, { left: MAX_VIEW_CONDITIONS });
+  if (isRecord(view.filters)) out.filters = pruneGroup(view.filters, known, 0, { left: MAX_VIEW_CONDITIONS });
   if (Array.isArray(view.sorts)) out.sorts = pruneSorts(view.sorts, known);
   return out;
 }
@@ -113,7 +112,7 @@ export function sanitizeView(view: unknown, known: ReadonlySet<string>): TableVi
  */
 export function sanitizePersonalView(stored: unknown, known: ReadonlySet<string>): TableView {
   const out = sanitizeView(stored, known);
-  if (isObject(stored) && Array.isArray(stored.pinnedColumns) && stored.pinnedColumns.length > 0 && out.pinnedColumns?.length === 0) delete out.pinnedColumns;
+  if (isRecord(stored) && Array.isArray(stored.pinnedColumns) && stored.pinnedColumns.length > 0 && out.pinnedColumns?.length === 0) delete out.pinnedColumns;
   return out;
 }
 
@@ -124,7 +123,7 @@ export function sanitizePersonalView(stored: unknown, known: ReadonlySet<string>
  * a column changed type, is read as an inactive filter by the SQL builder.
  */
 export function validateView(view: unknown, known: ReadonlySet<string>, types?: ReadonlyMap<string, string>, layer: "default" | "personal" = "default"): string | null {
-  if (!isObject(view)) return "view must be an object";
+  if (!isRecord(view)) return "view must be an object";
   if (layer === "personal") {
     const extra = Object.keys(view).find((k) => !(PERSONAL_VIEW_KEYS as readonly string[]).includes(k));
     if (extra) return `"${extra}" is part of the default view. A personal view holds only hidden columns, pinned columns, sorts and filters.`;
@@ -144,7 +143,7 @@ export function validateView(view: unknown, known: ReadonlySet<string>, types?: 
   if (view.sorts !== undefined) {
     if (!Array.isArray(view.sorts) || view.sorts.length > MAX_SORTS) return `sorts must be an array of up to ${MAX_SORTS} entries`;
     for (const s of view.sorts) {
-      if (!isObject(s) || typeof s.columnKey !== "string") return "Each sort needs a columnKey";
+      if (!isRecord(s) || typeof s.columnKey !== "string") return "Each sort needs a columnKey";
       if (!known.has(s.columnKey)) return `Unknown column in sort: "${s.columnKey}"`;
       if (s.direction !== "asc" && s.direction !== "desc") return "Sort direction must be asc or desc";
     }
@@ -152,12 +151,12 @@ export function validateView(view: unknown, known: ReadonlySet<string>, types?: 
   if (view.filters !== undefined) {
     let seen = 0;
     const visit = (group: unknown, depth: number): string | null => {
-      if (!isObject(group) || !Array.isArray(group.conditions)) return "filters must be a group with a conditions array";
+      if (!isRecord(group) || !Array.isArray(group.conditions)) return "filters must be a group with a conditions array";
       if (group.conjunction !== "and" && group.conjunction !== "or") return "Filter conjunction must be and or or";
       if (depth > MAX_VIEW_DEPTH) return "Filters are nested too deeply";
       for (const c of group.conditions) {
         if (++seen > MAX_VIEW_CONDITIONS) return "Too many filter conditions";
-        if (!isObject(c)) return "Each filter must be an object";
+        if (!isRecord(c)) return "Each filter must be an object";
         if (Array.isArray(c.conditions)) {
           const nested = visit(c, depth + 1);
           if (nested) return nested;
@@ -249,10 +248,7 @@ export function personalOverride(shared: TableView, desired: TableView): TableVi
   for (const key of PERSONAL_VIEW_KEYS) {
     if (JSON.stringify(normalizedKey(shared, key)) === JSON.stringify(normalizedKey(desired, key))) continue;
     if (key === "filters") out.filters = desired.filters ?? { conjunction: "and", conditions: [] };
-    else out[key] = (desired[key] ?? []) as never;
+    else Object.assign(out, { [key]: desired[key] ?? [] });
   }
   return out;
 }
-
-/** Escapes LIKE metacharacters so "50%" matches literally. Use with ESCAPE '\'. */
-export const escapeLike = (value: string): string => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);

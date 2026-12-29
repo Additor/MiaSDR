@@ -8,6 +8,7 @@ import { recordAudit } from "@/contexts/tenancy/infrastructure/audit";
 import { isValidTimeZone } from "@/shared/time-zone";
 import type { OrganizationStore } from "../application/organization-settings";
 import { mergeChannelSettings } from "./channel-settings";
+import { rowsOf } from "@/platform/db/sql-values";
 
 const VALID_ZONE = (zone: unknown): zone is string => typeof zone === "string" && isValidTimeZone(zone);
 
@@ -21,21 +22,21 @@ export function organizationZoneOf(general: unknown, column: unknown): string {
 
 /** The organization's zone in one query on `handle`, so a transaction can read it too. "UTC" when the organization is gone. */
 export async function organizationTimeZone(organizationId: string, handle: Pick<DbHandle, "execute"> = db): Promise<string> {
-  const rows = (await handle.execute(sql`
+  const rows = rowsOf<{ column: string | null; general: string | null }>(await handle.execute(sql`
     select o.timezone as "column", s."values" ->> 'timeZone' as general
     from organizations o
     left join channel_settings s on s.organization_id = o.id and s.channel = 'general'
-    where o.id = ${organizationId}`)) as unknown as Array<{ column: string | null; general: string | null }>;
+    where o.id = ${organizationId}`));
   return organizationZoneOf(rows[0]?.general, rows[0]?.column);
 }
 
 /** Every organization with its zone by the same rule, in id order. The daily rollover reads it for each local day. */
 export async function organizationTimeZones(): Promise<Array<{ organizationId: string; timeZone: string }>> {
-  const rows = (await db.execute(sql`
+  const rows = rowsOf<{ id: string; column: string | null; general: string | null }>(await db.execute(sql`
     select o.id, o.timezone as "column", s."values" ->> 'timeZone' as general
     from organizations o
     left join channel_settings s on s.organization_id = o.id and s.channel = 'general'
-    order by o.id`)) as unknown as Array<{ id: string; column: string | null; general: string | null }>;
+    order by o.id`));
   return rows.map((r) => ({ organizationId: r.id, timeZone: organizationZoneOf(r.general, r.column) }));
 }
 

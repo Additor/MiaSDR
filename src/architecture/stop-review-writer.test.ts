@@ -15,6 +15,6 @@ describe("stop_reviews", () => {
     const writers = sourceFiles(path.join(ROOT, "src"))
       .filter((file) => /insert\s+into\s+stop_reviews|\.insert\(stopReviews\)|\.update\(stopReviews\)|update\s+stop_reviews/i.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(ROOT, file));
-    expect(writers).toEqual([WRITER]);
+    expect(writers, "Record a review through `personReviewedStopsTx`, which counts only what a person did.").toEqual([WRITER]);
   });
 });

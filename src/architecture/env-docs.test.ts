@@ -39,19 +39,19 @@ describe("env schema, .env.example and docs/configuration.md agree", () => {
   });
 
   it("documents every schema variable in .env.example", () => {
-    expect(diff(ENV_VARIABLES, exampleVariables())).toEqual([]);
+    expect(diff(ENV_VARIABLES, exampleVariables()), "Add the variable to .env.example with its default and one line on what it does.").toEqual([]);
   });
 
   it(".env.example holds no variable the schema does not read", () => {
-    expect(diff(exampleVariables(), known)).toEqual([]);
+    expect(diff(exampleVariables(), known), "Nothing reads this variable. Remove it from .env.example, or add it to the schema in src/shared/env.ts.").toEqual([]);
   });
 
   it("documents every schema variable in docs/configuration.md", () => {
-    expect(diff(ENV_VARIABLES, docVariables())).toEqual([]);
+    expect(diff(ENV_VARIABLES, docVariables()), "Add the variable to its table in docs/configuration.md.").toEqual([]);
   });
 
   it("docs/configuration.md names no variable the schema does not read", () => {
-    expect(diff(docVariables(), known)).toEqual([]);
+    expect(diff(docVariables(), known), "Nothing reads this variable. Remove it from docs/configuration.md, or add it to the schema in src/shared/env.ts.").toEqual([]);
   });
 
   it("forwards every schema variable in both Compose files, which pass only what they name", () => {
@@ -62,7 +62,7 @@ describe("env schema, .env.example and docs/configuration.md agree", () => {
   });
 
   it("lists the compose-only variables in both files", () => {
-    expect(diff(COMPOSE_ONLY, exampleVariables())).toEqual([]);
-    expect(diff(COMPOSE_ONLY, docVariables())).toEqual([]);
+    expect(diff(COMPOSE_ONLY, exampleVariables()), "Only the compose files read this variable, so .env.example is where an operator finds it. Add it there.").toEqual([]);
+    expect(diff(COMPOSE_ONLY, docVariables()), "Add the variable to docs/configuration.md under the compose settings.").toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbHandle, DbTx } from "@/platform/db/client";
 import type { AuditEntry, AuditSink } from "@/contexts/tenancy/application/audit-log";
 import { ConflictError, NotFoundError, ValidationError, viaMeta, type Actor } from "@/shared/errors";
 import { canArchive, canTransition, stepsEditable, stepsWithPlaceholders, type CampaignStatus, type CampaignStatusChange, type StepIssue } from "../domain/campaign";
@@ -29,16 +29,16 @@ interface CampaignRow<Step> {
 
 /** The store methods both channels answer the same way. `Enrolled` is what an enroll by query counts. */
 export interface CampaignLifecycleStore<Step, Row extends CampaignRow<Step> = CampaignRow<Step>, Enrolled = unknown> {
-  transaction<T>(fn: (tx: DbHandle) => Promise<T>, within?: DbHandle): Promise<T>;
-  get(organizationId: string, id: string, tx?: DbHandle): Promise<Row | null>;
-  create(organizationId: string, input: { name: string; createdBy: string; steps: Step[] }, tx?: DbHandle): Promise<string>;
-  furthestStep(organizationId: string, id: string, tx?: DbHandle): Promise<number>;
-  update(organizationId: string, id: string, patch: { name?: string; steps?: Step[] }, tx?: DbHandle): Promise<boolean>;
-  setStatus(organizationId: string, id: string, change: CampaignStatusChange<Step>, tx?: DbHandle): Promise<boolean>;
+  transaction<T>(fn: (tx: DbTx) => Promise<T>, within?: DbHandle): Promise<T>;
+  get(organizationId: string, id: string, tx?: DbTx): Promise<Row | null>;
+  create(organizationId: string, input: { name: string; createdBy: string; steps: Step[] }, tx?: DbTx): Promise<string>;
+  furthestStep(organizationId: string, id: string, tx?: DbTx): Promise<number>;
+  update(organizationId: string, id: string, patch: { name?: string; steps?: Step[] }, tx?: DbTx): Promise<boolean>;
+  setStatus(organizationId: string, id: string, change: CampaignStatusChange<Step>, tx?: DbTx): Promise<boolean>;
   /** Deletes a draft and writes `audit` in one transaction. False when it is no longer a draft. */
   delete(organizationId: string, id: string, audit: AuditEntry): Promise<boolean>;
   setArchived(organizationId: string, id: string, archived: boolean): Promise<boolean>;
-  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbHandle): Promise<Enrolled>;
+  enroll(organizationId: string, id: string, filter: { query?: string; limit: number; dryRun?: boolean; viaTokenId?: string | null }, tx?: DbTx): Promise<Enrolled>;
 }
 
 export interface CampaignLifecycleDeps<Step, Row extends CampaignRow<Step> = CampaignRow<Step>, Enrolled = unknown> {
@@ -55,7 +55,7 @@ export interface CampaignChannel<Step> {
   validateSteps(steps: Step[]): StepIssue[];
   /** The refusal when an edit would leave fewer steps than a lead already reached. */
   tooFewSteps(furthest: number): string;
-  countConnectedSenders(organizationId: string, tx?: DbHandle): Promise<number>;
+  countConnectedSenders(organizationId: string, tx?: DbTx): Promise<number>;
   noConnectedSender: string;
 }
 
@@ -65,7 +65,7 @@ const cleanName = (name: string) => {
   return trimmed;
 };
 
-export async function loadCampaign<Row>(campaigns: { get(organizationId: string, id: string, tx?: DbHandle): Promise<Row | null> }, actor: Actor, id: string, tx?: DbHandle): Promise<Row> {
+export async function loadCampaign<Row>(campaigns: { get(organizationId: string, id: string, tx?: DbTx): Promise<Row | null> }, actor: Actor, id: string, tx?: DbTx): Promise<Row> {
   const campaign = await campaigns.get(actor.organizationId, id, tx);
   if (!campaign) throw new NotFoundError("Campaign not found");
   return campaign;
@@ -78,7 +78,7 @@ export async function createCampaignOn<Step, Row extends CampaignRow<Step>, Enro
   actor: Actor,
   input: { name: string; senderIds?: string[] },
   row: (name: string) => Input,
-  tx?: DbHandle,
+  tx?: DbTx,
 ): Promise<{ id: string }> {
   const written = row(cleanName(input.name));
   const senderIds = await validateSenderIds(adminStore(deps), actor, channel.channel, input.senderIds ?? []);
@@ -101,7 +101,7 @@ export async function updateCampaignOn<Step, Row extends CampaignRow<Step>, Enro
   actor: Actor,
   id: string,
   patch: { name?: string; steps?: Step[]; senderIds?: string[] },
-  tx?: DbHandle,
+  tx?: DbTx,
 ): Promise<void> {
   const campaign = await loadCampaign(deps.campaigns, actor, id, tx);
   const next: { name?: string; steps?: Step[] } = {};
@@ -132,7 +132,7 @@ export async function startProblemsOn<Step extends CampaignStep, Row extends Cam
   actor: Actor,
   id: string,
   campaign: Row,
-  tx?: DbHandle,
+  tx?: DbTx,
   channelProblems?: () => Promise<ValidationError[]>,
 ): Promise<ValidationError[]> {
   const problems: ValidationError[] = [];
@@ -160,7 +160,7 @@ export async function changeStatusOn<Step, Row extends CampaignRow<Step>, Enroll
   id: string,
   to: CampaignStatus,
   startProblems: (campaign: Row) => Promise<ValidationError[]>,
-  tx?: DbHandle,
+  tx?: DbTx,
 ): Promise<void> {
   const campaign = await loadCampaign(campaigns, actor, id, tx);
   if (campaign.archivedAt) throw new ConflictError(`An archived campaign cannot be ${to === "active" ? "started" : "changed"}. Unarchive it first.`);
@@ -204,7 +204,7 @@ export async function enrollOn<Step, Row extends CampaignRow<Step>, Enrolled>(
   id: string,
   input: { query?: string; limit?: number; dryRun?: boolean },
   options: EnrollOptions = {},
-  tx?: DbHandle,
+  tx?: DbTx,
 ): Promise<Enrolled> {
   const campaign = await loadCampaign(campaigns, actor, id, tx);
   if (campaign.status === "completed") throw new ConflictError("This campaign is completed.");
@@ -222,7 +222,7 @@ export async function enrollPickedOn<Step, Row extends CampaignRow<Step>, Enroll
   id: string,
   personIds: string[],
   options: EnrollOptions = {},
-  tx?: DbHandle,
+  tx?: DbTx,
 ): Promise<PickedEnrollCounts> {
   const campaign = await loadCampaign(deps.campaigns, actor, id, tx);
   if (campaign.status === "completed") throw new ConflictError("This campaign is completed.");

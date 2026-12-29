@@ -1,4 +1,6 @@
+import { isValidTimeZone, wallClock, zoneOffsetMs } from "@/shared/time-zone";
 import { ConflictError, ValidationError } from "@/shared/errors";
+import { recordOf } from "@/shared/record-of";
 import type { FollowUpsRule } from "../../domain/reply-type";
 
 /**
@@ -99,12 +101,12 @@ const STEP_TRANSITIONS: Record<StepRunStatus, readonly StepRunStatus[]> = {
   cancelled: [],
 };
 
-export const canRunTransition = (from: RunStatus, to: RunStatus) => RUN_TRANSITIONS[from].includes(to);
-export const canStepTransition = (from: StepRunStatus, to: StepRunStatus) => STEP_TRANSITIONS[from].includes(to);
 
 /** The same tables read the other way: the statuses a row may move to `to` from. Every status UPDATE filters on them. */
-const sourcesOf = <S extends string>(transitions: Record<S, readonly S[]>): Record<S, readonly S[]> =>
-  Object.fromEntries((Object.keys(transitions) as S[]).map((to) => [to, (Object.keys(transitions) as S[]).filter((from) => transitions[from].includes(to))])) as unknown as Record<S, readonly S[]>;
+function sourcesOf<S extends string>(transitions: Record<S, readonly S[]>): Record<S, readonly S[]> {
+  const statuses = Object.keys(transitions) as S[];
+  return recordOf(statuses, (to) => statuses.filter((from) => transitions[from].includes(to)));
+}
 export const RUN_FROM = sourcesOf(RUN_TRANSITIONS);
 export const STEP_FROM = sourcesOf(STEP_TRANSITIONS);
 
@@ -182,38 +184,12 @@ export function startPosition(input: { stepCount: number; answered: boolean; ski
 
 // Scheduling in the organization's time zone ----------------------------------------------------------
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function parts(date: Date, timeZone: string) {
-  let formatter = formatters.get(timeZone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
-    formatters.set(timeZone, formatter);
-  }
-  const p = Object.fromEntries(formatter.formatToParts(date).map((x) => [x.type, x.value]));
-  return { year: Number(p.year), month: Number(p.month), day: Number(p.day), hour: Number(p.hour) % 24, minute: Number(p.minute), second: Number(p.second) };
-}
-
-export function isValidZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function offsetAt(date: Date, timeZone: string): number {
-  const p = parts(date, timeZone);
-  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(date.getTime() / 1000) * 1000;
-}
-
 /** The instant whose wall clock in `timeZone` reads the given fields. A repeated time takes its first occurrence; a time skipped by a DST jump moves forward. */
 function instantOf(fields: { year: number; month: number; day: number; hour: number; minute: number; second: number }, timeZone: string, millis: number): Date {
   const asUtc = Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute, fields.second);
-  const candidates = [asUtc - offsetAt(new Date(asUtc - 43_200_000), timeZone), asUtc - offsetAt(new Date(asUtc + 43_200_000), timeZone)];
+  const candidates = [asUtc - zoneOffsetMs(new Date(asUtc - 43_200_000), timeZone), asUtc - zoneOffsetMs(new Date(asUtc + 43_200_000), timeZone)];
   const reads = (instant: number) => {
-    const p = parts(new Date(instant), timeZone);
+    const p = wallClock(new Date(instant), timeZone);
     return p.year === fields.year && p.month === fields.month && p.day === fields.day && p.hour === fields.hour && p.minute === fields.minute;
   };
   const valid = candidates.filter(reads);
@@ -227,10 +203,10 @@ function instantOf(fields: { year: number; month: number; day: number; hour: num
  * exact span of minutes.
  */
 export function dueAfter(from: Date, delayMinutes: number, timeZone: string): Date {
-  const zone = isValidZone(timeZone) ? timeZone : "UTC";
+  const zone = isValidTimeZone(timeZone) ? timeZone : "UTC";
   if (delayMinutes <= 0) return from;
   if (delayMinutes % MINUTES_PER_DAY !== 0) return new Date(from.getTime() + delayMinutes * 60_000);
-  const p = parts(from, zone);
+  const p = wallClock(from, zone);
   const day = new Date(Date.UTC(p.year, p.month - 1, p.day + delayMinutes / MINUTES_PER_DAY));
   return instantOf({ year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate(), hour: p.hour, minute: p.minute, second: p.second }, zone, from.getMilliseconds());
 }
@@ -249,7 +225,7 @@ export function planDueDates(startedAt: Date, steps: ReadonlyArray<{ position: n
 
 // Guards the database cannot express ------------------------------------------------------------------
 
-/** SQL checks each foreign key alone, so "this conversation belongs to this conversation" is the application's to prove. */
+/** SQL checks each foreign key alone, so "this thread belongs to this conversation" is the application's to prove. */
 export function assertThreadBelongsToConversation(thread: { conversationId: string } | null, conversationId: string): void {
   if (!thread || thread.conversationId !== conversationId) throw new ConflictError("That conversation is not part of this reply handling.");
 }

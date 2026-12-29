@@ -1,16 +1,17 @@
-import type { DbHandle } from "@/platform/db/client";
+import type { DbTx } from "@/platform/db/client";
 import { ConflictError, NotFoundError, ValidationError, viaMeta, type Actor } from "@/shared/errors";
 import { canDeleteDeal, moveToStage, parseCloseDate, parseDealTitle } from "../domain/deal";
 import type { DealPatch, DealRow, DealsDeps } from "./deal-ports";
-import { isUuid, parseMoney, assertOwner } from "./deal-input";
+import { parseMoney, assertOwner } from "./deal-input";
 import { type DealView, getDeal } from "./deal-reads";
+import { isUuid } from "@/shared/uuid";
 
 function parseVersion(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new ValidationError("Send the deal's current version.");
   return value;
 }
 
-async function lockCurrent(deps: DealsDeps, tx: DbHandle, actor: Actor, dealId: string, expectedVersion: number | undefined): Promise<DealRow> {
+async function lockCurrent(deps: DealsDeps, tx: DbTx, actor: Actor, dealId: string, expectedVersion: number | undefined): Promise<DealRow> {
   const deal = await deps.store.lock(tx, actor.organizationId, dealId);
   if (!deal) throw new NotFoundError("Deal not found");
   if (expectedVersion !== undefined && deal.version !== expectedVersion) {

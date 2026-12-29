@@ -48,13 +48,13 @@ interface Detail {
 
 const KEEP_NOTE = "People already added to Leads, and leads already in a campaign, are kept.";
 
-/** A destructive action that waits for a confirmation. Adding searches has its own dialog, because it takes input. */
 /** Searches that "Run now" makes due. A search waiting for the daily limit stays where it is. */
 const RUNNABLE = ["queued", "paused"];
 
 type Item = Detail["items"][number];
 const itemName = (i: Item) => i.companyName ?? (i.sourceRow ? `Row ${i.sourceRow}` : "Added search");
 
+/** A destructive action that waits for a confirmation. Adding searches has its own dialog, because it takes input. */
 type Danger =
   | { kind: "remove"; ids: string[] }
   | { kind: "results"; ids: string[] | null }
@@ -111,7 +111,7 @@ export function BatchDetail({ batch, capacity, canManage }: { batch: Detail; cap
   async function confirmRun() {
     if (!runAsk) return;
     const data = orThrow(await runApiAction(callApi<{ queued: number }>(`/api/linkedin/search-batches/${batch.id}/run`, "POST", runAsk.ids ? { ids: runAsk.ids } : {}), { refresh }));
-    toast.success(data?.queued ? `${formatCount(data.queued)} ${data.queued === 1 ? "search is" : "searches are"} ready to run. Each account still reads within its daily limit.` : "No paused or queued searches to run.");
+    toast.success(data?.queued ? `${countOf(data.queued, "search is", "searches are")} ready to run. Each account still reads within its daily limit.` : "No paused or queued searches to run.");
     setSelected(new Set());
   }
 

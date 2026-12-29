@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { sameSecret } from "@/shared/same-secret";
 
 /**
  * Stateless one-click unsubscribe token: base64url("v2.<organizationId>.<email>.<sig>").
@@ -26,10 +27,7 @@ export function verifyUnsubscribeToken(secret: string, token: string): { organiz
   const match = decoded.match(/^v2\.([0-9a-f-]{36})\.(.+)\.([0-9a-f]{32})$/);
   if (!match) return null;
   const [, organizationId, email, given] = match;
-  const expected = signature(secret, organizationId, email);
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  if (!sameSecret(given, signature(secret, organizationId, email))) return null;
   return { organizationId, email };
 }
 

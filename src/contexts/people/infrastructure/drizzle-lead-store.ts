@@ -6,14 +6,10 @@ import type { ExistingPerson } from "../domain/import-plan";
 import { mergeRaw } from "../domain/raw";
 import { aliasTargets, stampCompaniesLeftByContacts } from "./company-domain-store";
 import { resolvePeopleColumns } from "./resolve-custom-columns";
+import { advisoryLockTx, lockKeys } from "@/platform/db/advisory-locks";
+import { chunks } from "@/shared/chunks";
 
 const CHUNK = 500;
-
-function chunks<T>(items: T[], size = CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
 
 /** Thrown inside the dry run's transaction to roll it back; carries the result out. */
 class DryRunDone extends Error {
@@ -27,7 +23,7 @@ export const drizzleLeadStore: LeadStore = {
     try {
       await inTransaction(undefined, async (tx) => {
         // The same lock and the same column resolution as the import, so a refused archived column fails here too.
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-import:" + input.organizationId}, 0))`);
+        await advisoryLockTx(tx, lockKeys.leadsImport(input.organizationId));
         const resolved = await resolvePeopleColumns(tx, input.organizationId, input.customColumns, { restoreArchived: input.restoreArchivedColumns });
         const keyMap = new Map([...resolved].map(([requested, column]) => [requested, column.key]));
         const existing = await loadExisting(tx, input.organizationId, input.keys);
@@ -45,7 +41,7 @@ export const drizzleLeadStore: LeadStore = {
   async applyImport(input) {
     return inTransaction(input.tx, async (tx) => {
       // One import per organization at a time, so two uploads cannot race on the same emails.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"leads-import:" + input.organizationId}, 0))`);
+      await advisoryLockTx(tx, lockKeys.leadsImport(input.organizationId));
 
       const [run] = await tx
         .insert(importRuns)
@@ -68,7 +64,7 @@ export const drizzleLeadStore: LeadStore = {
       // Companies first, so people can point at them.
       const companyIds = new Map<string, string>();
       let companiesCreated = 0;
-      for (const part of chunks([...plan.companies])) {
+      for (const part of chunks([...plan.companies], CHUNK)) {
         // Merge in code so the stored object stays within the raw caps; the org-level lock makes read-then-write safe.
         const withRaw = part.filter(([domain]) => plan.companyRaw.has(domain)).map(([domain]) => domain);
         const stored = withRaw.length
@@ -111,7 +107,7 @@ export const drizzleLeadStore: LeadStore = {
         }
       }
 
-      for (const part of chunks(plan.inserts)) {
+      for (const part of chunks(plan.inserts, CHUNK)) {
         await tx.insert(people).values(
           part.map((p) => ({
             organizationId: input.organizationId,

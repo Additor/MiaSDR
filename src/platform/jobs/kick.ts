@@ -1,3 +1,6 @@
+import { processGlobal } from "@/shared/process-global";
+import { errorText } from "@/shared/error-text";
+
 /**
  * Post-response kick. A request that queues work (a grid run, a retry, an auto-run after an edit) calls `kickJob`
  * so this process runs the job at once instead of waiting for the next scheduler tick.
@@ -28,7 +31,7 @@ interface KickState {
   lanes: Map<string, Lane>;
 }
 
-const globalForKick = globalThis as unknown as { __miasdrKick?: KickState };
+const globalForKick = processGlobal<{ __miasdrKick?: KickState }>();
 const state = (): KickState => (globalForKick.__miasdrKick ??= { runner: null, lanes: new Map() });
 
 function laneOf(s: KickState, name: string): Lane {
@@ -58,7 +61,7 @@ async function drain(s: KickState, lane: Lane): Promise<void> {
         const { again } = await s.runner(names);
         for (const name of again) lane.pending.add(name);
       } catch (error) {
-        console.error(`[jobs] ${JSON.stringify({ event: "kick.failed", jobs: names, error: error instanceof Error ? error.message : String(error) })}`);
+        console.error(`[jobs] ${JSON.stringify({ event: "kick.failed", jobs: names, error: errorText(error) })}`);
       }
     }
   } finally {
